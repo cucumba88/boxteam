@@ -4391,8 +4391,7 @@ export default function Settings({
                     }}
                   >
                     <span style={subtextStyle}>
-                      La configuración del canal de anuncios se gestiona desde
-                      la aplicación de escritorio.
+                      {t(language, "settings.telegramChannelDesktopOnly")}
                     </span>
                   </div>
                 )}
@@ -4619,8 +4618,7 @@ export default function Settings({
                   </div>
                 ) : (
                   <span style={subtextStyle}>
-                    Backup export and import are only available in the desktop
-                    app.
+                    {t(language, "settings.backupsDesktopOnly")}
                   </span>
                 )}
                 <span style={subtextStyle}>

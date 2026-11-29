@@ -61,6 +61,9 @@ function WebRouter() {
     null,
   );
   const [hasConfig, setHasConfig] = useState<boolean | null>(null);
+  // The setup wizard's "Guardar y empezar" should kick off the first index,
+  // like the desktop wizard does.
+  const [startIndexingAfterSetup, setStartIndexingAfterSetup] = useState(false);
   const [page, setPage] = useState<"library" | "users">(
     () => window.location.pathname === "/usuarios" ? "users" : "library"
   );
@@ -167,6 +170,7 @@ function WebRouter() {
       <Suspense fallback={<LoadingScreen />}>
         <WebSetupWizard
           onComplete={() => {
+            setStartIndexingAfterSetup(true);
             setHasConfig(true);
             prefetchConfig();
             prefetchMedia();
@@ -236,7 +240,7 @@ function WebRouter() {
 
   return (
     <Library
-      startIndexingOnMount={false}
+      startIndexingOnMount={startIndexingAfterSetup}
       headerSlot={headerSlot}
       showUsers={page === "users" && isAdmin}
       onCloseUsers={closeUsers}

@@ -747,6 +747,10 @@ const messages = {
   "ftp.perm.delete": { es: "Borrar archivos", en: "Delete files" },
   "ftp.perm.deleteHint": { es: "Para quitar subidas fallidas.", en: "To remove failed uploads." },
   "ftp.perm.uploadsOn": { es: "La pestaña Subidas está disponible", en: "The Uploads tab is available" },
+  "ftp.perm.uploadsDesktopOnly": {
+    es: "Las subidas se hacen desde la app de escritorio",
+    en: "Uploads are made from the desktop app",
+  },
   "ftp.perm.uploadsOff": { es: "La pestaña Subidas está oculta", en: "The Uploads tab is hidden" },
   "ftp.perm.unknown": {
     es: "(no se pudo comprobar)",
@@ -949,6 +953,14 @@ const messages = {
   },
   "settings.exportBackup": { es: "Exportar backup", en: "Export backup" },
   "settings.importBackup": { es: "Importar backup", en: "Import backup" },
+  "settings.backupsDesktopOnly": {
+    es: "Exportar e importar backups solo está disponible en la app de escritorio.",
+    en: "Backup export and import are only available in the desktop app.",
+  },
+  "settings.telegramChannelDesktopOnly": {
+    es: "La configuración del canal de anuncios se gestiona desde la app de escritorio.",
+    en: "The announcement channel is configured from the desktop app.",
+  },
   "settings.backupsHelp": {
     es: "Los backups incluyen la librería indexada, metadatos TMDB, configuración y estado persistido de descargas.",
     en: "Backups include indexed library data, TMDB metadata, configuration, and persisted download state.",

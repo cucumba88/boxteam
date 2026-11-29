@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import AppIcon from "./AppIcon";
 import type { AppLanguage } from "../utils/mediaLanguage";
 import { t } from "../utils/i18n";
-import { call } from "../lib/transport";
+import { call, isTauri } from "../lib/transport";
 
 /** Mirrors `ftp::FtpPermissions` in the Rust backend. */
 export interface FtpPermissions {
@@ -166,7 +166,12 @@ export default function FtpPermissionsPanel({
             })}
           </div>
           <div style={mutedStyle}>
-            {perms.can_upload ? t(language, "ftp.perm.uploadsOn") : t(language, "ftp.perm.uploadsOff")}
+            {/* The Uploads tab only exists in the desktop app. */}
+            {!isTauri()
+              ? t(language, "ftp.perm.uploadsDesktopOnly")
+              : perms.can_upload
+                ? t(language, "ftp.perm.uploadsOn")
+                : t(language, "ftp.perm.uploadsOff")}
             {" · "}
             {perms.tls ? "FTPS" : "FTP"}
             {checkedAt ? ` · ${t(language, "ftp.perm.checkedAt")} ${checkedAt}` : ""}
