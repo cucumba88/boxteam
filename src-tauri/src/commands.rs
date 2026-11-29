@@ -35,22 +35,6 @@ static PLEX_IMDB_GUID_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r#"imdb://(tt\d+)"#).expect("valid plex imdb guid regex")
 });
 
-static PLEX_MEDIA_CONTAINER_SIZE_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r#"MediaContainer[^>]*\bsize=\"(\d+)\""#)
-        .expect("valid plex size regex")
-});
-
-static PLEX_RATING_KEY_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r#"\bratingKey=\"(\d+)\""#).expect("valid plex rating key regex")
-});
-
-static PLEX_VIDEO_SEASON_EP_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(
-        r#"<Video[^>]*\bparentIndex=\"(\d+)\"[^>]*\bindex=\"(\d+)\"[^>]*>|<Video[^>]*\bindex=\"(\d+)\"[^>]*\bparentIndex=\"(\d+)\"[^>]*>"#,
-    )
-    .expect("valid plex season/episode regex")
-});
-
 const BADGE_CACHE_TTL_SECS: u64 = 300;
 
 #[derive(Debug, Clone)]
@@ -475,63 +459,6 @@ fn desired_episode_target(query: &MediaBadgeQuery) -> Option<(u32, u32, u32)> {
     Some((season, episode, episode_end))
 }
 
-fn extract_plex_rating_keys(body: &str) -> Vec<String> {
-    PLEX_RATING_KEY_RE
-        .captures_iter(body)
-        .filter_map(|caps| caps.get(1).map(|v| v.as_str().to_string()))
-        .collect()
-}
-
-fn extract_plex_episode_set(body: &str) -> std::collections::HashSet<(u32, u32)> {
-    let mut set = std::collections::HashSet::new();
-    for caps in PLEX_VIDEO_SEASON_EP_RE.captures_iter(body) {
-        let a = caps.get(1).and_then(|v| v.as_str().parse::<u32>().ok());
-        let b = caps.get(2).and_then(|v| v.as_str().parse::<u32>().ok());
-        let c = caps.get(3).and_then(|v| v.as_str().parse::<u32>().ok());
-        let d = caps.get(4).and_then(|v| v.as_str().parse::<u32>().ok());
-        if let Some((season, episode)) = a.zip(b).or_else(|| d.zip(c)) {
-            set.insert((season, episode));
-        }
-    }
-    set
-}
-
-async fn plex_rating_key_has_episode(
-    client: &reqwest::Client,
-    base: &str,
-    token: &str,
-    rating_key: &str,
-    target: (u32, u32, u32),
-) -> Result<bool, String> {
-    let endpoint = format!(
-        "{base}/library/metadata/{rating_key}/allLeaves?X-Plex-Token={}",
-        urlencoding::encode(token),
-    );
-
-    let resp = client
-        .get(&endpoint)
-        .send()
-        .await
-        .map_err(|e| format!("Could not query Plex episodes: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Plex returned HTTP {}", resp.status().as_u16()));
-    }
-
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| format!("Could not parse Plex episodes response: {e}"))?;
-
-    let episodes = extract_plex_episode_set(&body);
-    let (season, ep_start, ep_end) = target;
-    if episodes.is_empty() {
-        return Ok(false);
-    }
-
-    Ok((ep_start..=ep_end).all(|episode| episodes.contains(&(season, episode))))
-}
-
 pub(crate) fn plex_badge_cache_key(query: &MediaBadgeQuery) -> Option<String> {
     // For TV/documentary episodes, include the episode coordinates in the key so that
     // different episodes of the same show don't poison each other's cache slot.
@@ -552,7 +479,9 @@ pub(crate) fn plex_badge_cache_key(query: &MediaBadgeQuery) -> Option<String> {
         return Some(format!("imdb:{imdb_id}{episode_suffix}"));
     }
     if let Some(tmdb_id) = query.tmdb_id {
-        return Some(format!("tmdb:{tmdb_id}{episode_suffix}"));
+        // TMDB numbers films and series separately: 1396 is a film and a show.
+        let kind = query.media_type.as_deref().unwrap_or_default();
+        return Some(format!("tmdb:{kind}:{tmdb_id}{episode_suffix}"));
     }
 
     let title = query
@@ -565,74 +494,240 @@ pub(crate) fn plex_badge_cache_key(query: &MediaBadgeQuery) -> Option<String> {
     Some(format!("title:{title}:{}{episode_suffix}", query.year.unwrap_or_default()))
 }
 
+/// Item types to ask Emby for. Documentaries can be films or series.
+fn emby_item_types(media_type: Option<&str>) -> &'static str {
+    match media_type {
+        Some("tv") => "Series",
+        Some("documentary") => "Movie,Series",
+        _ => "Movie",
+    }
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct EmbyItem {
+    #[serde(rename = "Id", default)]
+    id: Option<String>,
+    #[serde(rename = "Name", default)]
+    name: Option<String>,
+    #[serde(rename = "Type", default)]
+    item_type: Option<String>,
+    #[serde(rename = "ProductionYear", default)]
+    production_year: Option<i64>,
+    #[serde(rename = "ProviderIds", default)]
+    provider_ids: std::collections::HashMap<String, serde_json::Value>,
+    #[serde(rename = "ParentIndexNumber", default)]
+    parent_index_number: Option<u32>,
+    #[serde(rename = "IndexNumber", default)]
+    index_number: Option<u32>,
+    #[serde(rename = "IndexNumberEnd", default)]
+    index_number_end: Option<u32>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct EmbyItemsResponse {
+    #[serde(rename = "Items", default)]
+    items: Vec<EmbyItem>,
+}
+
+impl EmbyItem {
+    /// Provider id by name, case-insensitive (`Imdb`, `imdb`, `Tmdb`…). Emby
+    /// returns them as strings; tolerate numbers too.
+    fn provider_id(&self, provider: &str) -> Option<String> {
+        self.provider_ids
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(provider))
+            .and_then(|(_, value)| match value {
+                serde_json::Value::String(s) => Some(s.trim().to_string()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .filter(|v| !v.is_empty())
+    }
+}
+
+/// How an Emby item relates to what we are looking for.
+#[derive(Debug, PartialEq, Eq)]
+enum EmbyMatch {
+    /// Same IMDb or TMDB id.
+    Id,
+    /// Same title and year (±1), and no id that says otherwise.
+    TitleYear,
+    No,
+}
+
+fn emby_item_matches(item: &EmbyItem, query: &MediaBadgeQuery) -> EmbyMatch {
+    let want_imdb = query.imdb_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    let want_tmdb = query.tmdb_id.map(|v| v.to_string());
+    let have_imdb = item.provider_id("Imdb");
+    let have_tmdb = item.provider_id("Tmdb");
+
+    let imdb_eq = matches!((want_imdb, have_imdb.as_deref()), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b));
+    let tmdb_eq = matches!((want_tmdb.as_deref(), have_tmdb.as_deref()), (Some(a), Some(b)) if a == b);
+    if imdb_eq || tmdb_eq {
+        return EmbyMatch::Id;
+    }
+
+    // Both sides know the same kind of id and it differs: a different title
+    // that happens to share the name (remakes, homonyms).
+    let imdb_conflict = want_imdb.is_some() && have_imdb.is_some();
+    let tmdb_conflict = want_tmdb.is_some() && have_tmdb.is_some();
+    if imdb_conflict || tmdb_conflict {
+        return EmbyMatch::No;
+    }
+
+    let Some(name) = item.name.as_deref().map(normalize_title).filter(|n| !n.is_empty()) else {
+        return EmbyMatch::No;
+    };
+    let title_match = [query.title.as_deref(), query.title_en.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(normalize_title)
+        .any(|candidate| !candidate.is_empty() && candidate == name);
+    let year_match = match (query.year, item.production_year) {
+        (Some(expected), Some(found)) => (expected - found).abs() <= 1,
+        _ => true,
+    };
+    if title_match && year_match {
+        EmbyMatch::TitleYear
+    } else {
+        EmbyMatch::No
+    }
+}
+
+/// `(season, episode)` pairs present in an Emby episode list. Multi-episode
+/// files (`IndexNumberEnd`) count for every episode they span.
+fn emby_episode_set(items: &[EmbyItem]) -> std::collections::HashSet<(u32, u32)> {
+    let mut set = std::collections::HashSet::new();
+    for item in items {
+        let (Some(season), Some(start)) = (item.parent_index_number, item.index_number) else {
+            continue;
+        };
+        let end = item.index_number_end.unwrap_or(start).max(start);
+        for episode in start..=end {
+            set.insert((season, episode));
+        }
+    }
+    set
+}
+
+async fn emby_get_items(base: &str, api_key: &str, path_and_query: &str) -> Result<Vec<EmbyItem>, String> {
+    let resp = MEDIA_SERVER_CLIENT
+        .get(format!("{base}{path_and_query}"))
+        .header("X-Emby-Token", api_key)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("Could not query Emby library: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Emby returned HTTP {}", resp.status().as_u16()));
+    }
+    let body: EmbyItemsResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Could not parse Emby response: {e}"))?;
+    Ok(body.items)
+}
+
+async fn emby_series_has_episodes(
+    base: &str,
+    api_key: &str,
+    series_id: &str,
+    target: (u32, u32, u32),
+) -> Result<bool, String> {
+    let (season, ep_start, ep_end) = target;
+    let path = format!(
+        "/Items?ParentId={}&Recursive=true&IncludeItemTypes=Episode&ParentIndexNumber={season}&Fields=ParentIndexNumber,IndexNumber,IndexNumberEnd",
+        urlencoding::encode(series_id),
+    );
+    let episodes = emby_get_items(base, api_key, &path).await?;
+    let present = emby_episode_set(&episodes);
+    Ok((ep_start..=ep_end).all(|episode| present.contains(&(season, episode))))
+}
+
 async fn exists_in_emby(
     config: &crate::db::AppConfig,
     query: &MediaBadgeQuery,
 ) -> Result<bool, String> {
-    if config.emby_url.trim().is_empty() || config.emby_api_key.trim().is_empty() {
+    let base = config.emby_url.trim().trim_end_matches('/');
+    let api_key = config.emby_api_key.trim();
+    if base.is_empty() || api_key.is_empty() {
         return Ok(false);
     }
+    exists_in_emby_at(base, api_key, query).await
+}
 
-    let base = config.emby_url.trim_end_matches('/');
-    let include_item_types = if matches!(query.media_type.as_deref(), Some("tv")) {
-        "Series"
-    } else {
-        "Movie"
-    };
+/// Emby lookup: first by IMDb/TMDB id (`AnyProviderIdEquals`), then by title
+/// with an exact title + year (±1) check. For an episode, the series must
+/// also have that season/episode (every one of a multi-episode file).
+pub(crate) async fn exists_in_emby_at(
+    base: &str,
+    api_key: &str,
+    query: &MediaBadgeQuery,
+) -> Result<bool, String> {
+    let item_types = emby_item_types(query.media_type.as_deref());
+    let episode_target = desired_episode_target(query);
+    let fields = "ProductionYear,ProviderIds";
 
-    #[derive(serde::Deserialize)]
-    struct EmbyItem {
-        #[serde(rename = "Name")]
-        name: Option<String>,
-        #[serde(rename = "ProductionYear")]
-        production_year: Option<i64>,
+    let mut provider_ids = Vec::new();
+    if let Some(imdb) = query.imdb_id.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        provider_ids.push(format!("imdb.{imdb}"));
     }
-    #[derive(serde::Deserialize)]
-    struct EmbyResponse {
-        #[serde(rename = "Items", default)]
-        items: Vec<EmbyItem>,
+    if let Some(tmdb) = query.tmdb_id {
+        provider_ids.push(format!("tmdb.{tmdb}"));
     }
 
-    let client = &*MEDIA_SERVER_CLIENT;
-
-    let titles = [query.title.as_deref(), query.title_en.as_deref()]
-        .into_iter()
-        .flatten()
-        .map(normalize_title)
-        .filter(|title| !title.is_empty())
-        .collect::<std::collections::BTreeSet<_>>();
-
-    for candidate in titles {
-        let endpoint = format!(
-            "{base}/Items?Recursive=true&SearchTerm={}&IncludeItemTypes={include_item_types}&Fields=ProductionYear&Limit=8&api_key={}",
-            urlencoding::encode(&candidate),
-            config.emby_api_key
+    let mut candidates: Vec<EmbyItem> = Vec::new();
+    if !provider_ids.is_empty() {
+        let path = format!(
+            "/Items?Recursive=true&IncludeItemTypes={item_types}&AnyProviderIdEquals={}&Fields={fields}&Limit=20",
+            urlencoding::encode(&provider_ids.join(",")),
         );
+        // Re-check the ids: an older server that ignores the filter would
+        // otherwise make everything look present.
+        candidates.extend(
+            emby_get_items(base, api_key, &path)
+                .await?
+                .into_iter()
+                .filter(|item| emby_item_matches(item, query) == EmbyMatch::Id),
+        );
+    }
 
-        let response: EmbyResponse = client
-            .get(&endpoint)
-            .send()
-            .await
-            .map_err(|e| format!("Could not query Emby library: {e}"))?
-            .json()
-            .await
-            .map_err(|e| format!("Could not parse Emby response: {e}"))?;
-
-        for item in response.items {
-            let Some(name) = item.name else { continue };
-            let normalized_name = normalize_title(&name);
-            let title_match =
-                normalized_name == candidate || normalized_name.contains(&candidate) || candidate.contains(&normalized_name);
-            let year_match = match (query.year, item.production_year) {
-                (Some(expected), Some(found)) => expected == found || (expected - found).abs() <= 1,
-                _ => true,
-            };
-            if title_match && year_match {
-                return Ok(true);
+    if candidates.is_empty() {
+        let titles = [query.title.as_deref(), query.title_en.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .collect::<std::collections::BTreeSet<_>>();
+        for title in titles {
+            let path = format!(
+                "/Items?Recursive=true&IncludeItemTypes={item_types}&SearchTerm={}&Fields={fields}&Limit=20",
+                urlencoding::encode(title),
+            );
+            candidates.extend(
+                emby_get_items(base, api_key, &path)
+                    .await?
+                    .into_iter()
+                    .filter(|item| emby_item_matches(item, query) != EmbyMatch::No),
+            );
+            if !candidates.is_empty() {
+                break;
             }
         }
     }
 
+    let Some(target) = episode_target else {
+        return Ok(!candidates.is_empty());
+    };
+    for series in candidates
+        .iter()
+        .filter(|item| item.item_type.as_deref().is_none_or(|t| t.eq_ignore_ascii_case("Series")))
+    {
+        let Some(series_id) = series.id.as_deref() else { continue };
+        if emby_series_has_episodes(base, api_key, series_id, target).await? {
+            return Ok(true);
+        }
+    }
     Ok(false)
 }
 
@@ -721,20 +816,197 @@ pub(crate) async fn check_media_server_presence(
     Ok(check)
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct PlexGuid {
+    #[serde(default)]
+    id: String,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PlexItem {
+    #[serde(default, deserialize_with = "plex_string_or_number")]
+    rating_key: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    original_title: Option<String>,
+    #[serde(default)]
+    year: Option<i64>,
+    /// Primary guid: `plex://movie/…` on the current agents,
+    /// `com.plexapp.agents.imdb://tt…?lang=es` on the legacy ones.
+    #[serde(default)]
+    guid: Option<String>,
+    /// External ids (`imdb://tt…`, `tmdb://…`), only with `includeGuids=1`.
+    #[serde(rename = "Guid", default)]
+    guids: Vec<PlexGuid>,
+    #[serde(default)]
+    parent_index: Option<u32>,
+    #[serde(default)]
+    index: Option<u32>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct PlexContainer {
+    #[serde(rename = "Metadata", default)]
+    metadata: Vec<PlexItem>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+struct PlexResponse {
+    #[serde(rename = "MediaContainer", default)]
+    media_container: PlexContainer,
+}
+
+fn plex_string_or_number<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<serde_json::Value> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::String(s)) => Some(s),
+        Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    })
+}
+
+impl PlexItem {
+    /// External ids of this item, from the `Guid` list and the legacy primary
+    /// guid, as `(provider, id)` with provider `imdb` or `tmdb`.
+    fn external_ids(&self) -> Vec<(&'static str, String)> {
+        let mut ids = Vec::new();
+        let sources = self
+            .guids
+            .iter()
+            .map(|g| g.id.as_str())
+            .chain(self.guid.as_deref());
+        for raw in sources {
+            let raw = raw.split('?').next().unwrap_or(raw);
+            let Some((scheme, id)) = raw.split_once("://") else { continue };
+            let provider = match scheme {
+                "imdb" | "com.plexapp.agents.imdb" => "imdb",
+                "tmdb" | "com.plexapp.agents.themoviedb" => "tmdb",
+                _ => continue,
+            };
+            let id = id.trim_matches('/').trim();
+            if !id.is_empty() {
+                ids.push((provider, id.to_string()));
+            }
+        }
+        ids
+    }
+}
+
+/// Same idea as [`emby_item_matches`]: id first, then exact title + year
+/// (±1) when no id contradicts it.
+fn plex_item_matches(item: &PlexItem, query: &MediaBadgeQuery) -> EmbyMatch {
+    let want_imdb = query.imdb_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    let want_tmdb = query.tmdb_id.map(|v| v.to_string());
+    let ids = item.external_ids();
+    let have = |provider: &'static str| ids.iter().filter(move |(p, _)| *p == provider).map(|(_, id)| id.as_str());
+
+    let imdb_eq = want_imdb.is_some_and(|w| have("imdb").any(|h| h.eq_ignore_ascii_case(w)));
+    let tmdb_eq = want_tmdb.as_deref().is_some_and(|w| have("tmdb").any(|h| h == w));
+    if imdb_eq || tmdb_eq {
+        return EmbyMatch::Id;
+    }
+    let imdb_conflict = want_imdb.is_some() && have("imdb").next().is_some();
+    let tmdb_conflict = want_tmdb.is_some() && have("tmdb").next().is_some();
+    if imdb_conflict || tmdb_conflict {
+        return EmbyMatch::No;
+    }
+
+    let names = [item.title.as_deref(), item.original_title.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(normalize_title)
+        .filter(|n| !n.is_empty())
+        .collect::<Vec<_>>();
+    let title_match = [query.title.as_deref(), query.title_en.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(normalize_title)
+        .any(|candidate| !candidate.is_empty() && names.contains(&candidate));
+    let year_match = match (query.year, item.year) {
+        (Some(expected), Some(found)) => (expected - found).abs() <= 1,
+        _ => true,
+    };
+    if title_match && year_match {
+        EmbyMatch::TitleYear
+    } else {
+        EmbyMatch::No
+    }
+}
+
+/// Plex library types: 1 = movie, 2 = show.
+fn plex_library_types(media_type: Option<&str>) -> &'static [u8] {
+    match media_type {
+        Some("tv") => &[2],
+        Some("documentary") => &[1, 2],
+        _ => &[1],
+    }
+}
+
+async fn plex_get_items(base: &str, token: &str, path_and_query: &str) -> Result<Vec<PlexItem>, String> {
+    let resp = MEDIA_SERVER_CLIENT
+        .get(format!("{base}{path_and_query}"))
+        .header("X-Plex-Token", token)
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| format!("Could not query Plex library: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Plex returned HTTP {}", resp.status().as_u16()));
+    }
+    let body: PlexResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Could not parse Plex response: {e}"))?;
+    Ok(body.media_container.metadata)
+}
+
+async fn plex_show_has_episodes(
+    base: &str,
+    token: &str,
+    rating_key: &str,
+    target: (u32, u32, u32),
+) -> Result<bool, String> {
+    let (season, ep_start, ep_end) = target;
+    let path = format!("/library/metadata/{}/allLeaves", urlencoding::encode(rating_key));
+    let present = plex_get_items(base, token, &path)
+        .await?
+        .into_iter()
+        .filter_map(|ep| ep.parent_index.zip(ep.index))
+        .collect::<std::collections::HashSet<_>>();
+    Ok((ep_start..=ep_end).all(|episode| present.contains(&(season, episode))))
+}
+
 pub(crate) async fn exists_in_plex(
     config: &crate::db::AppConfig,
     query: &MediaBadgeQuery,
 ) -> Result<bool, String> {
-    if config.plex_url.trim().is_empty() || config.plex_token.trim().is_empty() {
+    let base = config.plex_url.trim().trim_end_matches('/');
+    let token = config.plex_token.trim();
+    if base.is_empty() || token.is_empty() {
         return Ok(false);
     }
-    let base = config.plex_url.trim_end_matches('/');
-    let token = config.plex_token.trim();
-    let client = &*MEDIA_SERVER_CLIENT;
+    exists_in_plex_at(base, token, query).await
+}
+
+/// Plex lookup: by external guid first (`imdb://`, `tmdb://` and the legacy
+/// agent forms), then by title with an exact title + year (±1) check. The
+/// ids in every answer are re-checked, so a server that ignores a filter
+/// never turns into "everything is present". Episodes need the show to have
+/// that season/episode.
+pub(crate) async fn exists_in_plex_at(
+    base: &str,
+    token: &str,
+    query: &MediaBadgeQuery,
+) -> Result<bool, String> {
     let episode_target = desired_episode_target(query);
+    let types = plex_library_types(query.media_type.as_deref());
 
     let mut guids = Vec::new();
-
     if let Some(imdb_id) = query.imdb_id.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
         guids.push(format!("imdb://{imdb_id}"));
         guids.push(format!("com.plexapp.agents.imdb://{imdb_id}"));
@@ -744,144 +1016,60 @@ pub(crate) async fn exists_in_plex(
         guids.push(format!("com.plexapp.agents.themoviedb://{tmdb_id}"));
     }
 
-    for guid in guids {
-        let endpoint = format!(
-            "{base}/library/all?guid={}&X-Plex-Token={}",
-            urlencoding::encode(&guid),
-            urlencoding::encode(token),
-        );
-
-        let resp = client
-            .get(&endpoint)
-            .send()
-            .await
-            .map_err(|e| format!("Could not query Plex library: {e}"))?;
-
-        if !resp.status().is_success() {
-            return Err(format!("Plex returned HTTP {}", resp.status().as_u16()));
-        }
-
-        let body = resp
-            .text()
-            .await
-            .map_err(|e| format!("Could not parse Plex response: {e}"))?;
-
-        if PLEX_MEDIA_CONTAINER_SIZE_RE
-            .captures(&body)
-            .and_then(|caps| caps.get(1))
-            .and_then(|m| m.as_str().parse::<usize>().ok())
-            .unwrap_or(0)
-            > 0
-        {
-            if let Some(target) = episode_target {
-                for rating_key in extract_plex_rating_keys(&body) {
-                    if plex_rating_key_has_episode(&client, base, token, &rating_key, target).await? {
-                        return Ok(true);
-                    }
-                }
-                continue;
+    let mut candidates: Vec<PlexItem> = Vec::new();
+    'guids: for guid in &guids {
+        for library_type in types {
+            let path = format!(
+                "/library/all?type={library_type}&guid={}&includeGuids=1",
+                urlencoding::encode(guid),
+            );
+            candidates.extend(
+                plex_get_items(base, token, &path)
+                    .await?
+                    .into_iter()
+                    .filter(|item| plex_item_matches(item, query) == EmbyMatch::Id),
+            );
+            if !candidates.is_empty() {
+                break 'guids;
             }
+        }
+    }
+
+    if candidates.is_empty() {
+        let titles = [query.title.as_deref(), query.title_en.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .collect::<std::collections::BTreeSet<_>>();
+        'titles: for title in titles {
+            for library_type in types {
+                let path = format!(
+                    "/library/all?type={library_type}&title={}&includeGuids=1",
+                    urlencoding::encode(title),
+                );
+                candidates.extend(
+                    plex_get_items(base, token, &path)
+                        .await?
+                        .into_iter()
+                        .filter(|item| plex_item_matches(item, query) != EmbyMatch::No),
+                );
+                if !candidates.is_empty() {
+                    break 'titles;
+                }
+            }
+        }
+    }
+
+    let Some(target) = episode_target else {
+        return Ok(!candidates.is_empty());
+    };
+    for show in &candidates {
+        let Some(rating_key) = show.rating_key.as_deref() else { continue };
+        if plex_show_has_episodes(base, token, rating_key, target).await? {
             return Ok(true);
         }
     }
-
-    // Last fallback for libraries without stable external IDs in GUIDs.
-    let title = query
-        .title
-        .as_deref()
-        .or(query.title_en.as_deref())
-        .map(str::trim)
-        .filter(|v| !v.is_empty());
-
-    if let Some(title) = title {
-        let mut endpoints = Vec::new();
-        let mut with_year = format!(
-            "{base}/library/all?title={}&X-Plex-Token={}&includeGuids=1",
-            urlencoding::encode(title),
-            urlencoding::encode(token),
-        );
-        if let Some(year) = query.year {
-            with_year.push_str(&format!("&year={year}"));
-        }
-        endpoints.push(with_year);
-
-        endpoints.push(format!(
-            "{base}/library/all?title={}&X-Plex-Token={}&includeGuids=1",
-            urlencoding::encode(title),
-            urlencoding::encode(token),
-        ));
-
-        let imdb_hint = query.imdb_id.as_deref().map(str::trim).filter(|v| !v.is_empty());
-        let tmdb_hint = query.tmdb_id;
-
-        for endpoint in endpoints {
-            let resp = client
-                .get(&endpoint)
-                .send()
-                .await
-                .map_err(|e| format!("Could not query Plex library by title: {e}"))?;
-
-            if !resp.status().is_success() {
-                return Err(format!("Plex returned HTTP {}", resp.status().as_u16()));
-            }
-
-            let body = resp
-                .text()
-                .await
-                .map_err(|e| format!("Could not parse Plex response: {e}"))?;
-
-            let size = PLEX_MEDIA_CONTAINER_SIZE_RE
-                .captures(&body)
-                .and_then(|caps| caps.get(1))
-                .and_then(|m| m.as_str().parse::<usize>().ok())
-                .unwrap_or(0);
-
-            if size == 0 {
-                continue;
-            }
-
-            let mut id_match = false;
-            if let Some(imdb_id) = imdb_hint {
-                if body.contains(&format!("imdb://{imdb_id}")) {
-                    id_match = true;
-                }
-            }
-            if let Some(tmdb_id) = tmdb_hint {
-                if body.contains(&format!("tmdb://{tmdb_id}")) {
-                    id_match = true;
-                }
-            }
-
-            let has_external_hints = imdb_hint.is_some() || tmdb_hint.is_some();
-            if has_external_hints && !id_match {
-                continue;
-            }
-
-            if let Some(target) = episode_target {
-                let mut matched_episode = false;
-                for rating_key in extract_plex_rating_keys(&body) {
-                    if plex_rating_key_has_episode(&client, base, token, &rating_key, target).await? {
-                        matched_episode = true;
-                        break;
-                    }
-                }
-                if matched_episode {
-                    return Ok(true);
-                }
-                continue;
-            }
-
-            if has_external_hints {
-                return Ok(true);
-            }
-
-            // If no external IDs are available, non-empty title result is still a useful fallback.
-            if !has_external_hints {
-                return Ok(true);
-            }
-        }
-    }
-
     Ok(false)
 }
 
@@ -5793,5 +5981,151 @@ mod tagged_match_tests {
         // A bad id falls through (None), so indexing goes back to searching.
         let bad = FileIds { tmdb_id: Some(999_999_999), imdb_id: None };
         assert!(lookups.tmdb_from_ids(&key, bad, "movie").await.is_none());
+    }
+}
+
+#[cfg(test)]
+mod media_server_presence_tests {
+    use super::{exists_in_emby_at, exists_in_plex_at, MediaBadgeQuery};
+    use axum::extract::{Path, Query};
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+
+    fn query(filename: &str, title: &str, year: Option<i64>, tmdb: Option<i64>, media_type: &str) -> MediaBadgeQuery {
+        MediaBadgeQuery {
+            id: 1,
+            ftp_path: format!("/media/{filename}"),
+            filename: filename.to_string(),
+            title: Some(title.to_string()),
+            title_en: None,
+            year,
+            imdb_id: None,
+            tmdb_id: tmdb,
+            media_type: Some(media_type.to_string()),
+        }
+    }
+
+    async fn serve(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind mock server");
+        let addr = listener.local_addr().expect("mock server address");
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
+        format!("http://{addr}")
+    }
+
+    /// Fake Emby: Inception and Breaking Bad by id, two films called «Dune»
+    /// by title, and three episodes of Breaking Bad season 1.
+    async fn emby_server() -> String {
+        async fn items(Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+            let get = |k: &str| q.get(k).map(String::as_str).unwrap_or_default();
+            let items = if get("ParentId") == "series-bb" {
+                json!([
+                    {"Id": "e1", "Type": "Episode", "ParentIndexNumber": 1, "IndexNumber": 1},
+                    {"Id": "e2", "Type": "Episode", "ParentIndexNumber": 1, "IndexNumber": 2, "IndexNumberEnd": 3}
+                ])
+            } else if get("AnyProviderIdEquals").contains("tmdb.27205") {
+                json!([{"Id": "m1", "Name": "Origen", "Type": "Movie", "ProductionYear": 2010, "ProviderIds": {"Tmdb": "27205", "Imdb": "tt1375666"}}])
+            } else if get("AnyProviderIdEquals").contains("tmdb.1396") {
+                json!([{"Id": "series-bb", "Name": "Breaking Bad", "Type": "Series", "ProductionYear": 2008, "ProviderIds": {"Tmdb": "1396"}}])
+            } else if get("AnyProviderIdEquals").contains("tmdb.555") {
+                // An old server that ignores the filter and returns anything.
+                json!([{"Id": "x", "Name": "Otra", "Type": "Movie", "ProductionYear": 2001, "ProviderIds": {"Tmdb": "1"}}])
+            } else if get("SearchTerm") == "Dune" {
+                json!([
+                    {"Id": "d1", "Name": "Dune", "Type": "Movie", "ProductionYear": 1984, "ProviderIds": {"Tmdb": "841"}},
+                    {"Id": "d2", "Name": "Dune", "Type": "Movie", "ProductionYear": 2021, "ProviderIds": {"Tmdb": "438631"}}
+                ])
+            } else {
+                json!([])
+            };
+            Json(json!({ "Items": items }))
+        }
+        serve(Router::new().route("/Items", get(items))).await
+    }
+
+    #[tokio::test]
+    async fn emby_matches_by_id_title_year_and_episode() {
+        let base = emby_server().await;
+        let check = |q: MediaBadgeQuery| {
+            let base = base.clone();
+            async move { exists_in_emby_at(&base, "key", &q).await.expect("emby lookup") }
+        };
+        // By id, even with a localised title.
+        assert!(check(query("Inception.2010.mkv", "Inception", Some(2010), Some(27205), "movie")).await);
+        // A server that ignores the id filter does not make everything present.
+        assert!(!check(query("Nada.2001.mkv", "Nada", Some(2001), Some(555), "movie")).await);
+        // Title + year: the 2021 film is there, a 1999 one is not.
+        assert!(check(query("Dune.2021.mkv", "Dune", Some(2021), None, "movie")).await);
+        assert!(!check(query("Dune.1999.mkv", "Dune", Some(1999), None, "movie")).await);
+        // Same title but a different TMDB id: a homonym, not a duplicate.
+        assert!(!check(query("Dune.2021.mkv", "Dune", Some(2021), Some(999), "movie")).await);
+        // Episodes: S01E02 and S01E03 come from one multi-episode file.
+        assert!(check(query("Breaking.Bad.S01E03.mkv", "Breaking Bad", Some(2008), Some(1396), "tv")).await);
+        assert!(!check(query("Breaking.Bad.S02E01.mkv", "Breaking Bad", Some(2008), Some(1396), "tv")).await);
+        assert!(!check(query("Breaking.Bad.S01E03E04.mkv", "Breaking Bad", Some(2008), Some(1396), "tv")).await);
+    }
+
+    /// Fake Plex: Inception with the current agent (ids in `Guid`), Amélie
+    /// with the legacy IMDb agent, and Breaking Bad with two episodes.
+    async fn plex_server() -> String {
+        async fn all(Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+            let get = |k: &str| q.get(k).map(String::as_str).unwrap_or_default();
+            let metadata = match (get("type"), get("guid"), get("title")) {
+                ("1", "tmdb://27205", _) => json!([{
+                    "ratingKey": "10", "title": "Origen", "year": 2010, "guid": "plex://movie/abc",
+                    "Guid": [{"id": "imdb://tt1375666"}, {"id": "tmdb://27205"}]
+                }]),
+                // Ignores the filter and lists the whole library.
+                ("1", "tmdb://555", _) => json!([{"ratingKey": 11, "title": "Otra", "year": 2001, "Guid": [{"id": "tmdb://1"}]}]),
+                ("1", "", "Amelie") => json!([{
+                    "ratingKey": "12", "title": "Amelie", "year": 2001,
+                    "guid": "com.plexapp.agents.imdb://tt0211915?lang=es"
+                }]),
+                ("2", "tmdb://1396", _) => json!([{
+                    "ratingKey": "20", "title": "Breaking Bad", "year": 2008, "Guid": [{"id": "tmdb://1396"}]
+                }]),
+                _ => json!([]),
+            };
+            Json(json!({ "MediaContainer": { "size": 0, "Metadata": metadata } }))
+        }
+        async fn leaves(Path(key): Path<String>) -> Json<Value> {
+            let metadata = if key == "20" {
+                json!([{"parentIndex": 1, "index": 1}, {"parentIndex": 1, "index": 2}])
+            } else {
+                json!([])
+            };
+            Json(json!({ "MediaContainer": { "Metadata": metadata } }))
+        }
+        serve(
+            Router::new()
+                .route("/library/all", get(all))
+                .route("/library/metadata/{key}/allLeaves", get(leaves)),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn plex_matches_by_guid_legacy_agent_and_episode() {
+        let base = plex_server().await;
+        let check = |q: MediaBadgeQuery| {
+            let base = base.clone();
+            async move { exists_in_plex_at(&base, "token", &q).await.expect("plex lookup") }
+        };
+        assert!(check(query("Inception.2010.mkv", "Inception", Some(2010), Some(27205), "movie")).await);
+        assert!(!check(query("Nada.2001.mkv", "Nada", Some(2001), Some(555), "movie")).await);
+        // Legacy agent: the IMDb id lives in the primary guid.
+        let mut amelie = query("Amelie.2001.mkv", "Amelie", Some(2001), None, "movie");
+        amelie.imdb_id = Some("tt0211915".to_string());
+        assert!(check(amelie).await);
+        let mut other = query("Amelie.2001.mkv", "Amelie", Some(2001), None, "movie");
+        other.imdb_id = Some("tt0000001".to_string());
+        assert!(!check(other).await);
+        // Title fallback still checks the year.
+        assert!(!check(query("Amelie.1990.mkv", "Amelie", Some(1990), None, "movie")).await);
+        assert!(check(query("Breaking.Bad.S01E02.mkv", "Breaking Bad", Some(2008), Some(1396), "tv")).await);
+        assert!(!check(query("Breaking.Bad.S01E05.mkv", "Breaking Bad", Some(2008), Some(1396), "tv")).await);
     }
 }

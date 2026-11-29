@@ -1042,17 +1042,41 @@ const messages = {
     en: "Media Servers",
   },
   "settings.mediaServersDescription": {
-    es: "Conexiones opcionales para comprobar presencia en librerías y futuros flujos de reproducción.",
-    en: "Optional connections used for library presence checks and downstream playback workflows.",
+    es: "Opcional. Con Emby o Plex conectado, cada ficha marca si el título ya está en tu servidor y te avisa antes de descargar algo que ya tienes.",
+    en: "Optional. With Emby or Plex connected, every card shows whether the title is already on your server and you get a warning before downloading something you already have.",
   },
   "settings.embyDescription": {
-    es: "Comprueba si los títulos visibles ya existen en Emby.",
-    en: "Check whether visible titles already exist in Emby.",
+    es: "Busca cada título en tu Emby por su ID de TMDB o IMDb (o por título y año) y, en series, por temporada y episodio.",
+    en: "Looks each title up in your Emby by its TMDB or IMDb ID (or by title and year) and, for shows, by season and episode.",
   },
   "settings.plexDescription": {
-    es: "Preparado para conectividad con Plex y futuras comprobaciones de presencia en la librería.",
-    en: "Prepared for Plex connectivity and later library presence checks.",
+    es: "Busca cada título en tu Plex por su ID de TMDB o IMDb (o por título y año) y, en series, por temporada y episodio.",
+    en: "Looks each title up in your Plex by its TMDB or IMDb ID (or by title and year) and, for shows, by season and episode.",
   },
+  "duplicate.titleOne": {
+    es: "«{title}» ya está en {servers}",
+    en: "“{title}” is already on {servers}",
+  },
+  "duplicate.descriptionOne": {
+    es: "Lo tienes en tu servidor multimedia. Si lo descargas otra vez tendrás un duplicado. ¿Lo descargas igualmente?",
+    en: "It's already on your media server. Downloading it again will leave you with a duplicate. Download it anyway?",
+  },
+  "duplicate.titleMany": {
+    es: "{count} de {total} ya están en {servers}",
+    en: "{count} of {total} are already on {servers}",
+  },
+  "duplicate.descriptionMany": {
+    es: "Puedes bajar solo lo que te falta o descargarlo todo igualmente.",
+    en: "You can download only what's missing or download everything anyway.",
+  },
+  "duplicate.moreItems": { es: "y {count} más", en: "and {count} more" },
+  "duplicate.downloadAnyway": { es: "Descargar igualmente", en: "Download anyway" },
+  "duplicate.downloadAll": { es: "Descargar todo", en: "Download all" },
+  "duplicate.downloadMissing": {
+    es: "Solo los que faltan ({count})",
+    en: "Only the missing ones ({count})",
+  },
+  "duplicate.checking": { es: "Comprobando tu servidor…", en: "Checking your server…" },
   "settings.serverUrl": { es: "URL del servidor", en: "Server URL" },
   "settings.apiKey": { es: "API Key", en: "API Key" },
   "settings.embyApiPlaceholder": { es: "API key de Emby", en: "Emby API key" },
