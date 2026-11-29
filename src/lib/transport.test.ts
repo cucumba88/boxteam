@@ -25,9 +25,6 @@ const DESKTOP_ONLY = new Set([
   "clear_completed_uploads",
   // native folder / settings checks gated in Settings and the wizard
   "open_download_folder",
-  "ftp_list_root_dirs_preview",
-  "test_plex_connection",
-  "test_emby_connection",
   "test_telegram",
   "test_telegram_upload_sample",
   "detect_telegram_chat",

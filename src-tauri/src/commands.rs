@@ -3338,8 +3338,13 @@ pub async fn ftp_list_root_dirs(
         &crate::ftp::FtpEndpoint::from_config(&config),
         &config.ftp_root,
     ).await?;
-    // Parse directory entries (Unix: starts with 'd', Windows: contains '<DIR>')
-    let dirs = entries.into_iter().filter_map(|line| {
+    Ok(parse_dir_names(entries))
+}
+
+/// Directory names from a raw FTP `LIST` (Unix: starts with 'd', Windows:
+/// contains '<DIR>'), without `.` and `..`.
+pub fn parse_dir_names(entries: Vec<String>) -> Vec<String> {
+    entries.into_iter().filter_map(|line| {
         let is_dir = line.starts_with('d') || line.to_uppercase().contains("<DIR>");
         if !is_dir { return None; }
         let parts: Vec<&str> = line.split_whitespace().collect();
@@ -3348,8 +3353,7 @@ pub async fn ftp_list_root_dirs(
             let name = parts[name_start..].join(" ");
             if name != "." && name != ".." { Some(name) } else { None }
         } else { None }
-    }).collect();
-    Ok(dirs)
+    }).collect()
 }
 
 #[tauri::command]
@@ -3371,28 +3375,7 @@ pub async fn ftp_list_root_dirs_preview(
         tls_accept_invalid_certs: tls_accept_invalid_certs.unwrap_or(false),
     };
     let entries = crate::ftp::list_raw(&ep, &root).await?;
-    let dirs = entries
-        .into_iter()
-        .filter_map(|line| {
-            let is_dir = line.starts_with('d') || line.to_uppercase().contains("<DIR>");
-            if !is_dir {
-                return None;
-            }
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            let name_start = if line.starts_with('d') { 8 } else { 3 };
-            if parts.len() > name_start {
-                let name = parts[name_start..].join(" ");
-                if name != "." && name != ".." {
-                    Some(name)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        })
-        .collect();
-    Ok(dirs)
+    Ok(parse_dir_names(entries))
 }
 
 #[tauri::command]

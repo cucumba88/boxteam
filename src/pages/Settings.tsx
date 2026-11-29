@@ -985,6 +985,7 @@ export default function Settings({
   const [loadingRaw, setLoadingRaw] = useState(false);
   const [rootDirs, setRootDirs] = useState<string[] | null>(null);
   const [loadingDirs, setLoadingDirs] = useState(false);
+  const [rootDirsError, setRootDirsError] = useState("");
   const [embyStatus, setEmbyStatus] = useState<ConnectionState>("idle");
   const [embyMsg, setEmbyMsg] = useState("");
   const [plexStatus, setPlexStatus] = useState<ConnectionState>("idle");
@@ -1489,6 +1490,7 @@ export default function Settings({
 
   const loadRootDirs = async () => {
     setLoadingDirs(true);
+    setRootDirsError("");
     try {
       const dirs = await call<string[]>("ftp_list_root_dirs_preview", {
         host: form.ftp_host,
@@ -1511,8 +1513,10 @@ export default function Settings({
             }
           : current,
       );
-    } catch {
-      setRootDirs([]);
+    } catch (error: unknown) {
+      // Keep the saved assignments on screen: a failed listing must not look
+      // like "no folders".
+      setRootDirsError(String(error));
     } finally {
       setLoadingDirs(false);
     }
@@ -2959,6 +2963,19 @@ export default function Settings({
                     : t(language, "settings.loadRootFolders")}
                 </button>
               </div>
+
+              {rootDirsError && (
+                <div
+                  role="alert"
+                  style={{
+                    ...subtextStyle,
+                    color: "var(--color-danger)",
+                    marginBottom: 10,
+                  }}
+                >
+                  {rootDirsError}
+                </div>
+              )}
 
               {folderDirs.length > 0 ? (
                 <div style={{ display: "grid", gap: 8 }}>
