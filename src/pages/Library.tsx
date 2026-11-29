@@ -38,6 +38,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useIndexing, MediaItem } from "../hooks/useIndexing";
 import { useDownload } from "../hooks/useDownload";
+import DuplicateDownloadDialog from "../features/mediaServers/DuplicateDownloadDialog";
+import { useDuplicateDownloadGuard } from "../features/mediaServers/useDuplicateDownloadGuard";
+import type { MediaBadge } from "../features/mediaServers/presence";
 import { useDownloads } from "../hooks/useDownloads";
 import FilterBar, { type Filters } from "../components/FilterBar";
 import FilterChipRow from "../components/FilterChipRow";
@@ -957,7 +960,32 @@ export default function Library({
     if (found) handleCardSelect(found);
   };
 
-  const handleDownloadSeason = async (episodes: MediaItem[]) => {
+  const mergeBadges = useCallback((fresh: Record<number, MediaBadge>) => {
+    setBadgeMap((prev) => ({ ...prev, ...fresh }));
+  }, []);
+  const { confirmDownload, dialogRequest, chooseDuplicate } =
+    useDuplicateDownloadGuard({ badgeMap, onBadges: mergeBadges });
+
+  /** Download one item, asking first if it is already on Plex/Emby. */
+  const guardedDownload = async (item: MediaItem): Promise<number> => {
+    if (isDownloadPending(item.ftp_path)) return -1;
+    const [confirmed] = await confirmDownload([item]);
+    if (!confirmed) return -1;
+    return startDownload(confirmed);
+  };
+
+  const handleDownloadSeason = async (seasonEpisodes: MediaItem[]) => {
+    const pending = seasonEpisodes.filter((ep) => {
+      const existingDownload = downloadMap.get(ep.ftp_path);
+      return !(
+        isDownloadPending(ep.ftp_path) ||
+        existingDownload?.status === "queued" ||
+        existingDownload?.status === "downloading" ||
+        existingDownload?.status === "done" ||
+        badgeMap[ep.id]?.downloaded === true
+      );
+    });
+    const episodes = await confirmDownload(pending);
     for (const ep of episodes) {
       const existingDownload = downloadMap.get(ep.ftp_path);
       const isActive =
@@ -1957,7 +1985,7 @@ export default function Library({
         checkedIds={checkedIds}
         onToggleCheck={toggleCheck}
         onCardSelect={handleCardSelect}
-        onDownload={startDownload}
+        onDownload={guardedDownload}
         resetKey={viewResetKey}
         language={language}
         badgeMap={badgeMap}
@@ -2829,7 +2857,7 @@ export default function Library({
               setTvShow(null);
               popDetailFromUrl();
             }}
-            onDownload={startDownload}
+            onDownload={guardedDownload}
             onDownloadSeason={handleDownloadSeason}
             downloadMap={downloadMap}
             isDownloadPending={isDownloadPending}
@@ -2874,7 +2902,7 @@ export default function Library({
             downloadMap={downloadMap}
             downloadedBadgeMap={badgeMap}
             isDownloaded={!!badgeMap[selected.id]?.downloaded}
-            onDownload={startDownload}
+            onDownload={guardedDownload}
             isDownloadPending={isDownloadPending}
             onRetry={retryDownload}
             watchlistedTmdbIds={watchlist.watchlistedTmdbIds}
@@ -3793,6 +3821,12 @@ export default function Library({
           }}
         />
       )}
+
+      <DuplicateDownloadDialog
+        request={dialogRequest}
+        language={language}
+        onChoose={chooseDuplicate}
+      />
 
       {watchlistShowAdd && (
         <WatchlistAddModal
