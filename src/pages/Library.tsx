@@ -833,8 +833,11 @@ export default function Library({
       return;
     }
 
-    hasStartedInitialIndexRef.current = true;
+    // Mark it started only when the timer fires: StrictMode (dev) mounts,
+    // cleans up and re-runs this effect, and marking it before would cancel
+    // the first timer and skip the second.
     const timer = window.setTimeout(() => {
+      hasStartedInitialIndexRef.current = true;
       requestIndexing().catch(console.error);
     }, 0);
 
