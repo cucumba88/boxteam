@@ -180,6 +180,23 @@ export const WEB_ROUTES: Record<
     { notify_new_content: a.notifyNewContent, notify_downloads: a.notifyDownloads },
   ],
   revoke_telegram_sub: ["DELETE", "/notifications/subscription"],
+  // Announcement channel (Settings → Avisos → Canal de anuncios)
+  check_telegram_setup: (a) => [
+    "POST",
+    "/telegram/setup-check",
+    { token: a.token, chat_id: a.chatId },
+  ],
+  detect_telegram_chat: (a) => ["POST", "/telegram/detect-chat", { token: a.token }],
+  test_telegram: (a) => [
+    "POST",
+    "/telegram/test",
+    { token: a.token, chat_id: a.chatId },
+  ],
+  test_telegram_upload_sample: (a) => [
+    "POST",
+    "/telegram/test-sample",
+    { token: a.token, chat_id: a.chatId },
+  ],
   get_ftp_permissions: ["GET", "/ftp/permissions"],
   test_ftp_connection: (a) => [
     "POST",

@@ -25,10 +25,6 @@ const DESKTOP_ONLY = new Set([
   "clear_completed_uploads",
   // native folder / settings checks gated in Settings and the wizard
   "open_download_folder",
-  "test_telegram",
-  "test_telegram_upload_sample",
-  "detect_telegram_chat",
-  "check_telegram_setup",
 ]);
 
 type AxumRoute = { method: string; pattern: RegExp; path: string };

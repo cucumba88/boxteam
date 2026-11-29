@@ -6,7 +6,7 @@ pub mod rate_limit;
 pub mod redact;
 
 use axum::{
-    extract::Request,
+    extract::{DefaultBodyLimit, Request},
     middleware,
     response::Response,
     routing::{delete, get, post, put},
@@ -167,6 +167,13 @@ fn build_router(state: AppState) -> Router {
         .route("/settings/emby-test",      post(handlers::test_emby_handler))
         .route("/settings/plex-test",      post(handlers::test_plex_handler))
         .route("/ftp/root-dirs",           post(handlers::ftp_root_dirs_handler))
+        .route("/backup/export",           post(handlers::backup_export_handler))
+        .route("/backup/import",           post(handlers::backup_import_handler)
+            .layer(DefaultBodyLimit::max(handlers::BACKUP_UPLOAD_LIMIT)))
+        .route("/telegram/setup-check",    post(handlers::telegram_setup_check_handler))
+        .route("/telegram/detect-chat",    post(handlers::telegram_detect_chat_handler))
+        .route("/telegram/test",           post(handlers::telegram_test_handler))
+        .route("/telegram/test-sample",    post(handlers::telegram_test_sample_handler))
         .route("/ratings/refresh",         post(handlers::refresh_ratings_handler))
         .route("/webgui/config",           get(handlers::get_webgui_config_handler).put(handlers::put_webgui_config_handler))
         .route("/tmdb/search",             post(handlers::search_tmdb_handler))

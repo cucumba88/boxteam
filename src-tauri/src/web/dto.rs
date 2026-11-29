@@ -240,6 +240,23 @@ pub struct TestMediaServerRequest {
     pub secret: String,
 }
 
+/// Settings → Sistema → "Exportar backup": the admin types their password
+/// again, so a stolen session token alone can't download every stored secret.
+#[derive(Debug, Deserialize)]
+pub struct BackupExportRequest {
+    pub password: String,
+}
+
+/// Settings → Avisos → announcement channel checks. The token may be
+/// `***REDACTED***` to reuse the stored one: it is only ever sent to
+/// Telegram's own API, so there is no endpoint to redirect it to.
+#[derive(Debug, Deserialize)]
+pub struct TelegramChannelRequest {
+    pub token: String,
+    #[serde(default)]
+    pub chat_id: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct TestApiKeyRequest {
     pub api_key: String,

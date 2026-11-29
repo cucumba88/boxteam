@@ -200,6 +200,81 @@ const PRESERVED_ON_FACTORY_RESET_SQL: &str =
     "key IN ('bootstrap_complete', 'last_app_version', 'last_update_backup_path') \
      OR key LIKE 'webgui\\_%' ESCAPE '\\'";
 
+/// Tables holding web access, parents first. Kept from the running database
+/// when a backup is restored from the web interface. Static names: they are
+/// interpolated into SQL, so never build this from input.
+const WEB_ACCESS_TABLES: [&str; 6] = [
+    "web_users",
+    "web_sessions",
+    "web_otp_challenges",
+    "web_invites",
+    "telegram_subscriptions",
+    "telegram_verify_tokens",
+];
+
+/// Live login material stripped from a downloaded backup.
+const WEB_LOGIN_TABLES: [&str; 4] = [
+    "web_sessions",
+    "web_otp_challenges",
+    "web_invites",
+    "telegram_verify_tokens",
+];
+
+/// Rows copied out of one table, with their column names.
+struct TableRows {
+    table: &'static str,
+    columns: Vec<String>,
+    rows: Vec<Vec<rusqlite::types::Value>>,
+}
+
+impl TableRows {
+    fn restore(&self, conn: &Connection) -> Result<(), String> {
+        if self.rows.is_empty() {
+            return Ok(());
+        }
+        // Column names come from this database's own schema, never from input.
+        let columns = self
+            .columns
+            .iter()
+            .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let placeholders = (1..=self.columns.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!("INSERT INTO {} ({columns}) VALUES ({placeholders})", self.table);
+        let mut stmt = conn.prepare(&sql).map_err(|e| format!("restore {}: {e}", self.table))?;
+        for row in &self.rows {
+            stmt.execute(rusqlite::params_from_iter(row.iter()))
+                .map_err(|e| format!("restore {}: {e}", self.table))?;
+        }
+        Ok(())
+    }
+}
+
+fn snapshot_rows(
+    conn: &Connection,
+    table: &'static str,
+    filter: &str,
+) -> Result<TableRows, String> {
+    let mut stmt = conn
+        .prepare(&format!("SELECT * FROM {table}{filter}"))
+        .map_err(|e| format!("snapshot {table}: {e}"))?;
+    let columns: Vec<String> = stmt.column_names().map(|c| c.to_string()).collect();
+    let width = columns.len();
+    let rows = stmt
+        .query_map([], |row| {
+            (0..width)
+                .map(|i| row.get::<_, rusqlite::types::Value>(i))
+                .collect::<SqlResult<Vec<_>>>()
+        })
+        .map_err(|e| format!("snapshot {table}: {e}"))?
+        .collect::<SqlResult<Vec<_>>>()
+        .map_err(|e| format!("snapshot {table}: {e}"))?;
+    Ok(TableRows { table, columns, rows })
+}
+
 /// Data folder name under the OS data dir (was `oscata-tauri` before the
 /// BoxTeam rename — see `Db::migrate_legacy_dir`).
 pub const DATA_DIR_NAME: &str = "boxteam";
@@ -1634,6 +1709,71 @@ impl Db {
                 .map_err(|e| e.to_string())?;
         }
         Self::apply_migrations(&dest_conn).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Backup for the web "Exportar backup" button: same copy as
+    /// [`Db::export_database_to`], minus live login material (sessions, OTP
+    /// codes, pending invites and Telegram link codes). A leaked backup file
+    /// must not hand out working sessions.
+    pub fn export_database_for_download(&self, target_path: &str) -> Result<(), String> {
+        self.export_database_to(target_path)?;
+        let copy = Connection::open(target_path).map_err(|e| e.to_string())?;
+        for table in WEB_LOGIN_TABLES {
+            // Static table names from WEB_LOGIN_TABLES: nothing user-supplied.
+            copy.execute(&format!("DELETE FROM {table}"), [])
+                .map_err(|e| format!("backup: {table}: {e}"))?;
+        }
+        copy.execute_batch("VACUUM;").map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Restore from the web interface. Like [`Db::import_database_from`], but
+    /// web access stays as it is now: accounts, sessions, invites, personal
+    /// Telegram links and the `app_config` keys a factory reset keeps
+    /// (bootstrap flag, web-GUI settings) come from the current database, not
+    /// the backup. Restoring a desktop backup (no web users, no bootstrap
+    /// flag) would otherwise lock the admin out and reopen
+    /// `/api/auth/bootstrap` to anyone on the network (docs/SECURITY.md §9).
+    pub fn import_database_keeping_web_access(&self, source_path: &str) -> Result<(), String> {
+        let source = std::path::Path::new(source_path);
+        if !source.exists() {
+            return Err("Selected backup file does not exist".to_string());
+        }
+        let source_conn = Connection::open(source).map_err(|e| e.to_string())?;
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+
+        let mut kept = Vec::new();
+        for table in WEB_ACCESS_TABLES {
+            kept.push(snapshot_rows(&conn, table, "")?);
+        }
+        let kept_config = snapshot_rows(
+            &conn,
+            "app_config",
+            &format!(" WHERE {PRESERVED_ON_FACTORY_RESET_SQL}"),
+        )?;
+
+        {
+            let backup = rusqlite::backup::Backup::new(&source_conn, &mut conn)
+                .map_err(|e| e.to_string())?;
+            backup
+                .run_to_completion(128, std::time::Duration::from_millis(5), None)
+                .map_err(|e| e.to_string())?;
+        }
+        Self::apply_migrations(&conn).map_err(|e| e.to_string())?;
+
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        // Children before parents (sessions/OTP reference web_users).
+        for table in WEB_ACCESS_TABLES.iter().rev() {
+            tx.execute(&format!("DELETE FROM {table}"), [])
+                .map_err(|e| format!("restore: {table}: {e}"))?;
+        }
+        tx.execute(&format!("DELETE FROM app_config WHERE {PRESERVED_ON_FACTORY_RESET_SQL}"), [])
+            .map_err(|e| e.to_string())?;
+        for rows in kept.iter().chain(std::iter::once(&kept_config)) {
+            rows.restore(&tx)?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -3687,6 +3827,63 @@ mod tests {
         assert_eq!(db.load_app_value("last_app_version").ok().flatten().as_deref(), Some("0.16.0"));
         assert_eq!(db.load_app_value("ftp_host").ok().flatten(), None);
         assert_eq!(db.load_last_indexed_at().expect("load"), None);
+    }
+
+    fn temp_backup_path(name: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("boxteam-test-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir.join("backup.db").to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn web_restore_keeps_current_web_access() {
+        // A desktop backup: library + settings, no web users, no bootstrap flag.
+        let desktop = in_memory_db();
+        seed_for_reset(&desktop);
+        {
+            let conn = desktop.conn.lock().unwrap();
+            conn.execute("DELETE FROM app_config WHERE key = 'bootstrap_complete'", []).unwrap();
+            conn.execute("UPDATE app_config SET value = 'false' WHERE key = 'webgui_enabled'", []).unwrap();
+        }
+        let path = temp_backup_path("restore");
+        desktop.export_database_to(&path).expect("export");
+
+        // The running web instance: one admin with a session, its own web config.
+        let web = in_memory_db();
+        let admin = web.create_web_user("admin@example.test", "hash", "admin").expect("user");
+        web.create_web_session(admin.id, "tok").expect("session");
+        web.save_app_value("bootstrap_complete", "1").expect("flag");
+        web.save_app_value("webgui_enabled", "true").expect("webgui");
+
+        web.import_database_keeping_web_access(&path).expect("restore");
+
+        assert_eq!(web.count_media_items().expect("count"), 2, "library comes from the backup");
+        assert_eq!(web.load_app_value("ftp_host").ok().flatten().as_deref(), Some("x"));
+        assert_eq!(web.web_user_count().expect("users"), 1, "admin survives");
+        assert_eq!(web.load_app_value("bootstrap_complete").ok().flatten().as_deref(), Some("1"));
+        assert_eq!(web.load_app_value("webgui_enabled").ok().flatten().as_deref(), Some("true"));
+        let sessions: i64 = web.conn.lock().unwrap()
+            .query_row("SELECT COUNT(*) FROM web_sessions WHERE id = 'tok'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sessions, 1, "the admin stays logged in");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn downloaded_backup_has_no_live_sessions() {
+        let db = in_memory_db();
+        seed_for_reset(&db);
+        let admin = db.create_web_user("admin@example.test", "hash", "admin").expect("user");
+        db.create_web_session(admin.id, "tok").expect("session");
+        let path = temp_backup_path("download");
+        db.export_database_for_download(&path).expect("export");
+        let copy = Connection::open(&path).unwrap();
+        let sessions: i64 = copy.query_row("SELECT COUNT(*) FROM web_sessions", [], |r| r.get(0)).unwrap();
+        let users: i64 = copy.query_row("SELECT COUNT(*) FROM web_users", [], |r| r.get(0)).unwrap();
+        let media: i64 = copy.query_row("SELECT COUNT(*) FROM media_items", [], |r| r.get(0)).unwrap();
+        assert_eq!((sessions, users, media), (0, 1, 2));
+        drop(copy);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

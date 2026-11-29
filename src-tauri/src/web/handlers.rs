@@ -1,8 +1,9 @@
 use std::net::SocketAddr;
 
 use axum::{
-    extract::{ConnectInfo, Path, State},
-    http::{HeaderMap, StatusCode},
+    extract::{ConnectInfo, Multipart, Path, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
     Json,
 };
 use serde_json::Value;
@@ -558,6 +559,186 @@ pub async fn factory_reset_handler(
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
+// ── Backups (Settings → Sistema → Backups y restauración) ─────────────────────
+// Web twins of the desktop export/import buttons. A backup holds every stored
+// secret (FTP password, API keys, bot token), so both ask the admin for their
+// password again, rate-limited like a login (docs/SECURITY.md §3).
+
+/// Largest backup the import endpoint accepts.
+pub const BACKUP_UPLOAD_LIMIT: usize = 1024 * 1024 * 1024;
+
+async fn confirm_admin_password(
+    state: &AppState,
+    admin: &crate::db::WebUser,
+    password: &str,
+    headers: &HeaderMap,
+    peer: SocketAddr,
+) -> ApiResult<()> {
+    let ip = client_ip(headers, peer.ip());
+    if let Err(retry_after) = rate_limit::check_login_allowed(&admin.email, ip) {
+        return Err(ApiError {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            message: format!(
+                "Demasiados intentos. Vuelve a probar en {} s.",
+                retry_after.as_secs()
+            ),
+        });
+    }
+    let (_user, hash) = state
+        .db
+        .get_web_user_by_email(&admin.email)
+        .map_err(ApiError::from)?
+        .ok_or_else(ApiError::unauthorized)?;
+    if !verify_password(password, &hash)? {
+        rate_limit::record_failure(&admin.email, ip);
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "La contraseña no es correcta.".into(),
+        });
+    }
+    rate_limit::clear(&admin.email, ip);
+    Ok(())
+}
+
+/// A file under `<data dir>/tmp` for one backup transfer.
+fn backup_temp_path(state: &AppState, kind: &str) -> ApiResult<std::path::PathBuf> {
+    let dir = state.db.data_dir().join("tmp");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| ApiError::internal(format!("{}: {e}", dir.display())))?;
+    let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
+    Ok(dir.join(format!("backup-{kind}-{stamp}.db")))
+}
+
+pub async fn backup_export_handler(
+    AdminUser(admin): AdminUser,
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<BackupExportRequest>,
+) -> ApiResult<Response> {
+    confirm_admin_password(&state, &admin, &body.password, &headers, peer).await?;
+    let path = backup_temp_path(&state, "export")?;
+    let path_str = path.to_string_lossy().to_string();
+    let result = state.db.export_database_for_download(&path_str);
+    let bytes = match result {
+        Ok(()) => tokio::fs::read(&path).await.map_err(|e| ApiError::internal(e.to_string())),
+        Err(e) => Err(ApiError::from(e)),
+    };
+    let _ = tokio::fs::remove_file(&path).await;
+    let bytes = bytes?;
+    let filename = format!(
+        "boxteam-library-backup-{}.db",
+        chrono::Local::now().format("%Y%m%d-%H%M")
+    );
+    let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+        .map_err(|e| ApiError::internal(e.to_string()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/vnd.sqlite3")),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+/// True when `path` is a SQLite database with a BoxTeam library in it.
+fn looks_like_library_backup(path: &std::path::Path) -> bool {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ) else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('media_items', 'app_config')",
+        [],
+        |r| r.get::<_, i64>(0),
+    )
+    .map(|n| n == 2)
+    .unwrap_or(false)
+}
+
+/// Multipart form: `password` (the admin's password) and `file` (the backup).
+pub async fn backup_import_handler(
+    AdminUser(admin): AdminUser,
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    mut form: Multipart,
+) -> ApiResult<Json<Value>> {
+    let path = backup_temp_path(&state, "import")?;
+    let result = receive_and_import(&state, &admin, &path, &headers, peer, &mut form).await;
+    let _ = tokio::fs::remove_file(&path).await;
+    result?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+async fn receive_and_import(
+    state: &AppState,
+    admin: &crate::db::WebUser,
+    path: &std::path::Path,
+    headers: &HeaderMap,
+    peer: SocketAddr,
+    form: &mut Multipart,
+) -> ApiResult<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut password: Option<String> = None;
+    let mut got_file = false;
+    while let Some(mut field) = form
+        .next_field()
+        .await
+        .map_err(|e| ApiError::bad_request(e.to_string()))?
+    {
+        match field.name() {
+            Some("password") => {
+                password = Some(field.text().await.map_err(|e| ApiError::bad_request(e.to_string()))?);
+            }
+            Some("file") => {
+                // Check the password before writing anything to disk.
+                let Some(pw) = password.as_deref() else {
+                    return Err(ApiError::bad_request("Falta la contraseña."));
+                };
+                confirm_admin_password(state, admin, pw, headers, peer).await?;
+                let mut out = tokio::fs::File::create(path)
+                    .await
+                    .map_err(|e| ApiError::internal(e.to_string()))?;
+                while let Some(chunk) = field
+                    .chunk()
+                    .await
+                    .map_err(|e| ApiError::bad_request(e.to_string()))?
+                {
+                    out.write_all(&chunk).await.map_err(|e| ApiError::internal(e.to_string()))?;
+                }
+                out.flush().await.map_err(|e| ApiError::internal(e.to_string()))?;
+                got_file = true;
+            }
+            _ => {}
+        }
+    }
+    if !got_file {
+        return Err(ApiError::bad_request("No se ha recibido ningún archivo."));
+    }
+    if !looks_like_library_backup(path) {
+        return Err(ApiError::bad_request(
+            "Ese archivo no es un backup de BoxTeam.",
+        ));
+    }
+    // Hold the indexing flag so no index pass writes while the DB is swapped.
+    let Some(_guard) = crate::commands::IndexingGuard::try_acquire() else {
+        return Err(ApiError::bad_request(
+            "Hay una indexación en curso. Espera a que termine e inténtalo de nuevo.",
+        ));
+    };
+    state
+        .db
+        .import_database_keeping_web_access(&path.to_string_lossy())
+        .map_err(ApiError::from)?;
+    Ok(())
+}
+
 // ── Downloads ────────────────────────────────────────────────────────────────
 
 pub async fn get_downloads(
@@ -888,6 +1069,66 @@ pub async fn test_plex_handler(
     let token = media_server_secret(&body.secret, &body.url, &config.plex_url, &config.plex_token, "el token de Plex")?;
     let name = crate::commands::test_plex_connection(body.url, token).await.map_err(ApiError::from)?;
     Ok(Json(name))
+}
+
+// ── Telegram announcement channel (Settings → Avisos) ──────────────────────
+// Web twins of the desktop `check_telegram_setup`, `detect_telegram_chat`,
+// `test_telegram` and `test_telegram_upload_sample` commands. Admin-only,
+// like the other connection tests.
+
+fn telegram_token(state: &AppState, provided: &str) -> ApiResult<String> {
+    let config = state.db.load_config().map_err(ApiError::from)?;
+    let token = redact::preserve(provided.trim(), &config.telegram_bot_token);
+    if token.trim().is_empty() {
+        return Err(ApiError::bad_request("Falta el token del bot."));
+    }
+    Ok(token.trim().to_string())
+}
+
+pub async fn telegram_setup_check_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<crate::web::dto::TelegramChannelRequest>,
+) -> ApiResult<Json<crate::telegram::SetupCheck>> {
+    let token = telegram_token(&state, &body.token)?;
+    let check = crate::commands::check_telegram_setup(token, body.chat_id.trim().to_string())
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(check))
+}
+
+pub async fn telegram_detect_chat_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<crate::web::dto::TelegramChannelRequest>,
+) -> ApiResult<Json<crate::telegram::DetectedChat>> {
+    let token = telegram_token(&state, &body.token)?;
+    let chat = crate::commands::detect_telegram_chat(token).await.map_err(ApiError::from)?;
+    Ok(Json(chat))
+}
+
+pub async fn telegram_test_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<crate::web::dto::TelegramChannelRequest>,
+) -> ApiResult<Json<Value>> {
+    let token = telegram_token(&state, &body.token)?;
+    crate::commands::test_telegram(token, body.chat_id.trim().to_string())
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn telegram_test_sample_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<crate::web::dto::TelegramChannelRequest>,
+) -> ApiResult<Json<Value>> {
+    let token = telegram_token(&state, &body.token)?;
+    crate::commands::test_telegram_upload_sample(token, body.chat_id.trim().to_string())
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 /// Settings → FTP permission report. Admin-only: the probe writes (and
