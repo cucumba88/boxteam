@@ -67,6 +67,7 @@ import LibraryMaintenance from "../features/maintenance/LibraryMaintenance";
 import AppUpdatesSection from "../features/updates/AppUpdatesSection";
 import { TelegramBotGuide } from "../features/uploads/TelegramBotGuide";
 import TelegramSetupWizard from "../features/notifications/TelegramSetupWizard";
+import WebBackupControls from "../features/backups/WebBackupControls";
 import {
   SETTINGS_GROUPS,
   SettingsNavContext,
@@ -895,6 +896,10 @@ export default function Settings({
   const canWrite =
     isTauri() ||
     Boolean(user && (user.role === "admin" || user.role === "editor"));
+  // The announcement-channel checks are admin-only on the web API, like the
+  // other connection tests.
+  const canConfigureChannel =
+    isTauri() || Boolean(user && user.role === "admin");
   const [form, setForm] = useState<Config | null>(null);
   // Snapshot of the last loaded/saved config. The save bar only appears
   // while `form` differs from it.
@@ -4012,8 +4017,7 @@ export default function Settings({
               </SectionCard>
             )}
 
-            {isTauri() && (
-              <SectionCard
+            <SectionCard
                 group="notifications"
                 keywords="telegram bot token chat id canal grupo avisos anuncios notifications channel"
                 icon={Bell}
@@ -4076,15 +4080,14 @@ export default function Settings({
                       gap: 14,
                     }}
                   >
-                    {!canWrite && (
+                    {!canConfigureChannel && (
                       <span style={{ ...subtextStyle }}>
-                        Solo los administradores pueden configurar el bot
-                        global.
+                        {t(language, "settings.telegramChannelAdminOnly")}
                       </span>
                     )}
-                    {canWrite && (
+                    {canConfigureChannel && (
                       <>
-                        {canUpload && (
+                        {(canUpload || !isTauri()) && (
                           <div
                             style={{
                               borderRadius: "var(--radius)",
@@ -4325,243 +4328,6 @@ export default function Settings({
                   </div>
                 )}
               </SectionCard>
-            )}
-
-            {!isTauri() && (
-              <SectionCard
-                group="notifications"
-                keywords="telegram bot token chat id canal grupo avisos anuncios notifications channel"
-                icon={Bell}
-                title="Notificaciones"
-                description={
-                  canWrite
-                    ? "Configura el canal de anuncios de subidas y tus avisos personales por Telegram."
-                    : "Recibe avisos en tu Telegram personal cuando llegue contenido nuevo o tus descargas estén listas."
-                }
-                defaultOpen={false}
-              >
-                {/* Tab strip — only for admins/editors */}
-                {canWrite && (
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 4,
-                      marginBottom: 16,
-                      borderBottom: "1px solid var(--color-border)",
-                      paddingBottom: 0,
-                    }}
-                  >
-                    {(["bot", "personal"] as const).map((tab) => (
-                      <button
-                        key={tab}
-                        onClick={() => setNotifTab(tab)}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          cursor: "pointer",
-                          padding: "6px 14px",
-                          fontSize: 13,
-                          fontWeight: notifTab === tab ? 600 : 400,
-                          color:
-                            notifTab === tab
-                              ? "var(--color-primary)"
-                              : "var(--color-text-muted)",
-                          borderBottom:
-                            notifTab === tab
-                              ? "2px solid var(--color-primary)"
-                              : "2px solid transparent",
-                          transition:
-                            "color 0.15s ease, border-color 0.15s ease",
-                          marginBottom: -1,
-                        }}
-                      >
-                        {tab === "bot" ? "Canal de anuncios" : "Mis avisos"}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {/* Tab: Canal de anuncios (admin-only) */}
-                {notifTab === "bot" && (
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 14,
-                    }}
-                  >
-                    <span style={subtextStyle}>
-                      {t(language, "settings.telegramChannelDesktopOnly")}
-                    </span>
-                  </div>
-                )}
-
-                {/* Tab: Mis avisos */}
-                {notifTab === "personal" && (
-                  <div
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 14,
-                    }}
-                  >
-                    {notifLinkState === "unlinked" && (
-                      <>
-                        <span style={subtextStyle}>
-                          Crea un bot en Telegram con @BotFather, copia su token
-                          y pégalo aquí. Después abre Telegram, busca tu bot y
-                          envíale cualquier mensaje para activarlo.
-                        </span>
-                        <div style={fieldStyle}>
-                          <label style={labelStyle} htmlFor="settings-field-31">
-                            Token de tu bot de Telegram
-                          </label>
-                          <input
-                            id="settings-field-31"
-                            style={inputStyle}
-                            type="password"
-                            value={personalBotToken}
-                            onChange={(e) =>
-                              setPersonalBotToken(e.target.value)
-                            }
-                            placeholder="1234567890:ABCdef..."
-                            autoComplete="off"
-                          />
-                        </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 10,
-                            flexWrap: "wrap",
-                          }}
-                        >
-                          <button
-                            onClick={handleLinkBot}
-                            disabled={
-                              notifLinkStatus === "linking" ||
-                              !personalBotToken.trim()
-                            }
-                            style={{
-                              ...ghostBtn,
-                              opacity:
-                                notifLinkStatus === "linking" ||
-                                !personalBotToken.trim()
-                                  ? 0.5
-                                  : 1,
-                            }}
-                          >
-                            {notifLinkStatus === "linking"
-                              ? "Vinculando..."
-                              : "Vincular bot"}
-                          </button>
-                          {notifLinkStatus === "error" && (
-                            <span
-                              style={{
-                                fontSize: 12,
-                                color: "var(--color-danger)",
-                              }}
-                            >
-                              {notifLinkMsg}
-                            </span>
-                          )}
-                        </div>
-                      </>
-                    )}
-
-                    {notifLinkState === "linked" && personalSub && (
-                      <>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 8,
-                          }}
-                        >
-                          <AppIcon name="check" size={14} />
-                          <span
-                            style={{
-                              fontSize: 13,
-                              color: "var(--color-success)",
-                            }}
-                          >
-                            Bot vinculado — Chat ID:{" "}
-                            <strong>{personalSub.telegram_chat_id}</strong>
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 10,
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: 10,
-                            }}
-                          >
-                            <span
-                              style={{
-                                fontSize: 13,
-                                color: "var(--color-text)",
-                              }}
-                            >
-                              Notificar nuevo contenido en la biblioteca
-                            </span>
-                            <Toggle label="Notificar nuevo contenido en la biblioteca"
-                              checked={personalSub.notify_new_content}
-                              onChange={(v) =>
-                                handleUpdateSubPref("notify_new_content", v)
-                              }
-                            />
-                          </div>
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              gap: 10,
-                            }}
-                          >
-                            <span
-                              style={{
-                                fontSize: 13,
-                                color: "var(--color-text)",
-                              }}
-                            >
-                              Notificar cuando terminen mis descargas
-                            </span>
-                            <Toggle label="Notificar cuando terminen mis descargas"
-                              checked={personalSub.notify_downloads}
-                              onChange={(v) =>
-                                handleUpdateSubPref("notify_downloads", v)
-                              }
-                            />
-                          </div>
-                        </div>
-                        <div>
-                          <button
-                            onClick={handleRevokeSub}
-                            style={{
-                              ...ghostBtn,
-                              color: "var(--color-danger)",
-                              borderColor:
-                                "color-mix(in srgb, var(--color-danger) 40%, transparent)",
-                            }}
-                          >
-                            Desvincular bot
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-              </SectionCard>
-            )}
 
             {(isTauri() || (user && user.role === "admin")) && (
               <SectionCard
@@ -4588,6 +4354,7 @@ export default function Settings({
               </SectionCard>
             )}
 
+            {(isTauri() || (user && user.role === "admin")) && (
             <SectionCard
               group="system"
               keywords="copia seguridad exportar importar restaurar backup export import restore"
@@ -4617,9 +4384,7 @@ export default function Settings({
                     </button>
                   </div>
                 ) : (
-                  <span style={subtextStyle}>
-                    {t(language, "settings.backupsDesktopOnly")}
-                  </span>
+                  <WebBackupControls language={language} />
                 )}
                 <span style={subtextStyle}>
                   {t(language, "settings.backupsHelp")}
@@ -4640,6 +4405,7 @@ export default function Settings({
                 )}
               </div>
             </SectionCard>
+            )}
 
             {(isTauri() || (user && user.role === "admin")) && (
               <SettingsSlot

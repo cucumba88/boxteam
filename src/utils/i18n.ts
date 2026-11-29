@@ -953,13 +953,36 @@ const messages = {
   },
   "settings.exportBackup": { es: "Exportar backup", en: "Export backup" },
   "settings.importBackup": { es: "Importar backup", en: "Import backup" },
-  "settings.backupsDesktopOnly": {
-    es: "Exportar e importar backups solo está disponible en la app de escritorio.",
-    en: "Backup export and import are only available in the desktop app.",
+  "settings.backupPassword": { es: "Tu contraseña", en: "Your password" },
+  "settings.backupPasswordHint": {
+    es: "Escríbela para exportar o importar: el backup incluye las contraseñas y claves guardadas (FTP, TMDB, Telegram…).",
+    en: "Type it to export or import: the backup holds the stored passwords and keys (FTP, TMDB, Telegram…).",
   },
-  "settings.telegramChannelDesktopOnly": {
-    es: "La configuración del canal de anuncios se gestiona desde la app de escritorio.",
-    en: "The announcement channel is configured from the desktop app.",
+  "settings.backupExporting": { es: "Exportando…", en: "Exporting…" },
+  "settings.backupImporting": { es: "Importando…", en: "Importing…" },
+  "settings.backupImportConfirmTitle": {
+    es: "¿Restaurar este backup?",
+    en: "Restore this backup?",
+  },
+  "settings.backupImportConfirmDesc": {
+    es: "Se restaurará «{file}» sobre la biblioteca actual.",
+    en: "“{file}” will be restored over the current library.",
+  },
+  "settings.backupImportReplaces": {
+    es: "La biblioteca, el seguimiento, los perfiles de calidad y los ajustes actuales",
+    en: "The current library, watchlist, quality profiles and settings",
+  },
+  "settings.backupImportKeepsAccess": {
+    es: "Las cuentas web, las sesiones abiertas y los ajustes de la interfaz web",
+    en: "Web accounts, open sessions and the web interface settings",
+  },
+  "settings.backupImportKeepsFtp": {
+    es: "Los archivos del FTP (nunca se tocan)",
+    en: "The files on the FTP server (never touched)",
+  },
+  "settings.telegramChannelAdminOnly": {
+    es: "Solo los administradores pueden configurar el canal de anuncios.",
+    en: "Only admins can set up the announcement channel.",
   },
   "settings.backupsHelp": {
     es: "Los backups incluyen la librería indexada, metadatos TMDB, configuración y estado persistido de descargas.",
