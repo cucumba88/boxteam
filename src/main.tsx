@@ -1,4 +1,7 @@
 import "./lib/legacyStorage";
+// Bundled with the app: the web CSP (font-src 'self') blocks Google Fonts,
+// and the desktop app shouldn't need the network to draw its UI.
+import "@fontsource-variable/inter";
 import "./index.css";
 import React from "react";
 import ReactDOM from "react-dom/client";

@@ -1,5 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
-
 :root {
   --color-bg: #0d0d0f;
   --color-surface: #18181c;
@@ -19,7 +17,7 @@
   --radius-lg: 12px;
   --radius-full: 9999px;
 
-  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
 
   --z-log: 50;
   --z-bottom-tabs: 100;
