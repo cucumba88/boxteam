@@ -816,15 +816,11 @@ pub async fn has_config_handler(State(state): State<AppState>) -> Json<Value> {
     Json(serde_json::json!({"has_config": state.db.has_config().unwrap_or(false)}))
 }
 
-pub async fn test_ftp_handler(
-    AuthUser(_u): AuthUser,
-    State(state): State<AppState>,
-    Json(body): Json<TestFtpRequest>,
-) -> ApiResult<Json<Value>> {
-    // Let Settings test with the stored password (GET /settings returns it
-    // redacted) — but ONLY against the stored host/port/user. Otherwise a
-    // client could point the test at its own server and receive the real
-    // FTP password in the PASS command.
+/// Builds the FTP endpoint for a Settings probe. Settings may send the stored
+/// password redacted (GET /settings returns it that way) — it is swapped back
+/// ONLY for the stored host/port/user. Otherwise a client could point the
+/// probe at its own server and receive the real FTP password in PASS.
+fn ftp_probe_endpoint(state: &AppState, body: TestFtpRequest) -> ApiResult<crate::ftp::FtpEndpoint> {
     let pass = if body.pass == redact::REDACTED {
         match state.db.load_config() {
             Ok(c) if c.ftp_host == body.host && c.ftp_port == body.port && c.ftp_user == body.user => c.ftp_pass,
@@ -833,7 +829,7 @@ pub async fn test_ftp_handler(
     } else {
         body.pass
     };
-    crate::ftp::test_connection(&crate::ftp::FtpEndpoint {
+    Ok(crate::ftp::FtpEndpoint {
         host: body.host,
         port: body.port,
         user: body.user,
@@ -841,9 +837,57 @@ pub async fn test_ftp_handler(
         tls: body.tls,
         tls_accept_invalid_certs: body.tls_accept_invalid_certs,
     })
-    .await
-        .map_err(ApiError::from)?;
+}
+
+pub async fn test_ftp_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<TestFtpRequest>,
+) -> ApiResult<Json<Value>> {
+    let ep = ftp_probe_endpoint(&state, body)?;
+    crate::ftp::test_connection(&ep).await.map_err(ApiError::from)?;
     Ok(Json(serde_json::json!({"ok": true})))
+}
+
+/// Settings → "Cargar carpetas raíz FTP" in web mode (the desktop app uses
+/// the `ftp_list_root_dirs_preview` command). Admin-only, like saving settings.
+pub async fn ftp_root_dirs_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<crate::web::dto::FtpRootDirsRequest>,
+) -> ApiResult<Json<Vec<String>>> {
+    let ep = ftp_probe_endpoint(&state, body.ftp)?;
+    let entries = crate::ftp::list_raw(&ep, &body.root).await.map_err(ApiError::from)?;
+    Ok(Json(crate::commands::parse_dir_names(entries)))
+}
+
+/// Swaps a redacted media-server secret for the stored one, but only when the
+/// URL is the stored one — same rule as saving (redact::preserve_for_endpoint),
+/// so the probe can't ship the stored key to a server the caller picked.
+fn media_server_secret(provided: &str, url: &str, stored_url: &str, stored: &str, field: &str) -> ApiResult<String> {
+    redact::preserve_for_endpoint(provided, stored, url == stored_url, field).map_err(ApiError::bad_request)
+}
+
+pub async fn test_emby_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<crate::web::dto::TestMediaServerRequest>,
+) -> ApiResult<Json<String>> {
+    let config = state.db.load_config().map_err(ApiError::from)?;
+    let key = media_server_secret(&body.secret, &body.url, &config.emby_url, &config.emby_api_key, "la clave de Emby")?;
+    let name = crate::commands::test_emby_connection(body.url, key).await.map_err(ApiError::from)?;
+    Ok(Json(name))
+}
+
+pub async fn test_plex_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<crate::web::dto::TestMediaServerRequest>,
+) -> ApiResult<Json<String>> {
+    let config = state.db.load_config().map_err(ApiError::from)?;
+    let token = media_server_secret(&body.secret, &body.url, &config.plex_url, &config.plex_token, "el token de Plex")?;
+    let name = crate::commands::test_plex_connection(body.url, token).await.map_err(ApiError::from)?;
+    Ok(Json(name))
 }
 
 /// Settings → FTP permission report. Admin-only: the probe writes (and

@@ -226,6 +226,21 @@ pub struct TestFtpRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct FtpRootDirsRequest {
+    #[serde(flatten)]
+    pub ftp: TestFtpRequest,
+    #[serde(default)]
+    pub root: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TestMediaServerRequest {
+    pub url: String,
+    /// Emby API key or Plex token; `***REDACTED***` reuses the stored one.
+    pub secret: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct TestApiKeyRequest {
     pub api_key: String,
 }

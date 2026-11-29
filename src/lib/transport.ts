@@ -48,6 +48,29 @@ export const WEB_ROUTES: Record<
   test_tmdb_key: (a) => ["POST", "/settings/tmdb-test", { api_key: a.apiKey }],
   test_omdb_key: (a) => ["POST", "/settings/omdb-test", { api_key: a.apiKey }],
   test_tvdb_key: (a) => ["POST", "/settings/tvdb-test", { api_key: a.apiKey }],
+  test_emby_connection: (a) => [
+    "POST",
+    "/settings/emby-test",
+    { url: a.url, secret: a.apiKey },
+  ],
+  test_plex_connection: (a) => [
+    "POST",
+    "/settings/plex-test",
+    { url: a.url, secret: a.token },
+  ],
+  ftp_list_root_dirs_preview: (a) => [
+    "POST",
+    "/ftp/root-dirs",
+    {
+      host: a.host,
+      port: a.port,
+      user: a.user,
+      pass: a.pass,
+      tls: a.tls,
+      tls_accept_invalid_certs: a.tlsAcceptInvalidCerts,
+      root: a.root,
+    },
+  ],
   refresh_all_ratings: ["POST", "/ratings/refresh"],
   // Dynamic paths:
   queue_download: (a) => [
