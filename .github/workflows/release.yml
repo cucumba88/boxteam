@@ -1,15 +1,17 @@
 name: Release
 
 # The only workflow that runs on a release tag (v*). A release is published
-# only when everything passes, in this order:
+# only when everything passes:
 #
 #   1. prepare  tag matches package.json / Cargo.toml; creates the release as a draft
-#   2. checks   the full CI (ci.yml): frontend build, script tests, cargo test, audits
-#   3. linux, windows  installers, attached to the draft
-#   4. docker   image (vX.Y.Z, X.Y, latest); after the installers, so `latest`
-#               never moves to a release that failed
-#   5. publish  latest.json for the in-app updater, then draft → published
-#               release (latest)
+#   2. at the same time, on as many runners as are free:
+#        checks          the full CI (ci.yml): frontend build, script tests,
+#                        cargo test, audits
+#        linux, windows  installers, attached to the (still invisible) draft
+#        docker          image pushed as X.Y.Z only
+#   3. publish  once all of 2 passed: latest.json for the in-app updater, moves
+#               the image's X.Y and `latest` tags to X.Y.Z (so `latest` never
+#               points at a broken release), then draft → published release
 #
 # If any step fails the release stays a draft (invisible to users), nothing is
 # announced on Telegram (telegram-release.yml runs only after a successful
@@ -64,7 +66,7 @@ jobs:
       contents: read
 
   linux:
-    needs: checks
+    needs: prepare
     uses: ./.github/workflows/build-linux.yml
     # The updater signing key (TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]).
     secrets: inherit
@@ -72,7 +74,7 @@ jobs:
       contents: write
 
   windows:
-    needs: checks
+    needs: prepare
     uses: ./.github/workflows/build-windows.yml
     # The updater signing key (TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]).
     secrets: inherit
@@ -80,18 +82,21 @@ jobs:
       contents: write
 
   docker:
-    needs: [linux, windows]
+    needs: prepare
     uses: ./.github/workflows/build-docker.yml
+    with:
+      promote: false # publish moves X.Y / latest once everything passed
     permissions:
       contents: read
       packages: write
 
   publish:
-    needs: [linux, windows, docker]
+    needs: [checks, linux, windows, docker]
     runs-on: ${{ fromJSON(vars.LINUX_RUNNER_LABELS || '["self-hosted", "linux", "x64", "unraid"]') }}
     timeout-minutes: 10
     permissions:
       contents: write # publish the draft
+      packages: write # move the image's X.Y / latest tags
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -111,6 +116,26 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node _release/scripts/release-assets.mjs updater-manifest "${{ github.ref_name }}"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Registry-side retag (no layers pulled or pushed): X.Y and latest now
+      # point at this release's image, which the docker job pushed as X.Y.Z.
+      - name: Move the image's X.Y and latest tags
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/boxteam"
+          version="${TAG#v}"
+          docker buildx imagetools create \
+            --tag "$image:${version%.*}" \
+            --tag "$image:latest" \
+            "$image:$version"
 
       - name: Publish the release
         env:

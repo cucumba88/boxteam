@@ -1,10 +1,17 @@
 name: Build Docker
 
-# Called by release.yml for release tags (v*), only after the CI checks and the
-# Linux and Windows builds pass, so `latest` never moves to a broken release.
-# Run it by hand (workflow_dispatch) to get an image for a branch.
+# Called by release.yml for release tags (v*) with promote: false, alongside
+# the checks and the installer builds: it pushes only X.Y.Z, and release.yml's
+# publish job moves X.Y and `latest` once everything passed, so `latest` never
+# points at a broken release. Run it by hand (workflow_dispatch) to get an
+# image for a branch, or for a tag (which then also moves X.Y and latest).
 on:
   workflow_call:
+    inputs:
+      promote:
+        description: Also tag X.Y and latest (release tags only)
+        type: boolean
+        default: true
   workflow_dispatch:
 
 # A newer manual or PR run for the same ref replaces an older one; release tag builds are never cancelled.
@@ -39,7 +46,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Tags: vX.Y.Z, vX.Y and latest on release tags; the branch name on manual runs
+      # Tags: X.Y.Z on release tags, plus X.Y and latest unless promote is
+      # false; the branch name on manual runs. (On workflow_dispatch
+      # inputs.promote is unset, i.e. not false.)
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -48,8 +57,8 @@ jobs:
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ inputs.promote != false }}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && inputs.promote != false }}
 
       - name: Build and push
         uses: docker/build-push-action@v6
