@@ -11,6 +11,7 @@ import {
   wizardField,
   wizardGhostBtn,
   wizardInput,
+  wizardSelect,
   wizardLabel,
   wizardSectionCard,
   wizardSubtext,
@@ -105,7 +106,7 @@ export default function StepTMDB({
             </label>
             <select
               id="wiz-tmdb-lang"
-              style={wizardInput}
+              style={wizardSelect}
               value={defaultLanguage}
               onChange={(e) => setDefaultLanguage(e.target.value as "es" | "en")}
             >

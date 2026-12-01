@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import AppIcon from "../AppIcon";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { t } from "../../utils/i18n";
+import { selectChevron } from "../../lib/formStyles";
 
 /** Shared look for the first-run wizard steps. */
 export const wizardSectionCard: React.CSSProperties = {
@@ -39,6 +40,15 @@ export const wizardInput: React.CSSProperties = {
   fontSize: 14,
   outline: "none",
   boxShadow: "inset 0 1px 0 color-mix(in srgb, white 4%, transparent)",
+};
+
+export const wizardSelect: React.CSSProperties = {
+  ...wizardInput,
+  background: undefined,
+  backgroundColor:
+    "color-mix(in srgb, var(--color-surface-2) 84%, transparent)",
+  ...selectChevron,
+  paddingRight: 34,
 };
 
 export const wizardSubtext: React.CSSProperties = {

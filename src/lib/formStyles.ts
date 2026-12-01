@@ -20,6 +20,20 @@ import type { CSSProperties } from "react";
 const CHEVRON_SVG =
   "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238888a0' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E\")";
 
+/**
+ * Custom chevron for a `<select>` that has its own look and can't spread
+ * `formSelect*`. The native arrow ignores `padding-right` and sits against
+ * the border, so draw this one instead. Set the control's colour with
+ * `backgroundColor` (the `background` shorthand would wipe the image).
+ */
+export const selectChevron: CSSProperties = {
+  appearance: "none",
+  backgroundImage: CHEVRON_SVG,
+  backgroundRepeat: "no-repeat",
+  backgroundPosition: "right 10px center",
+  paddingRight: 30,
+};
+
 // ─── Compact (modals, panels) ─────────────────────────────────────────────────
 
 export const formInputCompact: CSSProperties = {
