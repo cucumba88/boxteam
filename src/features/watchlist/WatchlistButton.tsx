@@ -15,7 +15,9 @@ interface WatchlistButtonProps {
   language: AppLanguage;
   watchlistedTmdbIds: Set<number>;
   onAdd: (params: AddWatchlistParams) => Promise<void>;
-  onNavigateToWatchlist?: () => void;
+  /** Called when the title is already followed and the button is pressed
+   *  again: the button toggles, so a second press stops following it. */
+  onRemove?: (tmdbId: number) => Promise<void>;
   /** Render as a full-width pill button (for side panels) */
   fullWidth?: boolean;
   /** Render as a labelled secondary button next to a primary action
@@ -33,7 +35,7 @@ export default function WatchlistButton({
   language,
   watchlistedTmdbIds,
   onAdd,
-  onNavigateToWatchlist,
+  onRemove,
   fullWidth = false,
   labeled = false,
 }: WatchlistButtonProps) {
@@ -44,12 +46,12 @@ export default function WatchlistButton({
 
   const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isAdded) {
-      onNavigateToWatchlist?.();
-      return;
-    }
     setAdding(true);
     try {
+      if (isAdded) {
+        await onRemove?.(tmdbId);
+        return;
+      }
       await onAdd({
         tmdb_id: tmdbId,
         tmdb_type: tmdbType,
@@ -60,6 +62,8 @@ export default function WatchlistButton({
         scope: "all",
         auto_download: false,
       });
+    } catch (err) {
+      console.error("[WatchlistButton] toggle failed:", err);
     } finally {
       setAdding(false);
     }
@@ -68,6 +72,10 @@ export default function WatchlistButton({
   const label = isAdded
     ? t(language, "watchlist.inWatchlist")
     : t(language, "watchlist.addToWatchlist");
+  // What a press does: the visible label says the state, the tooltip and
+  // accessible name say the action.
+  const actionLabel =
+    isAdded && onRemove ? t(language, "watchlist.removeFromWatchlist") : label;
 
   if (labeled) {
     return (
@@ -76,8 +84,9 @@ export default function WatchlistButton({
         size="lg"
         icon={isAdded ? BookmarkCheck : Plus}
         onClick={(e) => void handleClick(e)}
-        disabled={adding}
+        disabled={adding || (isAdded && !onRemove)}
         aria-pressed={isAdded}
+        title={actionLabel}
         style={
           isAdded
             ? {
@@ -95,16 +104,13 @@ export default function WatchlistButton({
 
   return (
     <button
-      aria-label={label}
+      aria-label={actionLabel}
       onClick={(e) => void handleClick(e)}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      disabled={adding}
-      title={
-        isAdded
-          ? t(language, "watchlist.inWatchlist")
-          : t(language, "watchlist.addToWatchlist")
-      }
+      disabled={adding || (isAdded && !onRemove)}
+      aria-pressed={isAdded}
+      title={actionLabel}
       style={
         fullWidth
           ? {

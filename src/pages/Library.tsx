@@ -65,6 +65,10 @@ import DownloadsTab from "../components/DownloadsTab";
 import WatchlistTab from "../features/watchlist/WatchlistTab";
 import WatchlistAddModal from "../features/watchlist/WatchlistAddModal";
 import { useWatchlist } from "../features/watchlist/useWatchlist";
+import type {
+  AddWatchlistParams,
+  QualityProfile,
+} from "../features/watchlist/types";
 import UploadsTab from "../features/uploads/UploadsTab";
 import { useUploads } from "../features/uploads/useUploads";
 import Toaster, { pushToast } from "../components/Toaster";
@@ -102,7 +106,12 @@ import {
   type SortableTab,
   type TabId,
 } from "../utils/tabs";
-import { usePrefs, type UserPrefs } from "../utils/userPrefs";
+import {
+  readLanguagePref,
+  usePrefs,
+  writeLanguagePref,
+  type UserPrefs,
+} from "../utils/userPrefs";
 
 function isSortableTab(tab: TabId): tab is SortableTab {
   return (
@@ -537,6 +546,10 @@ export default function Library({
     });
   }, []);
   const [watchlistShowAdd, setWatchlistShowAdd] = useState(false);
+  // Title being added from a detail page while there is no quality profile
+  // yet: the add modal opens on its "Nuevo perfil" step for it.
+  const [watchlistAddPreset, setWatchlistAddPreset] =
+    useState<AddWatchlistParams | null>(null);
   const [watchlistCheckedIds, setWatchlistCheckedIds] = useState<Set<number>>(
     new Set(),
   );
@@ -610,7 +623,15 @@ export default function Library({
   const pinTimerRef = useRef<number | null>(null);
   const [showMobileNavMenu, setShowMobileNavMenu] = useState(false);
   const mobileNavMenuRef = useRef<HTMLDivElement>(null);
-  const [language, setLanguage] = useState<AppLanguage>("es");
+  // The ES/EN switch is remembered in this browser; without a stored choice
+  // the server's default language (loaded below) applies.
+  const [language, setLanguageState] = useState<AppLanguage>(
+    () => readLanguagePref() ?? "es",
+  );
+  const setLanguage = useCallback((next: AppLanguage) => {
+    setLanguageState(next);
+    writeLanguagePref(next);
+  }, []);
   const ratingOrder = useRatingOrder();
   const ratingsRefresh = useRatingsRefresh();
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -873,6 +894,23 @@ export default function Library({
     } finally {
       setRefreshingLibrary(false);
     }
+  };
+
+  // Add from a detail page. Without any quality profile the title can't be
+  // followed properly, so invite the user to create one first (same modal
+  // as "Agregar" in Seguimiento, already on that title).
+  const addToWatchlistFromItem = async (params: AddWatchlistParams) => {
+    const profiles = await call<QualityProfile[]>("get_quality_profiles");
+    if (profiles.length === 0) {
+      setWatchlistAddPreset(params);
+      return;
+    }
+    await watchlist.add(params);
+  };
+
+  const removeFromWatchlistByTmdb = async (tmdbId: number) => {
+    const entry = watchlist.items.find((i) => i.tmdb_id === tmdbId);
+    if (entry) await watchlist.remove(entry.id);
   };
 
   const switchTab = (tab: TabId) => {
@@ -1493,8 +1531,11 @@ export default function Library({
     }>("get_config")
       .then((config) => {
         if (cancelled) return;
-        if (config.default_language === "es" || config.default_language === "en") {
-          setLanguage(config.default_language);
+        if (
+          readLanguagePref() === null &&
+          (config.default_language === "es" || config.default_language === "en")
+        ) {
+          setLanguageState(config.default_language);
         }
         if (config.rating_source_order) {
           setRatingOrder(config.rating_source_order);
@@ -2863,8 +2904,8 @@ export default function Library({
             isDownloadPending={isDownloadPending}
             downloadedBadgeMap={badgeMap}
             watchlistedTmdbIds={watchlist.watchlistedTmdbIds}
-            onAddToWatchlist={watchlist.add}
-            onOpenWatchlist={() => setActiveTab("watchlist")}
+            onAddToWatchlist={addToWatchlistFromItem}
+            onRemoveFromWatchlist={removeFromWatchlistByTmdb}
             onFixMatch={(episodes) => {
               const [first] = episodes;
               setFixMatchRequest({
@@ -2906,8 +2947,8 @@ export default function Library({
             isDownloadPending={isDownloadPending}
             onRetry={retryDownload}
             watchlistedTmdbIds={watchlist.watchlistedTmdbIds}
-            onAddToWatchlist={watchlist.add}
-            onOpenWatchlist={() => setActiveTab("watchlist")}
+            onAddToWatchlist={addToWatchlistFromItem}
+            onRemoveFromWatchlist={removeFromWatchlistByTmdb}
             sectionLabel={sectionTitle[activeTab]}
           />
         )}
@@ -3834,6 +3875,16 @@ export default function Library({
           watchlistedTmdbIds={watchlist.watchlistedTmdbIds}
           onAdd={watchlist.add}
           onClose={() => setWatchlistShowAdd(false)}
+        />
+      )}
+
+      {watchlistAddPreset && (
+        <WatchlistAddModal
+          language={language}
+          watchlistedTmdbIds={watchlist.watchlistedTmdbIds}
+          onAdd={watchlist.add}
+          onClose={() => setWatchlistAddPreset(null)}
+          initialItem={watchlistAddPreset}
         />
       )}
 

@@ -34,6 +34,10 @@ interface WatchlistAddModalProps {
   watchlistedTmdbIds: Set<number>;
   onAdd: (params: AddWatchlistParams) => Promise<void>;
   onClose: () => void;
+  /** Title picked outside the modal (a library item's detail page). The
+   *  search step is skipped and the modal opens on the profile / options
+   *  step for it; going back closes the modal. */
+  initialItem?: AddWatchlistParams;
 }
 
 const TMDB_IMG = "https://image.tmdb.org/t/p/w154";
@@ -43,13 +47,28 @@ export default function WatchlistAddModal({
   watchlistedTmdbIds,
   onAdd,
   onClose,
+  initialItem,
 }: WatchlistAddModalProps) {
   const [query, setQuery] = useState("");
-  const [mediaType, setMediaType] = useState<"movie" | "tv">("movie");
+  const [mediaType, setMediaType] = useState<"movie" | "tv">(
+    initialItem?.tmdb_type ?? "movie",
+  );
   const [results, setResults] = useState<TmdbResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [selected, setSelected] = useState<TmdbResult | null>(null);
+  const [selected, setSelected] = useState<TmdbResult | null>(() =>
+    initialItem
+      ? {
+          id: initialItem.tmdb_id,
+          title: initialItem.title,
+          title_en: initialItem.title_en,
+          poster_path: initialItem.poster,
+          overview: initialItem.overview,
+          overview_en: initialItem.overview_en,
+          release_date: initialItem.release_date,
+        }
+      : null,
+  );
   const [scope, setScope] = useState<"all" | "latest">("all");
   const [autoDownload, setAutoDownload] = useState(false);
   const [profileId, setProfileId] = useState<number>(0);
@@ -70,6 +89,11 @@ export default function WatchlistAddModal({
       : "configure";
 
   const goBack = () => {
+    // Opened for a specific title: there is no search step to go back to.
+    if (initialItem && (step === "configure" || profiles.length === 0)) {
+      onClose();
+      return;
+    }
     if (step === "createProfile") {
       if (profiles.length === 0) {
         setSelected(null);
@@ -122,7 +146,7 @@ export default function WatchlistAddModal({
   const handleKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") void search();
     if (e.key === "Escape") {
-      if (selected) setSelected(null);
+      if (selected && !initialItem) setSelected(null);
       else onClose();
     }
   };
@@ -158,7 +182,7 @@ export default function WatchlistAddModal({
         release_date: selected.release_date ?? "",
         year: selected.release_date
           ? parseInt(selected.release_date.slice(0, 4))
-          : undefined,
+          : initialItem?.year,
         scope: mediaType === "tv" ? scope : "all",
         auto_download: autoDownload,
         profile_id: effectiveProfileId,
@@ -471,7 +495,10 @@ export default function WatchlistAddModal({
             <div
               style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}
             >
-              <button onClick={() => setSelected(null)} style={ghostBtn}>
+              <button
+                onClick={() => (initialItem ? onClose() : setSelected(null))}
+                style={ghostBtn}
+              >
                 {t(language, "watchlist.cancel")}
               </button>
               <button

@@ -85,7 +85,7 @@ interface Props {
   onRetry?: (id: number) => void;
   watchlistedTmdbIds?: Set<number>;
   onAddToWatchlist?: (params: AddWatchlistParams) => Promise<void>;
-  onOpenWatchlist?: () => void;
+  onRemoveFromWatchlist?: (tmdbId: number) => Promise<void>;
   /** Section name shown in the breadcrumb ("Movies", "Documentaries", etc). */
   sectionLabel?: string;
 }
@@ -115,7 +115,7 @@ export default function DetailPage({
   onRetry,
   watchlistedTmdbIds,
   onAddToWatchlist,
-  onOpenWatchlist,
+  onRemoveFromWatchlist,
   sectionLabel,
 }: Props) {
   const [showFix, setShowFix] = useState(false);
@@ -740,7 +740,7 @@ export default function DetailPage({
                 language={language}
                 watchlistedTmdbIds={watchlistedTmdbIds}
                 onAdd={onAddToWatchlist}
-                onNavigateToWatchlist={onOpenWatchlist}
+                onRemove={onRemoveFromWatchlist}
                 labeled
               />
             )}
