@@ -34,8 +34,23 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      # Self-hosted runners keep src-tauri/target between runs in their own
+      # work dir (a symlink, so the build paths below don't change), which
+      # makes builds incremental without downloading a cache. The ~1 GB GitHub
+      # cache download used to stall at 0 bytes until a ~10 min timeout.
+      - name: Persistent target dir (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          dir="${RUNNER_WORKSPACE%/*}/_cargo-target/linux"
+          mkdir -p "$dir"
+          rm -rf src-tauri/target
+          ln -s "$dir" src-tauri/target
+
       - name: Rust cache
+        if: runner.environment != 'self-hosted'
         uses: swatinem/rust-cache@v2
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: 1
         with:
           workspaces: src-tauri
 
