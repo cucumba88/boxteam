@@ -9,6 +9,7 @@ import { PROVIDER_BY_ID } from "../utils/providers";
 import PlatformLogo from "./PlatformLogo";
 import { type Filters } from "../utils/filterUtils";
 import { formatReleaseType } from "../lib/format";
+import { selectChevron } from "../lib/formStyles";
 
 const SORT_OPTIONS = [
   { value: "release-desc", labelKey: "filter.sort.releaseDesc" },
@@ -224,11 +225,12 @@ export default function FilterChipRow({
         aria-label={t(language, "filter.sort")}
         style={{
           height: 34,
-          padding: "0 28px 0 10px",
+          padding: "0 10px",
+          ...selectChevron,
           borderRadius: "var(--radius)",
           border:
             "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-          background:
+          backgroundColor:
             "color-mix(in srgb, var(--color-surface) 90%, transparent)",
           color: "var(--color-text)",
           fontSize: 12,

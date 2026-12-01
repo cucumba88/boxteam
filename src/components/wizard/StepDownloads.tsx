@@ -9,6 +9,7 @@ import {
   wizardField,
   wizardGhostBtn,
   wizardInput,
+  wizardSelect,
   wizardLabel,
   wizardSectionCard,
   wizardSubtext,
@@ -85,7 +86,7 @@ export default function StepDownloads({
             </label>
             <select
               id="wiz-dl-max"
-              style={{ ...wizardInput, maxWidth: 180 }}
+              style={{ ...wizardSelect, maxWidth: 180 }}
               value={maxConcurrent}
               onChange={(e) => setMaxConcurrent(Number(e.target.value))}
             >

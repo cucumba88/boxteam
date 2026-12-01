@@ -864,7 +864,6 @@ export default function DetailPage({
                   isDownloadPending={isDownloadPending}
                   onDownload={onDownload}
                   onOpenItem={onOpenItem}
-                  groupedView={groupedView}
                 />
                 {relatedVersions.map((version) => (
                   <VersionRow
@@ -876,7 +875,6 @@ export default function DetailPage({
                     isDownloadPending={isDownloadPending}
                     onDownload={onDownload}
                     onOpenItem={onOpenItem}
-                    groupedView={groupedView}
                   />
                 ))}
               </div>
@@ -1178,7 +1176,6 @@ function VersionRow({
   isDownloadPending,
   onDownload,
   onOpenItem,
-  groupedView,
 }: {
   version: MediaItem;
   language: AppLanguage;
@@ -1188,7 +1185,6 @@ function VersionRow({
   isDownloadPending: (ftpPath: string) => boolean;
   onDownload: (item: MediaItem) => Promise<number>;
   onOpenItem?: (item: MediaItem) => void;
-  groupedView?: boolean;
 }) {
   const dl = downloadMap.get(version.ftp_path);
   const isPending = isDownloadPending(version.ftp_path);
@@ -1205,14 +1201,42 @@ function VersionRow({
   if (version.release_type) qualityPills.push(version.release_type);
   if (version.codec) qualityPills.push(version.codec);
 
+  // Every other version opens its own detail page when its row is pressed.
+  // This used to need the "Ver detalles del archivo" button, which only
+  // showed in the grouped grid, so a page opened from a deep link or the
+  // non-grouped grid had no way to switch to another version.
+  const openVersion = !isCurrent && onOpenItem ? () => onOpenItem(version) : null;
+
   return (
     <div
+      data-version-row
+      className={openVersion ? "detail-version-row" : undefined}
+      role={openVersion ? "button" : undefined}
+      tabIndex={openVersion ? 0 : undefined}
+      aria-label={
+        openVersion
+          ? `${t(language, "detail.viewFileDetails")}: ${version.filename}`
+          : undefined
+      }
+      onClick={openVersion ?? undefined}
+      onKeyDown={
+        openVersion
+          ? (e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                openVersion();
+              }
+            }
+          : undefined
+      }
       style={{
         display: "flex",
         alignItems: "center",
         gap: 14,
         padding: "12px 14px",
         borderRadius: 12,
+        cursor: openVersion ? "pointer" : undefined,
         border: isCurrent
           ? "1px solid color-mix(in srgb, var(--color-primary) 38%, transparent)"
           : "1px solid color-mix(in srgb, var(--color-border) 55%, transparent)",
@@ -1319,10 +1343,14 @@ function VersionRow({
         </div>
       </div>
       <div style={{ display: "flex", gap: 8, flexShrink: 0 }}>
-        {!isCurrent && groupedView && onOpenItem && (
+        {openVersion && (
           <button
             type="button"
-            onClick={() => onOpenItem(version)}
+            tabIndex={-1}
+            onClick={(e) => {
+              e.stopPropagation();
+              openVersion();
+            }}
             style={chipBtnGhost}
           >
             <Folder size={12} strokeWidth={2.2} aria-hidden="true" />
@@ -1331,7 +1359,10 @@ function VersionRow({
         )}
         <button
           type="button"
-          onClick={() => void onDownload(version)}
+          onClick={(e) => {
+            e.stopPropagation();
+            void onDownload(version);
+          }}
           disabled={isActive || isDone}
           style={{
             ...chipBtnGhost,
