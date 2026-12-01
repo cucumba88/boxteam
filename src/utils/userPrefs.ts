@@ -149,3 +149,25 @@ export function usePrefs(): UserPrefs {
   }, []);
   return prefs;
 }
+
+// ── Interface language (ES/EN switch) ───────────────────────────────────
+// Kept per browser, apart from the server-wide `default_language` in
+// Settings, which only applies until the user picks a language here.
+const LANGUAGE_KEY = "boxteam.language";
+
+export function readLanguagePref(): "es" | "en" | null {
+  try {
+    const value = localStorage.getItem(LANGUAGE_KEY);
+    return value === "es" || value === "en" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLanguagePref(language: "es" | "en"): void {
+  try {
+    localStorage.setItem(LANGUAGE_KEY, language);
+  } catch {
+    // ignore quota / unavailable storage
+  }
+}

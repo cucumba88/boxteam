@@ -70,7 +70,7 @@ export default function DetailPanel({
   onDevCheckInLibrary,
   watchlistedTmdbIds,
   onAddToWatchlist,
-  onOpenWatchlist,
+  onRemoveFromWatchlist,
 }: {
   item: MediaItem;
   language: AppLanguage;
@@ -99,7 +99,7 @@ export default function DetailPanel({
   onDevCheckInLibrary?: (item: MediaItem) => Promise<void>;
   watchlistedTmdbIds?: Set<number>;
   onAddToWatchlist?: (params: AddWatchlistParams) => Promise<void>;
-  onOpenWatchlist?: () => void;
+  onRemoveFromWatchlist?: (tmdbId: number) => Promise<void>;
 }) {
   const [showFix, setShowFix] = useState(false);
   const [openingUrl, setOpeningUrl] = useState<string | null>(null);
@@ -953,7 +953,7 @@ export default function DetailPanel({
                 language={language}
                 watchlistedTmdbIds={watchlistedTmdbIds}
                 onAdd={onAddToWatchlist}
-                onNavigateToWatchlist={onOpenWatchlist}
+                onRemove={onRemoveFromWatchlist}
                 fullWidth
               />
             )}

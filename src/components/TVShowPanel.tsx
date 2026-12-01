@@ -873,7 +873,7 @@ export default function TVShowPanel({
   onDevCheckInLibrary,
   watchlistedTmdbIds,
   onAddToWatchlist,
-  onOpenWatchlist,
+  onRemoveFromWatchlist,
   downloadMap,
   isDownloadPending,
   downloadedBadgeMap,
@@ -888,7 +888,7 @@ export default function TVShowPanel({
   onDevCheckInLibrary?: (item: MediaItem) => Promise<void>;
   watchlistedTmdbIds?: Set<number>;
   onAddToWatchlist?: (params: AddWatchlistParams) => Promise<void>;
-  onOpenWatchlist?: () => void;
+  onRemoveFromWatchlist?: (tmdbId: number) => Promise<void>;
   downloadMap: Map<string, DownloadItem>;
   isDownloadPending: (ftpPath: string) => boolean;
   downloadedBadgeMap: Record<
@@ -1412,7 +1412,7 @@ export default function TVShowPanel({
                     language={language}
                     watchlistedTmdbIds={watchlistedTmdbIds}
                     onAdd={onAddToWatchlist}
-                    onNavigateToWatchlist={onOpenWatchlist}
+                    onRemove={onRemoveFromWatchlist}
                   />
                 )}
               <div style={{ marginLeft: "auto" }}>
@@ -1637,7 +1637,7 @@ export default function TVShowPanel({
                           language={language}
                           watchlistedTmdbIds={watchlistedTmdbIds}
                           onAdd={onAddToWatchlist}
-                          onNavigateToWatchlist={onOpenWatchlist}
+                          onRemove={onRemoveFromWatchlist}
                         />
                       )}
                     <IconActionButton

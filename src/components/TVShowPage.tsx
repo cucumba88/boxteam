@@ -247,7 +247,7 @@ interface Props {
   onFixMatch: (items: MediaItem[]) => void;
   watchlistedTmdbIds?: Set<number>;
   onAddToWatchlist?: (params: AddWatchlistParams) => Promise<void>;
-  onOpenWatchlist?: () => void;
+  onRemoveFromWatchlist?: (tmdbId: number) => Promise<void>;
   downloadMap: Map<string, DownloadItem>;
   isDownloadPending: (ftpPath: string) => boolean;
   downloadedBadgeMap: BadgeMap;
@@ -273,7 +273,7 @@ export default function TVShowPage({
   onFixMatch,
   watchlistedTmdbIds,
   onAddToWatchlist,
-  onOpenWatchlist,
+  onRemoveFromWatchlist,
   downloadMap,
   isDownloadPending,
   downloadedBadgeMap,
@@ -791,7 +791,7 @@ export default function TVShowPage({
                 language={language}
                 watchlistedTmdbIds={watchlistedTmdbIds}
                 onAdd={onAddToWatchlist}
-                onNavigateToWatchlist={onOpenWatchlist}
+                onRemove={onRemoveFromWatchlist}
                 labeled
               />
             )}

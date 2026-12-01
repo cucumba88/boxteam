@@ -38,7 +38,7 @@ interface Props {
   onSelect?: (item: MediaItem) => void;
   watchlistedTmdbIds?: Set<number>;
   onAddToWatchlist?: (params: AddWatchlistParams) => Promise<void>;
-  onOpenWatchlist?: () => void;
+  onRemoveFromWatchlist?: (tmdbId: number) => Promise<void>;
   /**
    * When true, suppress the hover "Download" overlay. The card represents a
    * grouped title (multiple file versions); downloading from the poster is
@@ -152,7 +152,7 @@ function MediaCard({
   onSelect,
   watchlistedTmdbIds,
   onAddToWatchlist,
-  onOpenWatchlist,
+  onRemoveFromWatchlist,
   disableQuickAction = false,
 }: Props) {
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -374,7 +374,7 @@ function MediaCard({
                 language={language}
                 watchlistedTmdbIds={watchlistedTmdbIds}
                 onAdd={onAddToWatchlist}
-                onNavigateToWatchlist={onOpenWatchlist}
+                onRemove={onRemoveFromWatchlist}
               />
             </div>
           )}
