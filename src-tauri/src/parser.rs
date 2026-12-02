@@ -139,6 +139,30 @@ static CODEC_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid codec regex")
 });
 
+static ENCODER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])(x26[45])(?:[^a-z0-9]|$)").expect("valid encoder regex")
+});
+
+static BIT_DEPTH_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])(8|10|12)[\s._-]?bits?(?:[^a-z0-9]|$)").expect("valid bit depth regex")
+});
+
+/// Encoder named in a file name: "x265" / "x264" (lower case), None otherwise.
+/// BoxTeam writes it after the codec ("HEVC.X265.10BIT"); scene names use it
+/// in place of the codec ("1080p.x265").
+pub fn detect_video_encoder(text: &str) -> Option<String> {
+    ENCODER_RE
+        .captures(text)
+        .map(|c| c[1].to_ascii_lowercase())
+}
+
+/// Bit depth named in a file name ("10bit", "10 bits", "10-Bit" → 10).
+pub fn detect_bit_depth(text: &str) -> Option<u8> {
+    BIT_DEPTH_RE
+        .captures(text)
+        .and_then(|c| c[1].parse().ok())
+}
+
 // ── Audio detection ─────────────────────────────────────────────────────────
 // Every audio regex runs on the "clean" stem (dots/underscores → spaces), so
 // "DDP5.1" arrives as "DDP5 1" and "DTS-HD.MA.7.1" as "DTS-HD MA 7 1". None of
@@ -1094,6 +1118,39 @@ mod tests {
     use super::*;
 
     // ── Original tests (preserved) ─────────────────────────────────────────
+
+    #[test]
+    fn boxteam_episode_names_round_trip() {
+        let file = "Tulsa King (2022) S04E01 (WEB-DL.1080P.HEVC.X265.10BIT.HDR10.SPA.ENG.EAC3 5.1.AC3 5.1.SUBS)[Dolby Vision].mkv";
+        let p = parse_media_path(
+            &format!("/Series HD 1080p/Temporadas en emisión/Tulsa King (2022) S04 WEB-DL 1080p {{tmdb-153312}}/{file}"),
+            file,
+        );
+        assert_eq!(p.title, "Tulsa King");
+        assert_eq!(p.year, Some(2022));
+        assert_eq!((p.season, p.episode), (Some(4), Some(1)));
+        assert_eq!(p.resolution.as_deref(), Some("1080P"));
+        assert_eq!(p.codec.as_deref(), Some("HEVC"));
+        assert_eq!(p.release_type.as_deref(), Some("WEB-DL"));
+        assert_eq!(p.hdr.as_deref(), Some("DV+HDR10"));
+        assert_eq!(p.audio_codec.as_deref(), Some("EAC3"));
+        assert_eq!(p.tmdb_id, Some(153312));
+    }
+
+    #[test]
+    fn encoder_and_bit_depth_from_names() {
+        let name = "Late Fame (2026.BDRIP.1080P.HEVC.X265.10BIT.SPA.ENG.EAC3 5.1.AC3 5.1.SUBS) {tmdb-1}.mkv";
+        assert_eq!(detect_video_encoder(name).as_deref(), Some("x265"));
+        assert_eq!(detect_bit_depth(name), Some(10));
+        assert_eq!(detect_video_encoder("Movie.2023.1080p.BluRay.x264-GRP.mkv").as_deref(), Some("x264"));
+        assert_eq!(detect_bit_depth("Show S01E01 1080p HEVC 10 bits.mkv"), Some(10));
+        assert_eq!(detect_bit_depth("Movie.2160p.HEVC.12bit.mkv"), Some(12));
+        assert_eq!(detect_video_encoder("Dune (2021.WEB-DL.2160P.HEVC).mkv"), None);
+        assert_eq!(detect_bit_depth("Dune (2021.WEB-DL.2160P.HEVC).mkv"), None);
+        // "x2650" or "abc10bits" aren't tags.
+        assert_eq!(detect_video_encoder("Model.x2650.mkv"), None);
+        assert_eq!(detect_bit_depth("abc10bits.mkv"), None);
+    }
 
     #[test]
     fn parses_standard_release() {

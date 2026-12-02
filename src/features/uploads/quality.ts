@@ -6,6 +6,7 @@
 
 import {
   AUDIO_LABELS,
+  audioFilenameToken,
   canonicalAudio,
   canonicalHdr,
   formatChannels as formatChannelsShared,
@@ -28,6 +29,35 @@ export const SOURCE_OPTIONS = [
 export const RESOLUTIONS = ["", "2160p", "1080p", "720p", "480p"];
 
 export const CODECS = ["", "HEVC", "AVC", "AV1", "VP9", "MPEG2"];
+
+// Encoders worth naming: they tell a re-encode (x265/x264) from a WEB-DL
+// stream. Written after the codec: "HEVC.X265.10BIT".
+export const ENCODERS = ["", "x265", "x264"];
+
+export interface BitDepthOption {
+  value: string;
+  label: string;
+}
+
+/** Bits per sample. 8 is the norm and never written into the name. */
+export const BIT_DEPTH_OPTIONS: BitDepthOption[] = [
+  { value: "", label: "—" },
+  { value: "8", label: "8 bits" },
+  { value: "10", label: "10 bits" },
+  { value: "12", label: "12 bits" },
+];
+
+/** "x265" / "x264" from ffprobe or a name; "" for anything else. */
+export function normalizeEncoder(raw: string | null | undefined): string {
+  const r = (raw ?? "").trim().toLowerCase();
+  return ENCODERS.includes(r) ? r : "";
+}
+
+/** Bit depth as a dropdown value ("10"), "" when unknown. */
+export function normalizeBitDepth(raw: number | string | null | undefined): string {
+  const n = typeof raw === "number" ? raw : parseInt(raw ?? "", 10);
+  return BIT_DEPTH_OPTIONS.some((o) => o.value === String(n)) ? String(n) : "";
+}
 
 // Canonical audio labels (shared with the Rust parser and ffprobe analysis).
 export const AUDIO_CODECS: string[] = ["", ...AUDIO_LABELS.filter((a) => a !== "Atmos")];
@@ -116,6 +146,8 @@ export interface ParsedQuality {
   source: string;
   resolution: string;
   codec: string;
+  encoder: string;
+  bitDepth: string;
   hdr: string;
   audio: string;
   channels: string;
@@ -137,6 +169,11 @@ export function parseQualityFromFilename(name: string): ParsedQuality {
   if (/\bHEVC\b|\bX265\b|\bH\.?265\b/.test(u)) codec = "HEVC";
   else if (/\bAVC\b|\bX264\b|\bH\.?264\b/.test(u)) codec = "AVC";
   else codec = CODECS.find((c) => c && u.includes(c.toUpperCase())) ?? "";
+
+  const enc = u.match(/(?:^|[^A-Z0-9])(X26[45])(?:[^A-Z0-9]|$)/);
+  const encoder = enc ? enc[1].toLowerCase() : "";
+  const bits = u.match(/(?:^|[^A-Z0-9])(8|10|12)[\s._-]?BITS?(?:[^A-Z0-9]|$)/);
+  const bitDepth = bits ? bits[1] : "";
 
   let source = "";
   if (/BDREMUX|BD[\s._-]?REMUX/.test(u)) source = "BDREMUX";
@@ -178,7 +215,7 @@ export function parseQualityFromFilename(name: string): ParsedQuality {
   );
   const channels = ch ? `${ch[1]}.${ch[2]}` : "";
 
-  return { source, resolution, codec, hdr, audio, channels };
+  return { source, resolution, codec, encoder, bitDepth, hdr, audio, channels };
 }
 
 /** Quality values the user picked in the upload form dropdowns. "" means the
@@ -186,6 +223,8 @@ export function parseQualityFromFilename(name: string): ParsedQuality {
 export interface QualityChoice {
   resolution: string;
   codec: string;
+  encoder: string;
+  bitDepth: string;
   hdr: string;
   audioCodec: string;
 }
@@ -195,6 +234,8 @@ export interface QualityChoice {
 export interface QueuedQuality {
   resolution: string | null;
   codec: string | null;
+  encoder: string | null;
+  bitDepth: number | null;
   hdr: string | null;
   audioCodec: string | null;
 }
@@ -212,6 +253,8 @@ export function resolveQueuedQuality(
   return {
     resolution: pick(choice.resolution),
     codec: pick(choice.codec),
+    encoder: pick(normalizeEncoder(choice.encoder)),
+    bitDepth: normalizeBitDepth(choice.bitDepth) ? Number(choice.bitDepth) : null,
     hdr: pick(choice.hdr),
     audioCodec: pick(canonicalAudio(choice.audioCodec)),
   };
@@ -235,4 +278,84 @@ export function withTmdbIdTag(
 ): string {
   const tag = tmdbIdTag(tmdbId);
   return tag && name ? `${name} ${tag}` : name;
+}
+
+/** Everything the standard upload name carries, as picked in the form. */
+export interface ReleaseTags {
+  source: string;
+  resolution: string;
+  codec: string;
+  encoder: string;
+  bitDepth: string;
+  hdr: string;
+  languages: string[];
+  audioTracks: { codec: string; channels: string }[];
+  subs: boolean;
+}
+
+/**
+ * The tag block of the standard upload name, without the year:
+ * "WEB-DL.1080P.HEVC.X265.10BIT.HDR10.SPA.ENG.EAC3 5.1.AC3 5.1.SUBS".
+ * Encoder and a bit depth above 8 follow the codec; Dolby Vision is not in
+ * here, it goes in the "[Dolby Vision]" suffix (see `releaseName`).
+ */
+export function releaseTagBlock(t: ReleaseTags): string {
+  const tags: string[] = [];
+  const up = (v: string) => v.trim().toUpperCase();
+  if (t.source.trim()) tags.push(up(t.source));
+  if (t.resolution.trim()) tags.push(up(t.resolution));
+  if (t.codec.trim()) tags.push(up(t.codec));
+  const enc = normalizeEncoder(t.encoder);
+  if (enc) tags.push(enc.toUpperCase());
+  const bits = Number(normalizeBitDepth(t.bitDepth));
+  if (bits > 8) tags.push(`${bits}BIT`);
+  const core = hdrFilenameToken(t.hdr);
+  if (core) tags.push(core.toUpperCase());
+  for (const l of t.languages) {
+    const code = l.trim().toUpperCase();
+    if (code && !tags.includes(code)) tags.push(code);
+  }
+  for (const a of t.audioTracks) {
+    if (!a.codec.trim()) continue;
+    const token = audioFilenameToken(a.codec, " ");
+    const ch = a.channels.trim();
+    tags.push(ch ? `${token} ${ch}` : token);
+  }
+  if (t.subs) tags.push("SUBS");
+  return tags.join(".");
+}
+
+/**
+ * The standard name BoxTeam gives an upload (without extension):
+ * - movie:   "Title (2024.WEB-DL.2160P.HEVC.X265.10BIT.HDR10.SPA.EAC3 5.1)[Dolby Vision] {tmdb-1}"
+ * - episode: "Show (2024) S01E05 (WEB-DL.1080P.HEVC.X265.10BIT.SPA.EAC3 5.1)"
+ * Episodes carry no id tag: their season folder has it.
+ */
+export function releaseName(opts: {
+  title: string;
+  year: string;
+  /** "S01E05" for an episode; absent for a movie. */
+  episodeTag?: string;
+  tags: ReleaseTags;
+  tmdbId?: number | null;
+}): string {
+  const title = opts.title.replace(/\s+-\s+/g, " ").replace(/\s{2,}/g, " ").trim();
+  const year = opts.year.trim();
+  const block = releaseTagBlock(opts.tags);
+  const dv = isDV(opts.tags.hdr) ? "[Dolby Vision]" : "";
+  if (opts.episodeTag) {
+    const head = [title, year ? `(${year})` : "", opts.episodeTag]
+      .filter(Boolean)
+      .join(" ");
+    return block ? `${head} (${block})${dv}` : `${head}${dv}`;
+  }
+  const inner = [year, block].filter(Boolean).join(".");
+  const base = title
+    ? inner
+      ? `${title} (${inner})${dv}`
+      : title
+    : inner
+      ? `(${inner})${dv}`
+      : "";
+  return withTmdbIdTag(base, opts.tmdbId);
 }

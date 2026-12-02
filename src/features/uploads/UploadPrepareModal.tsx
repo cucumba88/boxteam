@@ -19,7 +19,12 @@ import type {
   TmdbMatch,
   UploadSuggestion,
 } from "./types";
-import { mergeHdr, resolveQueuedQuality, type QualityChoice } from "./quality";
+import {
+  mergeHdr,
+  parseQualityFromFilename,
+  resolveQueuedQuality,
+  type QualityChoice,
+} from "./quality";
 
 /** Lowercase + strip subtitle separators before sending to TMDB. */
 function cleanTmdbQuery(raw: string): string {
@@ -269,18 +274,21 @@ export default function UploadPrepareModal({
         const mergedHdr = mergeHdr(info?.hdr, sug?.detected_hdr);
         // The form's dropdowns are seeded from detection; if the user changed
         // one (e.g. 720p → 1080p) that choice is what gets queued and shown.
-        const { resolution, codec, hdr, audioCodec } = resolveQueuedQuality(
-          f.quality,
-          {
+        const nameQuality = parseQualityFromFilename(f.filename);
+        const { resolution, codec, encoder, bitDepth, hdr, audioCodec } =
+          resolveQueuedQuality(f.quality, {
             resolution: info?.resolution ?? sug?.detected_resolution ?? null,
             codec: info?.codec ?? sug?.detected_codec ?? null,
+            encoder: info?.video_encoder || nameQuality.encoder || null,
+            bitDepth:
+              info?.bit_depth ??
+              (nameQuality.bitDepth ? Number(nameQuality.bitDepth) : null),
             hdr: mergedHdr || null,
             audioCodec:
               canonicalAudio(
                 info?.audio_tracks?.[0]?.codec ?? sug?.detected_audio_codec,
               ) || null,
-          },
-        );
+          });
         const languages =
           (info?.languages?.length
             ? info.languages
@@ -334,6 +342,8 @@ export default function UploadPrepareModal({
               subtitleTracks,
               groupId,
               mediaType,
+              videoEncoder: encoder,
+              bitDepth,
             });
           }
         } else {
@@ -355,6 +365,8 @@ export default function UploadPrepareModal({
             subtitleTracks,
             groupId: null,
             mediaType,
+            videoEncoder: encoder,
+            bitDepth,
           });
         }
       }

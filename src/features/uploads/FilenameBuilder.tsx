@@ -8,24 +8,28 @@ import {
   RESOLUTIONS,
   CODECS,
   AUDIO_CODECS,
+  BIT_DEPTH_OPTIONS,
+  ENCODERS,
   HDR_OPTIONS,
-  hdrFilenameToken,
-  isDV,
   mapReleaseType,
+  normalizeBitDepth,
+  normalizeEncoder,
   normalizeHdr,
   normalizeResolution,
   formatChannels,
   mergeHdr,
-  withTmdbIdTag,
+  releaseName,
   type QualityChoice,
 } from "./quality";
-import { audioFilenameToken, canonicalAudio } from "../../utils/techTags";
+import { canonicalAudio } from "../../utils/techTags";
 
 /** Values read from the file/folder name, used when ffprobe is unavailable
  *  or could not tell (e.g. the release source). */
 export interface FilenameFallback {
   resolution?: string | null;
   codec?: string | null;
+  encoder?: string | null;
+  bitDepth?: string | null;
   hdr?: string | null;
   audio?: string | null;
   channels?: string | null;
@@ -111,6 +115,14 @@ export default function FilenameBuilder({
       (info?.resolution ?? fallback?.resolution ?? ""),
   );
   const [codec, setCodec] = useState(info?.codec ?? fallback?.codec ?? "");
+  // ffprobe reads the encoder banner and pixel format; the name is the
+  // fallback ("x265", "10bit").
+  const [encoder, setEncoder] = useState(
+    normalizeEncoder(info?.video_encoder) || normalizeEncoder(fallback?.encoder),
+  );
+  const [bitDepth, setBitDepth] = useState(
+    normalizeBitDepth(info?.bit_depth) || normalizeBitDepth(fallback?.bitDepth),
+  );
   // ffprobe sees HDR10/HDR10+/DV in the stream; the filename may add what an
   // old ffprobe misses. Merge both so neither signal is dropped.
   const [hdr, setHdr] = useState(
@@ -174,76 +186,29 @@ export default function FilenameBuilder({
 
   const buildFilename = () => {
     const ext = extension.startsWith(".") ? extension.slice(1) : extension;
-
-    if (mediaType === "tv") {
-      // TV: dot-separated format — Show.Name.S01E01.Episode.Title.1080p.HEVC.SPA.ENG.mkv
-      const parts: string[] = [];
-      if (showName.trim()) parts.push(stripDash(showName).replace(/\s+/g, "."));
-      const s = String(season).padStart(2, "0");
-      if (episodeMode) {
-        const e = String(episode).padStart(2, "0");
-        parts.push(`S${s}E${e}`);
-        if (episodeTitle.trim())
-          parts.push(stripDash(episodeTitle).replace(/\s+/g, "."));
-      } else {
-        parts.push(`S${s}`);
-      }
-      if (source.trim()) parts.push(source.trim().toUpperCase());
-      if (resolution.trim()) parts.push(resolution.trim());
-      if (codec.trim()) parts.push(codec.trim());
-      const core = hdrFilenameToken(hdr);
-      if (core) parts.push(core);
-      if (isDV(hdr)) parts.push("DV");
-      audioTracks
-        .filter((t) => t.codec.trim())
-        .forEach((t) => {
-          const ch = t.channels.trim();
-          const token = audioFilenameToken(t.codec, ".");
-          parts.push(ch ? `${token}.${ch}` : token);
-        });
-      const langList = langs
-        .split(/[,\s]+/)
-        .filter(Boolean)
-        .map((l) => l.toUpperCase());
-      parts.push(...langList);
-      const name = withTmdbIdTag(parts.join("."), tmdbId);
-      return ext ? `${name}.${ext}` : name;
-    }
-
-    // Movie: Title (Year.SOURCE.RESOLUTION.CODEC.HDR.LANG.AUDIO CHANNELS.SUBS)[Dolby Vision].ext
-    const titleClean = stripDash(title);
-    const tags: string[] = [];
-    if (year.trim()) tags.push(year.trim());
-    if (source.trim()) tags.push(source.trim().toUpperCase());
-    if (resolution.trim()) tags.push(resolution.trim().toUpperCase());
-    if (codec.trim()) tags.push(codec.trim().toUpperCase());
-    const core = hdrFilenameToken(hdr);
-    if (core) tags.push(core.toUpperCase());
-    const langList = langs
-      .split(/[,\s]+/)
-      .filter(Boolean)
-      .map((l) => l.toUpperCase());
-    tags.push(...langList);
-    audioTracks
-      .filter((t) => t.codec.trim())
-      .forEach((t) => {
-        const ch = t.channels.trim();
-        const token = audioFilenameToken(t.codec, " ");
-        tags.push(ch ? `${token} ${ch}` : token);
-      });
-    if (subs) tags.push("SUBS");
-
-    const inner = tags.join(".");
-    const dvBracket = isDV(hdr) ? "[Dolby Vision]" : "";
-    const base = withTmdbIdTag(
-      titleClean
-        ? `${titleClean} (${inner})${dvBracket}`
-        : inner
-          ? `(${inner})${dvBracket}`
-          : "",
-      tmdbId,
-    );
-    return ext ? `${base}.${ext}` : base;
+    const tags = {
+      source,
+      resolution,
+      codec,
+      encoder,
+      bitDepth,
+      hdr,
+      languages: langs.split(/[,\s]+/).filter(Boolean),
+      audioTracks,
+      subs,
+    };
+    const name =
+      mediaType === "tv"
+        ? releaseName({
+            title: showName,
+            year: "",
+            episodeTag: episodeMode
+              ? `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
+              : `S${String(season).padStart(2, "0")}`,
+            tags,
+          })
+        : releaseName({ title, year, tags, tmdbId });
+    return ext && name ? `${name}.${ext}` : name;
   };
 
   const filename = buildFilename();
@@ -257,8 +222,15 @@ export default function FilenameBuilder({
 
   const firstAudioCodec = audioTracks[0]?.codec ?? "";
   useEffect(() => {
-    onQualityChange?.({ resolution, codec, hdr, audioCodec: firstAudioCodec });
-  }, [resolution, codec, hdr, firstAudioCodec]); // eslint-disable-line react-hooks/exhaustive-deps
+    onQualityChange?.({
+      resolution,
+      codec,
+      encoder,
+      bitDepth,
+      hdr,
+      audioCodec: firstAudioCodec,
+    });
+  }, [resolution, codec, encoder, bitDepth, hdr, firstAudioCodec]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const copy = () => {
     navigator.clipboard.writeText(filename).then(() => {
@@ -416,25 +388,59 @@ export default function FilenameBuilder({
         </Field>
       </div>
 
-      {/* Quality row 2: HDR */}
-      <Field label="HDR">
-        <select
-          value={hdr}
-          onChange={(e) => {
-            setHdr(e.target.value);
-          }}
-          style={selectStyle}
-        >
-          {HDR_OPTIONS.map((h) => (
-            <option key={h.value} value={h.value}>
-              {h.label}
-            </option>
-          ))}
-          {hdr && !HDR_OPTIONS.some((h) => h.value === hdr) && (
-            <option value={hdr}>{hdr}</option>
-          )}
-        </select>
-      </Field>
+      {/* Quality row 2: Encoder / Bit depth / HDR */}
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr 1fr",
+          gap: "8px 10px",
+        }}
+      >
+        <Field label="Encoder">
+          <select
+            value={encoder}
+            onChange={(e) => {
+              setEncoder(e.target.value);
+            }}
+            style={selectStyle}
+          >
+            {renderOptions(ENCODERS, encoder)}
+          </select>
+        </Field>
+        <Field label="Profundidad">
+          <select
+            value={bitDepth}
+            onChange={(e) => {
+              setBitDepth(e.target.value);
+            }}
+            style={selectStyle}
+          >
+            {BIT_DEPTH_OPTIONS.map((b) => (
+              <option key={b.value} value={b.value}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="HDR">
+          <select
+            value={hdr}
+            onChange={(e) => {
+              setHdr(e.target.value);
+            }}
+            style={selectStyle}
+          >
+            {HDR_OPTIONS.map((h) => (
+              <option key={h.value} value={h.value}>
+                {h.label}
+              </option>
+            ))}
+            {hdr && !HDR_OPTIONS.some((h) => h.value === hdr) && (
+              <option value={hdr}>{hdr}</option>
+            )}
+          </select>
+        </Field>
+      </div>
 
       {/* Audio tracks — one row per track */}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

@@ -24,6 +24,10 @@ export interface LocalMediaInfo {
   hdr: string | null;
   /** Dolby Vision profile (5, 7, 8…) when the stream carries DV. */
   dv_profile?: number | null;
+  /** Bits per colour sample of the video stream (8, 10, 12). */
+  bit_depth?: number | null;
+  /** "x265" / "x264" when the stream carries the encoder's banner. */
+  video_encoder?: string | null;
   duration_secs: number | null;
   size_bytes: number;
   format: string | null;
