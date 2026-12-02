@@ -141,6 +141,12 @@ describe("standard upload name", () => {
     );
   });
 
+  it("drops characters that are not valid in file names", () => {
+    expect(
+      releaseName({ title: "Dune: Parte dos", year: "2024", tags: tags({ hdr: "HDR10+" }) }),
+    ).toBe("Dune Parte dos (2024.BDRIP.1080P.HEVC.X265.10BIT.HDR10+.SPA.ENG.EAC3 5.1.AC3 5.1.SUBS)");
+  });
+
   it("reads encoder and bit depth back from a name", () => {
     const q = parseQualityFromFilename("Late.Fame.2026.1080p.BluRay.x265.10bit-GRP.mkv");
     expect(q.encoder).toBe("x265");

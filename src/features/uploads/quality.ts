@@ -339,7 +339,13 @@ export function releaseName(opts: {
   tags: ReleaseTags;
   tmdbId?: number | null;
 }): string {
-  const title = opts.title.replace(/\s+-\s+/g, " ").replace(/\s{2,}/g, " ").trim();
+  // No " - " separators, and no characters Windows / some FTP servers
+  // reject ("Dune: Parte dos" → "Dune Parte dos").
+  const title = opts.title
+    .replace(/[:*?"<>|\\/]/g, " ")
+    .replace(/\s+-\s+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
   const year = opts.year.trim();
   const block = releaseTagBlock(opts.tags);
   const dv = isDV(opts.tags.hdr) ? "[Dolby Vision]" : "";
