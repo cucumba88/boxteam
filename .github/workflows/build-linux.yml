@@ -43,6 +43,10 @@ jobs:
         run: |
           dir="${RUNNER_WORKSPACE%/*}/_cargo-target/linux"
           mkdir -p "$dir"
+          # Installers of earlier versions stay in the kept bundle dir, and
+          # the upload globs would attach them to this release too (v0.22.11
+          # got 0.22.8–0.22.10 files and a latest.json pointing at 0.22.9).
+          rm -rf "$dir/release/bundle"
           rm -rf src-tauri/target
           ln -s "$dir" src-tauri/target
 
