@@ -135,9 +135,10 @@ describe("standard upload name", () => {
         year: "2022",
         episodeTag: "S04E01",
         tags: tags({ source: "WEB-DL", subs: false }),
+        tmdbId: 153312,
       }),
     ).toBe(
-      "Tulsa King (2022) S04E01 (WEB-DL.1080P.HEVC.X265.10BIT.SPA.ENG.EAC3 5.1.AC3 5.1)",
+      "Tulsa King (2022) S04E01 (WEB-DL.1080P.HEVC.X265.10BIT.SPA.ENG.EAC3 5.1.AC3 5.1) {tmdb-153312}",
     );
   });
 

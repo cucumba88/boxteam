@@ -105,7 +105,7 @@ const mapDetectedReleaseType = mapReleaseType;
 
 /**
  * Build a renamed episode filename — the same standard as movies:
- * "Show Name (2025) S01E05 (WEB-DL.1080P.HEVC.X265.10BIT.HDR10.SPA.ENG.EAC3 5.1)[Dolby Vision].mkv"
+ * "Show Name (2025) S01E05 (WEB-DL.1080P.HEVC.X265.10BIT.HDR10.SPA.ENG.EAC3 5.1)[Dolby Vision] {tmdb-1}.mkv"
  */
 function buildEpisodeFilename(
   showName: string,
@@ -122,8 +122,10 @@ function buildEpisodeFilename(
   },
   audioTracks: { codec: string; channels: string; lang: string }[],
   ext: string,
+  tmdbId?: number | null,
 ): string {
   const name = releaseName({
+    tmdbId,
     title: showName,
     year,
     episodeTag: `S${String(season).padStart(2, "0")}E${String(epNum).padStart(2, "0")}`,
@@ -691,6 +693,7 @@ export default function AnalysisRow({
           seasonQuality,
           seasonAudioTracks,
           ext,
+          tmdbSelected?.id,
         ),
       );
     } else {
@@ -712,6 +715,7 @@ export default function AnalysisRow({
     tvYear,
     seasonAudioTracks,
     rename,
+    tmdbSelected,
   ]);
 
   // Episode plan: for each video file in the folder, build its renamed filename
@@ -733,6 +737,7 @@ export default function AnalysisRow({
           seasonQuality,
           seasonAudioTracks,
           epExt,
+          tmdbSelected?.id,
         ),
       };
     });
@@ -751,6 +756,7 @@ export default function AnalysisRow({
     tvYear,
     seasonAudioTracks,
     rename,
+    tmdbSelected,
   ]);
 
   // Propagate episode plan to parent whenever it changes
@@ -2004,6 +2010,7 @@ export default function AnalysisRow({
                               seasonQuality,
                               seasonAudioTracks,
                               ext,
+                              tmdbSelected?.id,
                             )
                           : filename}
                       </span>

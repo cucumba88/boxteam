@@ -841,7 +841,7 @@ mod tests {
         let c = build_upload_caption(&movie(), CAPTION_LIMIT);
         assert!(c.starts_with("🎬 <b>Dune: Parte dos</b> (2024)\n"), "{c}");
         assert!(c.contains("⭐ 8.2 · ⏱️ 2h 47min\n📅 1 mar 2024 · 🌍 Estados Unidos\n🎭 Ciencia ficción · Aventura"), "{c}");
-        assert!(c.contains("🎞️ BDREMUX · 2160p · HEVC · Dolby Vision + HDR10 · 58.3 Mbps"), "{c}");
+        assert!(c.contains("🎞️ BDREMUX · 2160p · HEVC 10 bits · Dolby Vision + HDR10 · 58.3 Mbps"), "{c}");
         assert!(c.contains("🔊 Español · EAC3 Atmos 5.1 · 768 kbps\n🔊 Inglés · TrueHD Atmos 7.1 · 4.5 Mbps"), "{c}");
         assert!(c.contains("💬 Español (forzados) · Español · Inglés"), "{c}");
         assert!(c.contains("💾 62.41 GB"), "{c}");

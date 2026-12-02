@@ -108,13 +108,14 @@ function buildRows(): FixtureRow[] {
           year: t.year,
           episodeTag: `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`,
           tags,
+          tmdbId,
         })
       : releaseName({ title: t.title, year: t.year, tags, tmdbId });
     const bits = Number(bitDepth) || 0;
     rows.push({
       filename: `${name}.mkv`,
       dir: episodeMode
-        ? `/Series/${t.title.replace(/[:]/g, "")} (${t.year}) S${String(season).padStart(2, "0")} ${source} ${resolution} {tmdb-${tmdbId}}`
+        ? `/Series/${t.title.replace(/[:]/g, "")} (${t.year}) S${String(season).padStart(2, "0")} ${source} ${resolution}`
         : "/Peliculas",
       title: t.title.replace(/[:]/g, " ").replace(/\s+-\s+/g, " ").replace(/\s{2,}/g, " ").trim(),
       year: Number(t.year),
