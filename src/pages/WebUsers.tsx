@@ -907,7 +907,12 @@ function UserCard({
             textOverflow: "ellipsis",
           }}
         >
-          <span title={user.email}>{user.email}</span>
+          <span
+            title={user.email}
+            style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}
+          >
+            {user.email}
+          </span>
           {isMe && (
             <span
               style={{
@@ -916,6 +921,7 @@ function UserCard({
                 letterSpacing: "0.05em",
                 textTransform: "uppercase",
                 color: "var(--color-text-muted)",
+                flexShrink: 0,
               }}
             >
               · tú

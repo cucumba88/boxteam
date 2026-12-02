@@ -701,6 +701,9 @@ function QualityProfilesSection({ language }: { language: AppLanguage }) {
             key={p.id}
             style={{
               display: "flex",
+              // On a phone the buttons drop under a long profile name
+              // instead of squeezing it onto several lines.
+              flexWrap: "wrap",
               alignItems: "center",
               gap: 10,
               padding: "8px 12px",
@@ -712,7 +715,7 @@ function QualityProfilesSection({ language }: { language: AppLanguage }) {
                   : "1px solid transparent",
             }}
           >
-            <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ flex: "1 1 auto", minWidth: 0 }}>
               <div
                 style={{
                   fontWeight: 600,
@@ -739,45 +742,49 @@ function QualityProfilesSection({ language }: { language: AppLanguage }) {
                   .join(" · ")}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => startEdit(p)}
-              style={{
-                background: "transparent",
-                border: "1px solid var(--color-border)",
-                borderRadius: "var(--radius)",
-                color: "var(--color-text-muted)",
-                padding: "3px 10px",
-                cursor: "pointer",
-                fontSize: 12,
-              }}
-            >
-              {t(language, "qualityProfile.edit")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleDelete(p.id)}
-              disabled={deleting === p.id}
-              style={{
-                background:
-                  confirmDelete === p.id
-                    ? "var(--color-danger)"
-                    : "transparent",
-                border: `1px solid ${confirmDelete === p.id ? "var(--color-danger)" : "var(--color-border)"}`,
-                borderRadius: "var(--radius)",
-                color: confirmDelete === p.id ? "#fff" : "var(--color-danger)",
-                padding: "3px 10px",
-                cursor: "pointer",
-                fontSize: 12,
-                transition: "background 0.15s ease",
-              }}
-            >
-              {deleting === p.id
-                ? "…"
-                : confirmDelete === p.id
-                  ? t(language, "qualityProfile.confirmDelete")
-                  : t(language, "qualityProfile.delete")}
-            </button>
+            <div style={{ display: "flex", gap: 8, flexShrink: 0, marginLeft: "auto" }}>
+              <button
+                type="button"
+                onClick={() => startEdit(p)}
+                style={{
+                  background: "transparent",
+                  border: "1px solid var(--color-border)",
+                  borderRadius: "var(--radius)",
+                  color: "var(--color-text-muted)",
+                  padding: "3px 10px",
+                  cursor: "pointer",
+                  fontSize: 12,
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {t(language, "qualityProfile.edit")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDelete(p.id)}
+                disabled={deleting === p.id}
+                style={{
+                  background:
+                    confirmDelete === p.id
+                      ? "var(--color-danger)"
+                      : "transparent",
+                  border: `1px solid ${confirmDelete === p.id ? "var(--color-danger)" : "var(--color-border)"}`,
+                  borderRadius: "var(--radius)",
+                  color: confirmDelete === p.id ? "#fff" : "var(--color-danger)",
+                  padding: "3px 10px",
+                  cursor: "pointer",
+                  fontSize: 12,
+                  whiteSpace: "nowrap",
+                  transition: "background 0.15s ease",
+                }}
+              >
+                {deleting === p.id
+                  ? "…"
+                  : confirmDelete === p.id
+                    ? t(language, "qualityProfile.confirmDelete")
+                    : t(language, "qualityProfile.delete")}
+              </button>
+            </div>
           </div>
         ))}
       </div>

@@ -398,12 +398,16 @@ function MediaCard({
               right: "0.4rem",
               zIndex: 4,
               display: "flex",
+              // On narrow cards (two columns on a phone) the quality badge
+              // and the DV/HDR10+ badge don't fit side by side: the HDR one
+              // moves up a line instead of cutting "WEB-DL · 1080p" off.
+              flexWrap: "wrap-reverse",
               alignItems: "center",
               justifyContent: "space-between",
               gap: 4,
             }}
           >
-            <div style={{ minWidth: 0, display: "flex" }}>
+            <div style={{ minWidth: 0, maxWidth: "100%", display: "flex" }}>
               {(item.release_type || item.resolution) && (
                 <OverlayBadge
                   tone={item.release_type ? "release" : "neutral"}
@@ -419,7 +423,7 @@ function MediaCard({
               )}
             </div>
             {item.hdr && isPremiumHdr(item.hdr) && (
-              <div style={{ flexShrink: 0, display: "flex" }}>
+              <div style={{ flexShrink: 0, display: "flex", marginLeft: "auto" }}>
                 <OverlayBadge tone="violet" title={hdrLabel(item.hdr)}>
                   {parseHdr(item.hdr).dv ? "DV" : "HDR10+"}
                 </OverlayBadge>

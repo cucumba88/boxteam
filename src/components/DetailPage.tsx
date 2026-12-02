@@ -121,6 +121,9 @@ export default function DetailPage({
   const [showFix, setShowFix] = useState(false);
   const [openingUrl, setOpeningUrl] = useState<string | null>(null);
   const isMobile = useIsMobile();
+  // The meta row wraps on a phone, and a "·" then starts a line on its own
+  // (". 54.39 GB"): there the items are told apart by the gap alone.
+  const metaDot = isMobile ? null : <span style={{ opacity: 0.4 }}>·</span>;
 
   const title = getLocalizedTitle(item, language);
   const overview = useOverview(item, language);
@@ -488,7 +491,7 @@ export default function DetailPage({
             style={{
               display: "flex",
               alignItems: "center",
-              gap: 14,
+              gap: isMobile ? "6px 16px" : 14,
               flexWrap: "wrap",
               color: "var(--color-text-muted)",
               fontSize: 13.5,
@@ -501,7 +504,7 @@ export default function DetailPage({
             )}
             {releaseDate && releaseDate !== `${releaseYear}-01-01` && (
               <>
-                <span style={{ opacity: 0.4 }}>·</span>
+                {metaDot}
                 <span title={releaseDate}>
                   <Clock
                     size={12}
@@ -515,7 +518,7 @@ export default function DetailPage({
             )}
             {rating && primaryRating && (
               <>
-                <span style={{ opacity: 0.4 }}>·</span>
+                {metaDot}
                 <span
                   style={{
                     display: "inline-flex",
@@ -555,19 +558,19 @@ export default function DetailPage({
             ))}
             {item.resolution && (
               <>
-                <span style={{ opacity: 0.4 }}>·</span>
+                {metaDot}
                 <span>{formatResolution(item.resolution)}</span>
               </>
             )}
             {item.release_type && (
               <>
-                <span style={{ opacity: 0.4 }}>·</span>
+                {metaDot}
                 <span>{formatReleaseType(item.release_type)}</span>
               </>
             )}
             {item.hdr && (
               <>
-                <span style={{ opacity: 0.4 }}>·</span>
+                {metaDot}
                 <span style={{ color: "#a78bfa", fontWeight: 700 }}>
                   {hdrLabel(item.hdr)}
                 </span>
@@ -575,7 +578,7 @@ export default function DetailPage({
             )}
             {item.audio_codec && isPremiumAudio(item.audio_codec) && (
               <>
-                <span style={{ opacity: 0.4 }}>·</span>
+                {metaDot}
                 <span style={{ color: "#a78bfa", fontWeight: 700 }}>
                   {audioLabel(item.audio_codec)}
                 </span>
@@ -583,7 +586,7 @@ export default function DetailPage({
             )}
             {item.size_bytes != null && item.size_bytes > 0 && (
               <>
-                <span style={{ opacity: 0.4 }}>·</span>
+                {metaDot}
                 <span>{formatBytes(item.size_bytes)}</span>
               </>
             )}
@@ -1207,6 +1210,10 @@ function VersionRow({
   // showed in the grouped grid, so a page opened from a deep link or the
   // non-grouped grid had no way to switch to another version.
   const openVersion = !isCurrent && onOpenItem ? () => onOpenItem(version) : null;
+  // On a phone the buttons sit under the version's details: side by side
+  // they left the details a sliver of width, so the pills stacked one per
+  // line and the file name and folder shrank to "Las …".
+  const stacked = useIsMobile();
 
   return (
     <div
@@ -1233,8 +1240,9 @@ function VersionRow({
       }
       style={{
         display: "flex",
-        alignItems: "center",
-        gap: 14,
+        flexDirection: stacked ? "column" : "row",
+        alignItems: stacked ? "stretch" : "center",
+        gap: stacked ? 10 : 14,
         padding: "12px 14px",
         borderRadius: 12,
         cursor: openVersion ? "pointer" : undefined,
@@ -1352,7 +1360,7 @@ function VersionRow({
               e.stopPropagation();
               openVersion();
             }}
-            style={chipBtnGhost}
+            style={{ ...chipBtnGhost, ...(stacked ? stackedBtn : null) }}
           >
             <Folder size={12} strokeWidth={2.2} aria-hidden="true" />
             {t(language, "detail.viewFileDetails")}
@@ -1367,6 +1375,7 @@ function VersionRow({
           disabled={isActive || isDone}
           style={{
             ...chipBtnGhost,
+            ...(stacked ? stackedBtn : null),
             background: isDone
               ? "color-mix(in srgb, var(--color-success) 18%, transparent)"
               : isActive
@@ -1412,10 +1421,18 @@ const iconChip: React.CSSProperties = {
   cursor: "pointer",
 };
 
+/** Version-row buttons on a phone: share the row and centre their label. */
+const stackedBtn: React.CSSProperties = {
+  flex: "1 1 0",
+  justifyContent: "center",
+  padding: "9px 12px",
+};
+
 const chipBtnGhost: React.CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
   gap: 6,
+  whiteSpace: "nowrap",
   padding: "7px 12px",
   borderRadius: 999,
   border:
