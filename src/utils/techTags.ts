@@ -227,3 +227,23 @@ export function formatChannels(n: number | null | undefined): string {
   if (n === 8) return "7.1";
   return `${n}.0`;
 }
+
+/**
+ * Video format as one label: codec, encoder and a bit depth above 8
+ * ("HEVC x265 10 bits", "AVC x264", "HEVC"). Same wording as the Telegram
+ * upload card. "" when nothing is known.
+ */
+export function videoFormatLabel(
+  codec: string | null | undefined,
+  encoder: string | null | undefined,
+  bitDepth: number | null | undefined,
+): string {
+  const parts: string[] = [];
+  const c = (codec ?? "").trim();
+  const e = (encoder ?? "").trim().toLowerCase();
+  if (c) parts.push(c);
+  // Scene names use the encoder as the codec ("X265"): don't repeat it.
+  if (e && e.toUpperCase() !== c.toUpperCase()) parts.push(e);
+  if (bitDepth != null && bitDepth > 8) parts.push(`${bitDepth} bits`);
+  return parts.join(" ");
+}

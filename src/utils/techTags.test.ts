@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   audioFilenameToken,
+  videoFormatLabel,
   audioLabel,
   canonicalAudio,
   canonicalHdr,
@@ -184,5 +185,15 @@ describe("audio labels and filename tokens", () => {
     [10, "10.0"],
   ])("formatChannels(%s) → %s", (n, expected) => {
     expect(formatChannels(n)).toBe(expected);
+  });
+});
+
+describe("videoFormatLabel", () => {
+  it("joins codec, encoder and a bit depth above 8", () => {
+    expect(videoFormatLabel("HEVC", "x265", 10)).toBe("HEVC x265 10 bits");
+    expect(videoFormatLabel("AVC", "x264", null)).toBe("AVC x264");
+    expect(videoFormatLabel("HEVC", null, 8)).toBe("HEVC");
+    expect(videoFormatLabel("X265", "x265", 10)).toBe("X265 10 bits");
+    expect(videoFormatLabel(null, null, null)).toBe("");
   });
 });
