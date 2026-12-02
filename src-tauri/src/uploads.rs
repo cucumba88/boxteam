@@ -58,6 +58,13 @@ pub struct UploadItem {
     /// poster. `None` for items queued before it was stored.
     #[serde(default)]
     pub media_type: Option<String>,
+    /// Encoder of the video stream ("x265" / "x264"), shown on the Telegram
+    /// card next to the codec. `None` when unknown or queued by older versions.
+    #[serde(default)]
+    pub video_encoder: Option<String>,
+    /// Bits per colour sample (8, 10, 12) of the video stream.
+    #[serde(default)]
+    pub bit_depth: Option<u8>,
 }
 
 pub struct UploadQueue {
@@ -141,6 +148,8 @@ impl UploadQueue {
             attempt: 0,
             max_attempts: default_max_attempts(),
             media_type: None,
+            video_encoder: None,
+            bit_depth: None,
         });
         (id, self.semaphore.clone(), cancel_flag)
     }

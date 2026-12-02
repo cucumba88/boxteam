@@ -1,4 +1,11 @@
-import { audioLabel, hdrLabel, hdrShortLabel, isNotableHdr, isPremiumAudio } from "../utils/techTags";
+import {
+  audioLabel,
+  hdrLabel,
+  hdrShortLabel,
+  isNotableHdr,
+  isPremiumAudio,
+  videoFormatLabel,
+} from "../utils/techTags";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -1490,12 +1497,15 @@ function EpisodeRow({
         >
           {episode.resolution && <span>{formatResolution(episode.resolution)}</span>}
           {episode.release_type && <span>{formatReleaseType(episode.release_type)}</span>}
-          {episode.codec && <span>{episode.codec}</span>}
+          {(episode.codec || episode.video_encoder) && (
+            <span>{videoFormatLabel(episode.codec, episode.video_encoder, episode.bit_depth)}</span>
+          )}
           {episode.hdr && (
             <span style={{ color: "#a78bfa", fontWeight: 700 }}>
               {hdrShortLabel(episode.hdr)}
             </span>
           )}
+          {episode.audio_codec && <span>{audioLabel(episode.audio_codec)}</span>}
           {episode.size_bytes != null && episode.size_bytes > 0 && (
             <span>{formatBytes(episode.size_bytes)}</span>
           )}

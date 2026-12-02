@@ -1,4 +1,4 @@
-import { audioLabel, hdrLabel, isPremiumAudio } from "../utils/techTags";
+import { audioLabel, hdrLabel, isPremiumAudio, videoFormatLabel } from "../utils/techTags";
 import { useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -932,7 +932,7 @@ export default function DetailPage({
                 {formatResolution(item.resolution) || "—"}
               </Spec>
               <Spec label={t(language, "detail.videoCodec")}>
-                {item.codec || "—"}
+                {videoFormatLabel(item.codec, item.video_encoder, item.bit_depth) || "—"}
               </Spec>
               <Spec label="HDR">{item.hdr ? hdrLabel(item.hdr) : "—"}</Spec>
               <Spec label={t(language, "detail.audio")}>
@@ -1199,7 +1199,8 @@ function VersionRow({
   if (version.hdr) qualityPills.push(hdrLabel(version.hdr));
   if (version.audio_codec) qualityPills.push(audioLabel(version.audio_codec));
   if (version.release_type) qualityPills.push(version.release_type);
-  if (version.codec) qualityPills.push(version.codec);
+  const videoFormat = videoFormatLabel(version.codec, version.video_encoder, version.bit_depth);
+  if (videoFormat) qualityPills.push(videoFormat);
 
   // Every other version opens its own detail page when its row is pressed.
   // This used to need the "Ver detalles del archivo" button, which only

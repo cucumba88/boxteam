@@ -32,6 +32,13 @@ pub struct LocalMediaInfo {
     /// without Dolby Vision, which is worth flagging before an upload.
     #[serde(default)]
     pub dv_profile: Option<u8>,
+    /// Bits per colour sample of the video stream (8, 10, 12).
+    #[serde(default)]
+    pub bit_depth: Option<u8>,
+    /// Encoder that wrote the video stream ("x264" / "x265"), read from the
+    /// settings banner both encoders embed in the first frames.
+    #[serde(default)]
+    pub video_encoder: Option<String>,
     pub duration_secs: Option<f64>,
     pub size_bytes: u64,
     pub format: Option<String>,
@@ -53,6 +60,8 @@ struct FfprobeStream {
     profile: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
+    pix_fmt: Option<String>,
+    bits_per_raw_sample: Option<String>,
     color_transfer: Option<String>,
     color_primaries: Option<String>,
     #[serde(default)]
@@ -286,6 +295,8 @@ pub fn ffprobe_analyze(path: &str) -> Result<LocalMediaInfo, String> {
             video_bitrate_kbps: None,
             hdr: None,
             dv_profile: None,
+            bit_depth: None,
+            video_encoder: None,
             audio_tracks: vec![],
             languages: vec![],
             format: None,
@@ -360,6 +371,8 @@ pub fn ffprobe_analyze(path: &str) -> Result<LocalMediaInfo, String> {
         .unwrap_or(false);
     let hdr = video.and_then(|v| detect_hdr(v, frame_hdr10_plus));
     let dv_profile = video.and_then(dovi_record).and_then(|sd| sd.dv_profile);
+    let bit_depth = video.and_then(stream_bit_depth);
+    let video_encoder = detect_video_encoder(path);
 
     // ── Audio streams ─────────────────────────────────────────────────────────
     let audio_tracks: Vec<AudioTrack> = probe.streams.iter()
@@ -461,6 +474,8 @@ pub fn ffprobe_analyze(path: &str) -> Result<LocalMediaInfo, String> {
         languages,
         hdr,
         dv_profile,
+        bit_depth,
+        video_encoder,
         duration_secs,
         size_bytes,
         format,
@@ -469,6 +484,82 @@ pub fn ffprobe_analyze(path: &str) -> Result<LocalMediaInfo, String> {
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/// Bits per sample of a video stream: the pixel format names it
+/// ("yuv420p10le" → 10, "yuv420p" → 8), `bits_per_raw_sample` is the fallback.
+fn stream_bit_depth(s: &FfprobeStream) -> Option<u8> {
+    let from_pix = s.pix_fmt.as_deref().map(|f| {
+        let f = f.to_ascii_lowercase();
+        let digits: String = f
+            .trim_end_matches("le")
+            .trim_end_matches("be")
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        match digits.parse::<u8>() {
+            // "yuv420p10le" ends in the depth; "yuv420p" / "nv12" have none.
+            Ok(d @ (9..=16)) if f.contains('p') || f.starts_with("gray") => d,
+            _ => 8,
+        }
+    });
+    let raw = s
+        .bits_per_raw_sample
+        .as_deref()
+        .and_then(|b| b.trim().parse::<u8>().ok())
+        .filter(|&b| (8..=16).contains(&b));
+    // A 10-bit pixel format is decisive; an 8-bit one only means "no digits",
+    // so let a reported raw depth above 8 win over it.
+    match (from_pix, raw) {
+        (Some(p), Some(r)) => Some(p.max(r)),
+        (p, r) => p.or(r),
+    }
+}
+
+/// How much of the file to scan for the encoder banner. x264/x265 write it
+/// into the first frame; MKV attachments (fonts) can sit before that.
+const ENCODER_SCAN_BYTES: usize = 48 * 1024 * 1024;
+
+/// "x265" / "x264" when the file carries the encoder's settings banner
+/// ("x265 (build 199) - 3.5…", "x264 - core 164 …"), None otherwise.
+fn detect_video_encoder(path: &str) -> Option<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = std::io::BufReader::with_capacity(1 << 20, file).take(ENCODER_SCAN_BYTES as u64);
+    let mut buf = vec![0u8; 1 << 20];
+    // Keep a small tail of the previous chunk so a banner split across two
+    // reads is still found.
+    let mut carry: Vec<u8> = Vec::new();
+    loop {
+        let n = reader.read(&mut buf).ok()?;
+        if n == 0 {
+            return None;
+        }
+        let mut window = std::mem::take(&mut carry);
+        window.extend_from_slice(&buf[..n]);
+        if let Some(enc) = encoder_in_bytes(&window) {
+            return Some(enc.to_string());
+        }
+        let keep = window.len().min(32);
+        carry = window[window.len() - keep..].to_vec();
+    }
+}
+
+fn encoder_in_bytes(bytes: &[u8]) -> Option<&'static str> {
+    const BANNERS: [(&[u8], &str); 4] = [
+        (b"x265 (build", "x265"),
+        (b"x265 - H.265/HEVC", "x265"),
+        (b"x264 - core", "x264"),
+        (b"x264 - H.264/MPEG-4", "x264"),
+    ];
+    BANNERS
+        .iter()
+        .find(|(needle, _)| bytes.windows(needle.len()).any(|w| w == *needle))
+        .map(|(_, name)| *name)
+}
 
 /// Classify resolution from ffprobe width/height.
 ///
@@ -685,6 +776,29 @@ mod tests {
         assert_eq!(stream_kbps(&both), Some(640));
         let none = parse_stream(r#"{"codec_type":"audio"}"#);
         assert_eq!(stream_kbps(&none), None);
+    }
+
+    #[test]
+    fn bit_depth_from_pixel_format() {
+        let ten = parse_stream(r#"{"codec_type":"video","pix_fmt":"yuv420p10le"}"#);
+        assert_eq!(stream_bit_depth(&ten), Some(10));
+        let eight = parse_stream(r#"{"codec_type":"video","pix_fmt":"yuv420p"}"#);
+        assert_eq!(stream_bit_depth(&eight), Some(8));
+        let twelve = parse_stream(r#"{"codec_type":"video","pix_fmt":"yuv420p12le"}"#);
+        assert_eq!(stream_bit_depth(&twelve), Some(12));
+        let raw = parse_stream(r#"{"codec_type":"video","bits_per_raw_sample":"10"}"#);
+        assert_eq!(stream_bit_depth(&raw), Some(10));
+        let none = parse_stream(r#"{"codec_type":"video"}"#);
+        assert_eq!(stream_bit_depth(&none), None);
+    }
+
+    #[test]
+    fn encoder_banner_is_found_in_the_stream_bytes() {
+        let mut x265 = vec![0u8; 64];
+        x265.extend_from_slice(b"x265 (build 199) - 3.5+1:[Linux][GCC 11.2.0][64 bit] 10bit - H.265/HEVC codec");
+        assert_eq!(encoder_in_bytes(&x265), Some("x265"));
+        assert_eq!(encoder_in_bytes(b"..x264 - core 164 r3095 baee400 - H.264/MPEG-4 AVC codec"), Some("x264"));
+        assert_eq!(encoder_in_bytes(b"Lavf60.3.100 matroska"), None);
     }
 
     #[test]

@@ -166,6 +166,10 @@ pub struct MediaItem {
     pub hdr: Option<String>,
     pub release_type: Option<String>,
     pub release_group: Option<String>,
+    /// "x265" / "x264" from the file name.
+    pub video_encoder: Option<String>,
+    /// Bit depth from the file name (10, 12); None for 8-bit / unknown.
+    pub bit_depth: Option<i64>,
     pub media_type: Option<String>,
     pub tmdb_id: Option<i64>,
     pub imdb_id: Option<String>,
@@ -796,6 +800,9 @@ impl Db {
         // Streaming-platform availability: JSON array of TMDB watch-provider IDs
         // (flatrate / subscription) for the configured region. See tmdb::fetch_watch_providers.
         conn.execute_batch("ALTER TABLE media_items ADD COLUMN tmdb_watch_providers TEXT;").ok();
+        // Encoder ("x265") and bit depth (10) read from the file name.
+        conn.execute_batch("ALTER TABLE media_items ADD COLUMN video_encoder TEXT;").ok();
+        conn.execute_batch("ALTER TABLE media_items ADD COLUMN bit_depth INTEGER;").ok();
         // Web GUI auth tables
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS web_users (
@@ -2603,8 +2610,8 @@ impl Db {
             "INSERT INTO media_items
                 (ftp_path, ftp_relative_path, filename, size_bytes, title, year, season, episode, episode_end,
                  resolution, codec, audio_codec, hdr, languages, release_type, release_group,
-                 media_type, indexed_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,COALESCE(?18, ?19))
+                 media_type, indexed_at, video_encoder, bit_depth)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,COALESCE(?18, ?19),?20,?21)
              ON CONFLICT(ftp_path) DO UPDATE SET
                 ftp_relative_path=excluded.ftp_relative_path,
                 filename=excluded.filename, size_bytes=excluded.size_bytes,
@@ -2614,6 +2621,7 @@ impl Db {
                 audio_codec=excluded.audio_codec, hdr=excluded.hdr,
                 languages=excluded.languages,
                 release_type=excluded.release_type, release_group=excluded.release_group,
+                video_encoder=excluded.video_encoder, bit_depth=excluded.bit_depth,
                 media_type=COALESCE(excluded.media_type, media_items.media_type),
                 indexed_at=CASE WHEN ?18 IS NOT NULL THEN ?18 ELSE media_items.indexed_at END",
             params![
@@ -2636,6 +2644,8 @@ impl Db {
                 media_type,
                 ftp_indexed_at,
                 now,
+                parsed.video_encoder,
+                parsed.bit_depth.map(|b| b as i64),
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -2927,7 +2937,7 @@ impl Db {
              resolution, codec, audio_codec, languages, hdr, release_type, release_group, \
              media_type, tmdb_id, imdb_id, tmdb_type, tmdb_title, tmdb_title_en, tmdb_year, tmdb_release_date, \
              {overview_cols}, tmdb_poster, tmdb_poster_en, tmdb_rating, tmdb_genres, tmdb_watch_providers, indexed_at, metadata_at, manual_match, \
-             imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at \
+             imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at, video_encoder, bit_depth \
              FROM media_items ORDER BY COALESCE(tmdb_title, title, filename)"
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -2951,6 +2961,8 @@ impl Db {
                     hdr: row.get(13)?,
                     release_type: row.get(14)?,
                     release_group: row.get(15)?,
+                    video_encoder: row.get(39)?,
+                    bit_depth: row.get(40)?,
                     media_type: row.get(16)?,
                     tmdb_id: row.get(17)?,
                     imdb_id: row.get(18)?,
@@ -3748,12 +3760,27 @@ mod tests {
             audio_codec: None,
             audio_channels: None,
             hdr: None,
+            video_encoder: None,
+            bit_depth: None,
             languages: vec![],
             release_type: None,
             release_group: None,
             tmdb_id: None,
             imdb_id: None,
         }
+    }
+
+    #[test]
+    fn encoder_and_bit_depth_are_stored_and_listed() {
+        let db = in_memory_db();
+        let file = "Late Fame (2026.BDRIP.1080P.HEVC.X265.10BIT.SPA.EAC3 5.1) {tmdb-1}.mkv";
+        let p = crate::parser::parse_media_path(&format!("/Peliculas/{file}"), file);
+        db.upsert_media(&format!("/Peliculas/{file}"), file, Some(1), &p, Some("movie"), None, "/")
+            .expect("upsert");
+        let items = db.get_all_media().expect("list");
+        let it = items.iter().find(|i| i.filename == file).expect("row");
+        assert_eq!(it.video_encoder.as_deref(), Some("x265"));
+        assert_eq!(it.bit_depth, Some(10));
     }
 
     #[test]

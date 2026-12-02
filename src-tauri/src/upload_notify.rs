@@ -80,6 +80,10 @@ pub struct UploadNotice {
     pub release_type: Option<String>,
     pub resolution: Option<String>,
     pub codec: Option<String>,
+    /// "x265" / "x264" — shown after the codec ("HEVC x265 10 bits").
+    pub video_encoder: Option<String>,
+    /// Bits per sample; only depths above 8 are shown.
+    pub bit_depth: Option<u8>,
     pub hdr: Option<String>,
     pub video_bitrate_kbps: Option<u32>,
     pub audio_tracks: Vec<AudioTrack>,
@@ -299,11 +303,27 @@ fn subtitles_line(n: &UploadNotice) -> Option<String> {
     (!names.is_empty()).then(|| format!("💬 {}", html_escape(&names.join(" · "))))
 }
 
+/// "HEVC x265 10 bits": codec, encoder and a bit depth above 8, as one item
+/// of the video line. None when none of them is known.
+fn video_format(n: &UploadNotice) -> Option<String> {
+    let words: Vec<String> = [
+        n.codec.clone(),
+        n.video_encoder.clone(),
+        n.bit_depth.filter(|&b| b > 8).map(|b| format!("{b} bits")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())
+    .collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 fn specs_line(n: &UploadNotice) -> Option<String> {
     let parts: Vec<String> = [
         n.release_type.clone(),
         n.resolution.clone(),
-        n.codec.clone(),
+        video_format(n),
         n.hdr.as_deref().and_then(hdr_display),
         n.video_bitrate_kbps.map(format_bitrate),
     ]
@@ -553,6 +573,8 @@ pub fn sample_notice() -> UploadNotice {
         release_type: Some("BDREMUX".into()),
         resolution: Some("2160p".into()),
         codec: Some("HEVC".into()),
+        video_encoder: None,
+        bit_depth: None,
         hdr: Some("DV+HDR10".into()),
         video_bitrate_kbps: Some(58_300),
         audio_tracks: vec![
@@ -777,6 +799,8 @@ mod tests {
             release_type: None,
             resolution: None,
             codec: None,
+            video_encoder: None,
+            bit_depth: None,
             hdr: None,
             video_bitrate_kbps: None,
             audio_tracks: vec![],
@@ -790,6 +814,26 @@ mod tests {
             tmdb_id: None,
             dest: "Compartida/Películas".into(),
         }
+    }
+
+    #[test]
+    fn video_line_shows_encoder_and_bit_depth() {
+        let mut n = bare(MediaKind::Movie, "Late Fame");
+        n.release_type = Some("BDRip".into());
+        n.resolution = Some("1080p".into());
+        n.codec = Some("HEVC".into());
+        n.video_encoder = Some("x265".into());
+        n.bit_depth = Some(10);
+        n.video_bitrate_kbps = Some(6_100);
+        let c = build_upload_caption(&n, CAPTION_LIMIT);
+        assert!(c.contains("🎞️ BDRip · 1080p · HEVC x265 10 bits · 6.1 Mbps"), "{c}");
+
+        // 8-bit is the norm and isn't worth a mention.
+        n.bit_depth = Some(8);
+        n.video_encoder = Some("x264".into());
+        n.codec = Some("AVC".into());
+        let c = build_upload_caption(&n, CAPTION_LIMIT);
+        assert!(c.contains("🎞️ BDRip · 1080p · AVC x264 · 6.1 Mbps"), "{c}");
     }
 
     #[test]

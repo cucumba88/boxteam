@@ -4885,6 +4885,19 @@ fn spawn_upload_job(
                             None => size_bytes,
                         };
 
+                        // Encoder / bit depth: what the upload form queued
+                        // (ffprobe), else what the uploaded name says.
+                        let (video_encoder, bit_depth) = {
+                            let q = upload_queue.lock().unwrap();
+                            q.items.iter().find(|i| i.id == id)
+                                .map(|i| (i.video_encoder.clone(), i.bit_depth))
+                                .unwrap_or((None, None))
+                        };
+                        let video_encoder = video_encoder
+                            .or_else(|| crate::parser::detect_video_encoder(&filename));
+                        let bit_depth = bit_depth
+                            .or_else(|| crate::parser::detect_bit_depth(&filename));
+
                         let notice = un::UploadNotice {
                             kind,
                             title: display_title,
@@ -4893,6 +4906,8 @@ fn spawn_upload_job(
                             release_type: parsed.release_type.clone(),
                             resolution: resolution.clone(),
                             codec: codec.clone(),
+                            video_encoder,
+                            bit_depth,
                             hdr: hdr.clone(),
                             video_bitrate_kbps,
                             audio_tracks: audio_tracks.clone(),
@@ -4997,6 +5012,8 @@ pub async fn queue_upload(
     subtitle_tracks: Vec<crate::analysis::SubtitleTrack>,
     group_id: Option<String>,
     media_type: Option<String>,
+    video_encoder: Option<String>,
+    bit_depth: Option<u8>,
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
     db: tauri::State<'_, crate::db::Db>,
     app: tauri::AppHandle,
@@ -5025,6 +5042,10 @@ pub async fn queue_upload(
             item.media_type = media_type
                 .as_deref()
                 .map(|t| if t.eq_ignore_ascii_case("tv") { "tv" } else { "movie" }.to_string());
+            item.video_encoder = video_encoder
+                .map(|e| e.trim().to_ascii_lowercase())
+                .filter(|e| !e.is_empty());
+            item.bit_depth = bit_depth.filter(|&b| (8..=16).contains(&b));
         }
         added
     };

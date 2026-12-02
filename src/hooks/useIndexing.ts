@@ -26,6 +26,10 @@ export interface MediaItem {
   languages?: string;
   release_type?: string;
   release_group?: string;
+  /** "x265" / "x264" from the file name. */
+  video_encoder?: string | null;
+  /** 10 / 12 from the file name; absent for 8-bit or unknown. */
+  bit_depth?: number | null;
   tmdb_id?: number;
   imdb_id?: string;
   tmdb_type?: string;

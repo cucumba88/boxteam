@@ -34,7 +34,7 @@ static ID_TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// Tags that mark the end of the human-readable title portion of a filename.
 static TAG_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?ix)\b(2160p|4K|UHD|1080p|1080i|720p|720i|480p|576p|x265|x264|HEVC|AVC|AV1|VP9|
+        r"(?ix)\b(2160p|4K|UHD|1080p|1080i|720p|720i|480p|576p|x265|x264|HEVC|AVC|AV1|VP9|MPEG-?2|
           DTS[-.]?HD|TrueHD|Atmos|DTS|AC3|EAC3|DD\+?|AAC|FLAC|MP3|
           HDR10\+?|HDR|DV|Dolby\.?Vision|SDR|
           BluRay|BDRip|BRRip|BDMV|REMUX|BDREMUX|
@@ -135,9 +135,33 @@ static RESOLUTION_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static CODEC_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(x265|h\.?265|x264|h\.?264|HEVC|AVC|AV1|VP9)\b")
+    Regex::new(r"(?i)\b(x265|h\.?265|x264|h\.?264|HEVC|AVC|AV1|VP9|MPEG-?2)\b")
         .expect("valid codec regex")
 });
+
+static ENCODER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])(x26[45])(?:[^a-z0-9]|$)").expect("valid encoder regex")
+});
+
+static BIT_DEPTH_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])(8|10|12)[\s._-]?bits?(?:[^a-z0-9]|$)").expect("valid bit depth regex")
+});
+
+/// Encoder named in a file name: "x265" / "x264" (lower case), None otherwise.
+/// BoxTeam writes it after the codec ("HEVC.X265.10BIT"); scene names use it
+/// in place of the codec ("1080p.x265").
+pub fn detect_video_encoder(text: &str) -> Option<String> {
+    ENCODER_RE
+        .captures(text)
+        .map(|c| c[1].to_ascii_lowercase())
+}
+
+/// Bit depth named in a file name ("10bit", "10 bits", "10-Bit" → 10).
+pub fn detect_bit_depth(text: &str) -> Option<u8> {
+    BIT_DEPTH_RE
+        .captures(text)
+        .and_then(|c| c[1].parse().ok())
+}
 
 // ── Audio detection ─────────────────────────────────────────────────────────
 // Every audio regex runs on the "clean" stem (dots/underscores → spaces), so
@@ -202,7 +226,7 @@ static AUDIO_OPUS_RE: LazyLock<Regex> = LazyLock::new(|| {
 /// stray numbers in titles ("Ocean's 8 1080p") from being read as channels.
 static AUDIO_CHANNELS_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?ix)\b(?:True[\s-]?HD|DTS(?:[\s:-]?(?:HD|X|ES))?|DDPA?|DD\+|DD|E-?AC-?3|AC-?3|(?:HE-?)?AAC(?:-?LC)?|FLAC|Opus|L?PCM|Atmos)
+        r"(?ix)\b(?:True[\s-]?HD|DTS(?:[\s:-]?(?:HD|X|ES))?|DDPA?|DD\+|DD|E-?AC-?3|AC-?3|(?:HE-?)?AAC(?:-?LC)?|FLAC|Opus|MP3|L?PCM|Atmos)
            (?:[\s-]?(?:MA|HRA|Atmos))*
            [\s-]?([1-9])[\s.]([01])\b",
     )
@@ -386,6 +410,8 @@ static RELEASE_TYPE_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::n
         (r"(?i)\bBDRip\b", "BDRip"),
         (r"(?i)\bBRRip\b", "BRRip"),
         (r"(?i)\bBluRay\b", "BluRay"),
+        // The upload form's "WEB-DL Micro" (re-encoded, smaller WEB-DL).
+        (r"(?i)\bWEB[-. ]?DL[-. ]MICRO\b", "WEB-DL Micro"),
         (r"(?i)\bWEB[-. ]?DL\b", "WEB-DL"),
         (r"(?i)\bWEBDL\b", "WEB-DL"),
         (r"(?i)\bWEBRip\b", "WEBRip"),
@@ -458,6 +484,10 @@ pub struct ParsedMedia {
     /// stored in the library — only used to pre-fill the upload form.
     pub audio_channels: Option<String>,
     pub hdr: Option<String>,
+    /// "x265" / "x264" named in the file (or a parent folder) name.
+    pub video_encoder: Option<String>,
+    /// Bit depth named in the name ("10BIT" → 10). 8-bit is never written.
+    pub bit_depth: Option<u8>,
     pub languages: Vec<String>,
     pub release_type: Option<String>,  // WEB-DL, BluRay, BDREMUX, etc.
     pub release_group: Option<String>, // scene group name
@@ -781,13 +811,17 @@ fn parse_stem(ftp_path: Option<&str>, without_ext: &str) -> ParsedMedia {
             .or_else(|| ancestor_find!(|a| RESOLUTION_RE.find(a).map(|m| m.as_str().to_uppercase()))),
         codec: CODEC_RE
             .find(&clean)
-            .map(|m| m.as_str().to_uppercase())
-            .or_else(|| ancestor_find!(|a| CODEC_RE.find(a).map(|m| m.as_str().to_uppercase()))),
+            .map(|m| m.as_str().to_uppercase().replace("MPEG-2", "MPEG2"))
+            .or_else(|| ancestor_find!(|a| CODEC_RE.find(a).map(|m| m.as_str().to_uppercase().replace("MPEG-2", "MPEG2")))),
         audio_codec: detect_audio(&clean).or_else(|| ancestor_find!(|a| detect_audio(a))),
         audio_channels: detect_audio_channels(&clean)
             .or_else(|| ancestor_find!(|a| detect_audio_channels(a))),
         hdr: combine_hdr_from(&clean)
             .or_else(|| ancestor_find!(|a| combine_hdr_from(a))),
+        video_encoder: detect_video_encoder(without_ext)
+            .or_else(|| ancestor_find!(|a| detect_video_encoder(a))),
+        bit_depth: detect_bit_depth(without_ext)
+            .or_else(|| ancestor_find!(|a| detect_bit_depth(a))),
         languages,
         release_type,
         release_group,
@@ -1094,6 +1128,109 @@ mod tests {
     use super::*;
 
     // ── Original tests (preserved) ─────────────────────────────────────────
+
+    /// Every name the upload form can write (see
+    /// src/features/uploads/uploadNames.fixture.test.ts, which generates the
+    /// fixture) must read back the values it was built from.
+    #[test]
+    fn upload_name_fixture_round_trips() {
+        #[derive(serde::Deserialize)]
+        struct Row {
+            filename: String,
+            dir: String,
+            title: String,
+            year: u16,
+            season: Option<u8>,
+            episode: Option<u8>,
+            source: String,
+            resolution: String,
+            codec: String,
+            encoder: Option<String>,
+            bit_depth: Option<u8>,
+            hdr: Option<String>,
+            audio: String,
+            channels: Option<String>,
+            languages: Vec<String>,
+            tmdb_id: i64,
+        }
+        let rows: Vec<Row> = serde_json::from_str(include_str!("../tests/fixtures/upload_names.json"))
+            .expect("valid upload name fixture");
+        assert!(rows.len() > 100);
+        let mut failures: Vec<String> = Vec::new();
+        for r in &rows {
+            let full = format!("{}/{}", r.dir, r.filename);
+            let p = parse_media_path(&full, &r.filename);
+            let enc = p.video_encoder.clone();
+            let bits = p.bit_depth;
+            let mut diff = |field: &str, got: String, want: String| {
+                if got != want {
+                    failures.push(format!("{field}: got {got:?}, want {want:?}  ←  {}", r.filename));
+                }
+            };
+            diff("title", p.title.clone(), r.title.clone());
+            diff("year", format!("{:?}", p.year), format!("{:?}", Some(r.year)));
+            diff("season", format!("{:?}", p.season), format!("{:?}", r.season));
+            diff("episode", format!("{:?}", p.episode), format!("{:?}", r.episode));
+            diff("source", format!("{:?}", p.release_type), format!("{:?}", Some(r.source.clone())));
+            diff(
+                "resolution",
+                format!("{:?}", p.resolution.as_deref().map(str::to_ascii_lowercase)),
+                format!("{:?}", Some(r.resolution.to_ascii_lowercase())),
+            );
+            diff("codec", format!("{:?}", p.codec), format!("{:?}", Some(r.codec.clone())));
+            diff("encoder", format!("{enc:?}"), format!("{:?}", r.encoder));
+            diff("bit_depth", format!("{bits:?}"), format!("{:?}", r.bit_depth));
+            diff("hdr", format!("{:?}", p.hdr), format!("{:?}", r.hdr));
+            diff("audio", format!("{:?}", p.audio_codec), format!("{:?}", Some(r.audio.clone())));
+            diff("channels", format!("{:?}", p.audio_channels), format!("{:?}", r.channels));
+            diff("tmdb_id", format!("{:?}", p.tmdb_id), format!("{:?}", Some(r.tmdb_id)));
+            for l in &r.languages {
+                if !p.languages.contains(l) {
+                    failures.push(format!("language {l} missing ({:?})  ←  {}", p.languages, r.filename));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} mismatches in {} names:\n{}",
+            failures.len(),
+            rows.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn boxteam_episode_names_round_trip() {
+        let file = "Tulsa King (2022) S04E01 (WEB-DL.1080P.HEVC.X265.10BIT.HDR10.SPA.ENG.EAC3 5.1.AC3 5.1.SUBS)[Dolby Vision].mkv";
+        let p = parse_media_path(
+            &format!("/Series HD 1080p/Temporadas en emisión/Tulsa King (2022) S04 WEB-DL 1080p {{tmdb-153312}}/{file}"),
+            file,
+        );
+        assert_eq!(p.title, "Tulsa King");
+        assert_eq!(p.year, Some(2022));
+        assert_eq!((p.season, p.episode), (Some(4), Some(1)));
+        assert_eq!(p.resolution.as_deref(), Some("1080P"));
+        assert_eq!(p.codec.as_deref(), Some("HEVC"));
+        assert_eq!(p.release_type.as_deref(), Some("WEB-DL"));
+        assert_eq!(p.hdr.as_deref(), Some("DV+HDR10"));
+        assert_eq!(p.audio_codec.as_deref(), Some("EAC3"));
+        assert_eq!(p.tmdb_id, Some(153312));
+    }
+
+    #[test]
+    fn encoder_and_bit_depth_from_names() {
+        let name = "Late Fame (2026.BDRIP.1080P.HEVC.X265.10BIT.SPA.ENG.EAC3 5.1.AC3 5.1.SUBS) {tmdb-1}.mkv";
+        assert_eq!(detect_video_encoder(name).as_deref(), Some("x265"));
+        assert_eq!(detect_bit_depth(name), Some(10));
+        assert_eq!(detect_video_encoder("Movie.2023.1080p.BluRay.x264-GRP.mkv").as_deref(), Some("x264"));
+        assert_eq!(detect_bit_depth("Show S01E01 1080p HEVC 10 bits.mkv"), Some(10));
+        assert_eq!(detect_bit_depth("Movie.2160p.HEVC.12bit.mkv"), Some(12));
+        assert_eq!(detect_video_encoder("Dune (2021.WEB-DL.2160P.HEVC).mkv"), None);
+        assert_eq!(detect_bit_depth("Dune (2021.WEB-DL.2160P.HEVC).mkv"), None);
+        // "x2650" or "abc10bits" aren't tags.
+        assert_eq!(detect_video_encoder("Model.x2650.mkv"), None);
+        assert_eq!(detect_bit_depth("abc10bits.mkv"), None);
+    }
 
     #[test]
     fn parses_standard_release() {

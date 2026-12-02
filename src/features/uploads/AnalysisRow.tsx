@@ -27,7 +27,6 @@ import type {
 import { formatBytes, formatDuration, formatLanguages } from "../../lib/format";
 import { formInputCompact, formSelectCompact } from "../../lib/formStyles";
 import {
-  audioFilenameToken,
   audioLabel,
   canonicalAudio,
   hdrLabel,
@@ -38,11 +37,14 @@ import {
   RESOLUTIONS as SHARED_RESOLUTIONS,
   CODECS as SHARED_CODECS,
   AUDIO_CODECS as SHARED_AUDIO_CODECS,
+  BIT_DEPTH_OPTIONS,
+  ENCODERS,
   HDR_OPTIONS,
-  hdrFilenameToken,
-  isDV as isDVHdr,
   mapReleaseType,
+  normalizeBitDepth,
+  normalizeEncoder,
   normalizeResolution,
+  releaseName,
   mergeHdr,
   parseQualityFromFilename,
   formatChannels,
@@ -102,50 +104,38 @@ function parseEpisodeNum(name: string): number | null {
 const mapDetectedReleaseType = mapReleaseType;
 
 /**
- * Build a renamed episode filename.
- * e.g. → "Show.Name.S01E05.WEB-DL.1080p.HEVC.HDR10.DV.AC3.SPA.ENG.mkv"
+ * Build a renamed episode filename — the same standard as movies:
+ * "Show Name (2025) S01E05 (WEB-DL.1080P.HEVC.X265.10BIT.HDR10.SPA.ENG.EAC3 5.1)[Dolby Vision].mkv"
  */
 function buildEpisodeFilename(
   showName: string,
+  year: string,
   season: number,
   epNum: number,
-  source: string,
-  resolution: string,
-  codec: string,
-  hdr: string,
+  quality: {
+    source: string;
+    resolution: string;
+    codec: string;
+    encoder: string;
+    bitDepth: string;
+    hdr: string;
+  },
   audioTracks: { codec: string; channels: string; lang: string }[],
   ext: string,
 ): string {
-  const parts: string[] = [];
-  const sn = showName.trim();
-  if (sn) parts.push(sn.replace(/\s+/g, "."));
-  parts.push(
-    `S${String(season).padStart(2, "0")}E${String(epNum).padStart(2, "0")}`,
-  );
-  if (source.trim())
-    parts.push(source.trim().replace(/\s+/g, ".").toUpperCase());
-  if (resolution.trim()) parts.push(resolution.trim());
-  if (codec.trim()) parts.push(codec.trim());
-  const hdrCore = hdrFilenameToken(hdr);
-  if (hdrCore) parts.push(hdrCore);
-  if (isDVHdr(hdr)) parts.push("DV");
-  audioTracks
-    .filter((t) => t.codec.trim())
-    .forEach((t) => {
-      const ch = t.channels.trim();
-      const token = audioFilenameToken(t.codec, ".");
-      parts.push(ch ? `${token}.${ch}` : token);
-    });
-  // Derive langs from per-track lang field (deduplicated, order preserved)
-  const seen = new Set<string>();
-  for (const t of audioTracks) {
-    const l = t.lang.trim().toUpperCase();
-    if (l && !seen.has(l)) {
-      seen.add(l);
-      parts.push(l);
-    }
-  }
-  return parts.join(".") + (ext ? `.${ext}` : "");
+  const name = releaseName({
+    title: showName,
+    year,
+    episodeTag: `S${String(season).padStart(2, "0")}E${String(epNum).padStart(2, "0")}`,
+    tags: {
+      ...quality,
+      // Languages from the per-track lang field (releaseTagBlock dedupes).
+      languages: audioTracks.map((t) => t.lang),
+      audioTracks,
+      subs: false,
+    },
+  });
+  return name + (ext ? `.${ext}` : "");
 }
 
 // normalizeResolution + parseQualityFromFilename now live in ./quality.
@@ -415,6 +405,17 @@ export default function AnalysisRow({
   const [seasonCodec, setSeasonCodec] = useState(
     info?.codec ?? suggestion?.detected_codec ?? "",
   );
+  // Encoder (x265/x264) and bit depth: ffprobe first, then the name.
+  const [seasonEncoder, setSeasonEncoder] = useState(
+    () =>
+      normalizeEncoder(info?.video_encoder) ||
+      normalizeEncoder(parseQualityFromFilename(filename).encoder),
+  );
+  const [seasonBitDepth, setSeasonBitDepth] = useState(
+    () =>
+      normalizeBitDepth(info?.bit_depth) ||
+      normalizeBitDepth(parseQualityFromFilename(filename).bitDepth),
+  );
   // HDR / Dolby Vision — combined from ffprobe + filename parser so DV files
   // detected by either source land in the dropdown. Normalised so values like
   // "DOLBYVISION" or "4K" map to canonical dropdown entries.
@@ -479,6 +480,18 @@ export default function AnalysisRow({
   const [tvBaseOverride, setTvBaseOverride] = useState<string | null>(null);
   // tmdbSelected is declared here (before the effects that reference it)
   const [tmdbSelected, setTmdbSelected] = useState<TmdbMatch | null>(tmdbMatch);
+  // Year for episode names: the TMDB match, else the one in the file name.
+  const tvYear =
+    tmdbSelected?.release_date?.slice(0, 4) ??
+    (suggestion?.detected_year ? String(suggestion.detected_year) : "");
+  const seasonQuality = {
+    source: seasonSource,
+    resolution: seasonResolution,
+    codec: seasonCodec,
+    encoder: seasonEncoder,
+    bitDepth: seasonBitDepth,
+    hdr: seasonHdr,
+  };
 
   // For TV season directories: list the video files inside for preview.
   const [episodeFiles, setEpisodeFiles] = useState<string[]>([]);
@@ -496,6 +509,10 @@ export default function AnalysisRow({
     if (info.resolution && !seasonResolution)
       setSeasonResolution(normalizeResolution(info.resolution));
     if (info.codec && !seasonCodec) setSeasonCodec(info.codec);
+    if (info.video_encoder && !seasonEncoder)
+      setSeasonEncoder(normalizeEncoder(info.video_encoder));
+    if (info.bit_depth && !seasonBitDepth)
+      setSeasonBitDepth(normalizeBitDepth(info.bit_depth));
     // Merge ffprobe HDR with whatever's already set (parser hint or user pick).
     const merged = mergeHdr(seasonHdr, info.hdr);
     if (merged && merged !== seasonHdr) setSeasonHdr(merged);
@@ -527,6 +544,10 @@ export default function AnalysisRow({
         if (epInfo.resolution && !seasonResolution)
           setSeasonResolution(epInfo.resolution);
         if (epInfo.codec && !seasonCodec) setSeasonCodec(epInfo.codec);
+        if (epInfo.video_encoder && !seasonEncoder)
+          setSeasonEncoder(normalizeEncoder(epInfo.video_encoder));
+        if (epInfo.bit_depth && !seasonBitDepth)
+          setSeasonBitDepth(normalizeBitDepth(epInfo.bit_depth));
         const mergedHdr = mergeHdr(seasonHdr, epInfo.hdr);
         if (mergedHdr && mergedHdr !== seasonHdr) setSeasonHdr(mergedHdr);
         if (epInfo.audio_tracks && epInfo.audio_tracks.length > 0) {
@@ -553,6 +574,10 @@ export default function AnalysisRow({
         if (!seasonResolution)
           setSeasonResolution(fromFolder.resolution || fromEp.resolution);
         if (!seasonCodec) setSeasonCodec(fromFolder.codec || fromEp.codec);
+        if (!seasonEncoder)
+          setSeasonEncoder(fromEp.encoder || fromFolder.encoder);
+        if (!seasonBitDepth)
+          setSeasonBitDepth(fromEp.bitDepth || fromFolder.bitDepth);
         const mergedFallback = mergeHdr(
           mergeHdr(seasonHdr, fromFolder.hdr),
           fromEp.hdr,
@@ -636,11 +661,21 @@ export default function AnalysisRow({
     onQualityChange?.(path, {
       resolution: seasonResolution,
       codec: seasonCodec,
+      encoder: seasonEncoder,
+      bitDepth: seasonBitDepth,
       hdr: seasonHdr,
       audioCodec: seasonFirstAudio,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mediaType, seasonResolution, seasonCodec, seasonHdr, seasonFirstAudio]);
+  }, [
+    mediaType,
+    seasonResolution,
+    seasonCodec,
+    seasonEncoder,
+    seasonBitDepth,
+    seasonHdr,
+    seasonFirstAudio,
+  ]);
 
   // For single TV episode files: auto-build and propagate the renamed filename.
   useEffect(() => {
@@ -650,12 +685,10 @@ export default function AnalysisRow({
         path,
         buildEpisodeFilename(
           showName,
+          tvYear,
           season,
           episode,
-          seasonSource,
-          seasonResolution,
-          seasonCodec,
-          seasonHdr,
+          seasonQuality,
           seasonAudioTracks,
           ext,
         ),
@@ -674,6 +707,9 @@ export default function AnalysisRow({
     seasonResolution,
     seasonCodec,
     seasonHdr,
+    seasonEncoder,
+    seasonBitDepth,
+    tvYear,
     seasonAudioTracks,
     rename,
   ]);
@@ -691,12 +727,10 @@ export default function AnalysisRow({
         localPath: fp,
         filename: buildEpisodeFilename(
           showName,
+          tvYear,
           season,
           epNum,
-          seasonSource,
-          seasonResolution,
-          seasonCodec,
-          seasonHdr,
+          seasonQuality,
           seasonAudioTracks,
           epExt,
         ),
@@ -712,6 +746,9 @@ export default function AnalysisRow({
     seasonResolution,
     seasonCodec,
     seasonHdr,
+    seasonEncoder,
+    seasonBitDepth,
+    tvYear,
     seasonAudioTracks,
     rename,
   ]);
@@ -1479,7 +1516,7 @@ export default function AnalysisRow({
                   <div
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "1fr 1fr 1fr 1fr",
+                      gridTemplateColumns: "1fr 1fr 1fr",
                       gap: "8px 10px",
                     }}
                   >
@@ -1556,6 +1593,60 @@ export default function AnalysisRow({
                         style={formSelectCompact}
                       >
                         {renderSeasonOptions(SEASON_CODECS, seasonCodec)}
+                      </select>
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 3,
+                      }}
+                    >
+                      <label
+                        style={{
+                          fontSize: 10,
+                          color: "var(--color-text-muted)",
+                          fontWeight: 600,
+                          letterSpacing: "0.04em",
+                        }}
+                      >
+                        ENCODER
+                      </label>
+                      <select
+                        value={seasonEncoder}
+                        onChange={(e) => setSeasonEncoder(e.target.value)}
+                        style={formSelectCompact}
+                      >
+                        {renderSeasonOptions(ENCODERS, seasonEncoder)}
+                      </select>
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 3,
+                      }}
+                    >
+                      <label
+                        style={{
+                          fontSize: 10,
+                          color: "var(--color-text-muted)",
+                          fontWeight: 600,
+                          letterSpacing: "0.04em",
+                        }}
+                      >
+                        PROFUNDIDAD
+                      </label>
+                      <select
+                        value={seasonBitDepth}
+                        onChange={(e) => setSeasonBitDepth(e.target.value)}
+                        style={formSelectCompact}
+                      >
+                        {BIT_DEPTH_OPTIONS.map((b) => (
+                          <option key={b.value} value={b.value}>
+                            {b.label}
+                          </option>
+                        ))}
                       </select>
                     </div>
                     <div
@@ -1907,12 +1998,10 @@ export default function AnalysisRow({
                         {rename
                           ? buildEpisodeFilename(
                               showName,
+                              tvYear,
                               season,
                               episode,
-                              seasonSource,
-                              seasonResolution,
-                              seasonCodec,
-                              seasonHdr,
+                              seasonQuality,
                               seasonAudioTracks,
                               ext,
                             )
@@ -2007,6 +2096,8 @@ export default function AnalysisRow({
               fallback={{
                 resolution: suggestion?.detected_resolution,
                 codec: suggestion?.detected_codec,
+                encoder: parseQualityFromFilename(filename).encoder,
+                bitDepth: parseQualityFromFilename(filename).bitDepth,
                 hdr: suggestion?.detected_hdr,
                 audio: suggestion?.detected_audio_codec,
                 channels: suggestion?.detected_audio_channels,
