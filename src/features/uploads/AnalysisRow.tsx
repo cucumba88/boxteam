@@ -13,7 +13,6 @@ import {
   Star,
   CheckCircle,
 } from "lucide-react";
-import Toggle from "../../components/Toggle";
 import FilenameBuilder from "./FilenameBuilder";
 import FtpDirPicker from "./FtpDirPicker";
 import { FolderOpen, FileVideo, Folder } from "lucide-react";
@@ -393,7 +392,6 @@ export default function AnalysisRow({
   const [tvUploadMode, setTvUploadMode] = useState<"season" | "episode">(
     isDirectory || suggestion?.detected_episode == null ? "season" : "episode",
   );
-  const [rename, setRename] = useState(true);
   const [expanded, setExpanded] = useState(true);
   const [showBrowser, setShowBrowser] = useState(false);
 
@@ -682,23 +680,21 @@ export default function AnalysisRow({
   // For single TV episode files: auto-build and propagate the renamed filename.
   useEffect(() => {
     if (isDirectory || mediaType !== "tv") return;
-    if (rename) {
-      onFilenameChange(
-        path,
-        buildEpisodeFilename(
-          showName,
-          tvYear,
-          season,
-          episode,
-          seasonQuality,
-          seasonAudioTracks,
-          ext,
-          tmdbSelected?.id,
-        ),
-      );
-    } else {
-      onFilenameChange(path, filename);
-    }
+    // Uploads always get the standard name (no "keep the original name"
+    // option): indexing reads the format from it.
+    onFilenameChange(
+      path,
+      buildEpisodeFilename(
+        showName,
+        tvYear,
+        season,
+        episode,
+        seasonQuality,
+        seasonAudioTracks,
+        ext,
+        tmdbSelected?.id,
+      ),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isDirectory,
@@ -714,7 +710,6 @@ export default function AnalysisRow({
     seasonBitDepth,
     tvYear,
     seasonAudioTracks,
-    rename,
     tmdbSelected,
   ]);
 
@@ -723,7 +718,6 @@ export default function AnalysisRow({
     if (!isDirectory || mediaType !== "tv") return [];
     return episodeFiles.map((fp, index) => {
       const basename = fp.split(/[\\/]/).pop() ?? fp;
-      if (!rename) return { localPath: fp, filename: basename };
       const epExt = basename.includes(".") ? basename.split(".").pop()! : "mkv";
       // Fall back to 1-based positional index when no episode number found in filename
       const epNum = parseEpisodeNum(basename) ?? index + 1;
@@ -755,7 +749,6 @@ export default function AnalysisRow({
     seasonBitDepth,
     tvYear,
     seasonAudioTracks,
-    rename,
     tmdbSelected,
   ]);
 
@@ -1422,21 +1415,6 @@ export default function AnalysisRow({
                 </div>
               )}
 
-              {/* Rename toggle — inside TV section, before show name */}
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 10,
-                }}
-              >
-                <span style={{ fontSize: 13, color: "var(--color-text)" }}>
-                  Renombrar {isDirectory ? "archivos" : "archivo"}
-                </span>
-                <Toggle label={isDirectory ? "Renombrar archivos" : "Renombrar archivo"} checked={rename} onChange={setRename} />
-              </div>
-
               {/* Show name + season */}
               <div
                 style={{
@@ -2001,18 +1979,16 @@ export default function AnalysisRow({
                         style={{ flexShrink: 0 }}
                       />
                       <span style={{ wordBreak: "break-all" }}>
-                        {rename
-                          ? buildEpisodeFilename(
-                              showName,
-                              tvYear,
-                              season,
-                              episode,
-                              seasonQuality,
-                              seasonAudioTracks,
-                              ext,
-                              tmdbSelected?.id,
-                            )
-                          : filename}
+                        {buildEpisodeFilename(
+                          showName,
+                          tvYear,
+                          season,
+                          episode,
+                          seasonQuality,
+                          seasonAudioTracks,
+                          ext,
+                          tmdbSelected?.id,
+                        )}
                       </span>
                     </div>
                   )}
@@ -2021,27 +1997,10 @@ export default function AnalysisRow({
             </div>
           )}
 
-          {/* Rename toggle — for non-TV single files only; TV has it inside the TV section */}
-          {!isDirectory && mediaType !== "tv" && (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 10,
-              }}
-            >
-              <span style={{ fontSize: 13, color: "var(--color-text)" }}>
-                Renombrar archivo
-              </span>
-              <Toggle label="Renombrar archivo" checked={rename} onChange={setRename} />
-            </div>
-          )}
-
           {/* Full path preview — for non-TV content only (TV uses the plan panel above) */}
           {dest &&
             mediaType !== "tv" &&
-            ((!rename && !isDirectory) || isDirectory) && (
+            isDirectory && (
               <div
                 style={{
                   background: "var(--color-surface-2)",
@@ -2084,7 +2043,7 @@ export default function AnalysisRow({
               </div>
             )}
 
-          {/* FilenameBuilder — always shown for non-TV files; rename toggle controls filename output only */}
+          {/* FilenameBuilder — every non-TV file is uploaded with the standard name */}
           {!isDirectory && mediaType !== "tv" && (
             <FilenameBuilder
               info={info ?? null}
