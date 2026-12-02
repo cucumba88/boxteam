@@ -12,6 +12,7 @@ import {
   Layers,
   LayoutGrid,
   List,
+  Languages,
   Menu,
   Pencil,
   Plus,
@@ -2574,6 +2575,78 @@ export default function Library({
                         </button>
                       );
                     })}
+                  {/* The header's ES/EN switch is desktop-only, so the
+                      language lives here on mobile. */}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      margin: "4px 0 0",
+                      padding: "10px 8px 6px 12px",
+                      borderTop: "1px solid var(--color-border)",
+                    }}
+                  >
+                    <Languages
+                      size={16}
+                      strokeWidth={2.0}
+                      aria-hidden="true"
+                      style={{ color: "var(--color-text-muted)", flexShrink: 0 }}
+                    />
+                    <span
+                      style={{
+                        flex: 1,
+                        fontSize: 14,
+                        fontWeight: 500,
+                        color: "var(--color-text)",
+                      }}
+                    >
+                      {language === "es" ? "Idioma" : "Language"}
+                    </span>
+                    <div
+                      role="group"
+                      aria-label={language === "es" ? "Idioma" : "Language"}
+                      style={{
+                        display: "flex",
+                        gap: 2,
+                        padding: 2,
+                        borderRadius: "var(--radius-full)",
+                        border:
+                          "1px solid color-mix(in srgb, var(--color-border) 82%, transparent)",
+                        background:
+                          "color-mix(in srgb, var(--color-surface-2) 60%, transparent)",
+                      }}
+                    >
+                      {(["es", "en"] as const).map((value) => {
+                        const active = language === value;
+                        return (
+                          <button
+                            key={value}
+                            onClick={() => setLanguage(value)}
+                            aria-pressed={active}
+                            style={{
+                              minWidth: 40,
+                              minHeight: 32,
+                              padding: "6px 10px",
+                              borderRadius: "var(--radius-full)",
+                              border: "none",
+                              background: active
+                                ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
+                                : "transparent",
+                              color: active
+                                ? "var(--color-primary)"
+                                : "var(--color-text-muted)",
+                              cursor: "pointer",
+                              fontSize: 12,
+                              fontWeight: 700,
+                            }}
+                          >
+                            {value.toUpperCase()}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -3622,10 +3695,10 @@ export default function Library({
             </div>
           )}
 
-        <div
-          className={isMobile ? "mobile-content-area" : undefined}
-          style={{ flex: 1, display: "flex", minHeight: 0 }}
-        >
+        {/* Runs to the bottom edge on mobile: the grid scrolls behind the
+            bottom tab bar, and every view inside (grid, episode list,
+            transfers) pads its own end so the last row clears the bar. */}
+        <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
           {/* Scrollable content grid */}
           <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
             {activeTab === "uploads" ? (

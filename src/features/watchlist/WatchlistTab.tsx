@@ -336,10 +336,9 @@ export default function WatchlistTab({
       </div>
 
       {/* Grid — matches VirtualMediaGrid spacing/padding so the watchlist
-          tab feels like the library tabs. `mobile-content-area` adds the
-          safe-area padding for the bottom tab bar. */}
+          tab feels like the library tabs. On mobile the 6.5rem bottom
+          padding lets the last row clear the bottom tab bar. */}
       <div
-        className={isMobile ? "mobile-content-area" : undefined}
         style={{
           flex: 1,
           overflowY: "auto",

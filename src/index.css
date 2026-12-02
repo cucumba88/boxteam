@@ -338,6 +338,21 @@ select {
     overflow: hidden;
     overscroll-behavior: none;
   }
+  /* Home-screen app on iOS 26 (viewport-fit=cover + black-translucent):
+     WebKit makes the viewport shorter than the screen by the status-bar
+     height (~59px) while the page is no taller than that short viewport,
+     so 100dvh, 100% and `position: fixed; bottom: 0` all stop above the
+     real bottom edge and a strip of page background shows under the tab
+     bar (WebKit bug 301108). Once the document is at least screen-tall iOS
+     hands it the full viewport, so grow <html> by the top inset, capped at
+     100lvh (the true screen height). Outside an installed app, or where
+     the inset is 0, this resolves to the current height and changes
+     nothing. */
+  @media (display-mode: standalone) {
+    html {
+      min-height: min(100lvh, calc(100% + env(safe-area-inset-top, 0px)));
+    }
+  }
   /* Belt-and-suspenders: every flex-container ancestor of a scrollable
      panel (grid, Settings panel, DetailPage scroll, etc.) also gets
      overflow: hidden + min-height: 0 so it can never grow taller than the
@@ -347,15 +362,6 @@ select {
   .shell-content {
     overflow: hidden;
     min-height: 0;
-  }
-
-  /* Bottom tab bar clears scrollable content. Bar's intrinsic content
-     is ~52px (icon 20 + label + tight padding); its bottom padding
-     `clamps` the iOS safe-area to a max of 20px so total bar height is
-     ~72px. Add a small extra buffer here so the last row's IMDb / size
-     meta isn't flush against the bar. */
-  .mobile-content-area {
-    padding-bottom: calc(72px + 8px);
   }
 
   /* Bottom tab bar safe-area inset — clamped to keep the home-indicator
