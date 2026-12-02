@@ -574,7 +574,7 @@ pub fn sample_notice() -> UploadNotice {
         resolution: Some("2160p".into()),
         codec: Some("HEVC".into()),
         video_encoder: None,
-        bit_depth: None,
+        bit_depth: Some(10),
         hdr: Some("DV+HDR10".into()),
         video_bitrate_kbps: Some(58_300),
         audio_tracks: vec![
