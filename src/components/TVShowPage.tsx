@@ -1496,6 +1496,7 @@ function EpisodeRow({
               {hdrShortLabel(episode.hdr)}
             </span>
           )}
+          {episode.audio_codec && <span>{audioLabel(episode.audio_codec)}</span>}
           {episode.size_bytes != null && episode.size_bytes > 0 && (
             <span>{formatBytes(episode.size_bytes)}</span>
           )}
