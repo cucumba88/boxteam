@@ -1008,6 +1008,9 @@ function ReleaseGroupBlock({
   downloadedBadgeMap: BadgeMap;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  // On a phone the download button gets its own line under the release's
+  // details; beside them it squeezed the chips and the folder path.
+  const stacked = useIsMobile();
   const downloadable = filterDownloadable(group.episodes);
   const doneCount = group.episodes.length - downloadable.length;
 
@@ -1026,8 +1029,9 @@ function ReleaseGroupBlock({
         onClick={() => setOpen((o) => !o)}
         style={{
           display: "flex",
+          flexWrap: stacked ? "wrap" : "nowrap",
           alignItems: "center",
-          gap: 14,
+          gap: stacked ? "10px 12px" : 14,
           padding: "12px 14px",
           cursor: "pointer",
           userSelect: "none",
@@ -1191,8 +1195,12 @@ function ReleaseGroupBlock({
             color: downloadable.length === 0 ? "var(--color-success)" : "#fff",
             fontSize: 12.5,
             fontWeight: 700,
+            whiteSpace: "nowrap",
             cursor: downloadable.length === 0 ? "default" : "pointer",
             flexShrink: 0,
+            ...(stacked
+              ? { flexBasis: "100%", justifyContent: "center", padding: "10px 14px" }
+              : null),
             boxShadow:
               downloadable.length === 0
                 ? "none"
@@ -1419,13 +1427,25 @@ function EpisodeRow({
       ?.split(",")
       .map((l) => l.trim())
       .filter(Boolean) ?? [];
+  // On a phone the T01E01 code moves in front of the episode title instead
+  // of taking its own 84px column, which left the details half the row.
+  const compact = useIsMobile();
+  const codeStyle: React.CSSProperties = {
+    fontSize: 12.5,
+    fontWeight: 800,
+    letterSpacing: "0.04em",
+    color: "var(--color-primary)",
+    fontFamily: "monospace",
+    whiteSpace: "nowrap",
+    flexShrink: 0,
+  };
 
   return (
     <div
       style={{
         display: "grid",
-        gridTemplateColumns: "84px minmax(0, 1fr) auto",
-        gap: 14,
+        gridTemplateColumns: compact ? "minmax(0, 1fr) auto" : "84px minmax(0, 1fr) auto",
+        gap: compact ? 10 : 14,
         alignItems: "center",
         padding: "10px 14px",
         background: "transparent",
@@ -1434,17 +1454,7 @@ function EpisodeRow({
           : "none",
       }}
     >
-      <div
-        style={{
-          fontSize: 12.5,
-          fontWeight: 800,
-          letterSpacing: "0.04em",
-          color: "var(--color-primary)",
-          fontFamily: "monospace",
-        }}
-      >
-        {epLabel}
-      </div>
+      {!compact && <div style={codeStyle}>{epLabel}</div>}
       <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
         <div
           style={{
@@ -1454,6 +1464,7 @@ function EpisodeRow({
             minWidth: 0,
           }}
         >
+          {compact && <span style={{ ...codeStyle, marginRight: 2 }}>{epLabel}</span>}
           {inPlex && <PlexIcon size={11} />}
           {inEmby && <EmbyIcon size={11} />}
           <span

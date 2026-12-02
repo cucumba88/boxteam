@@ -420,15 +420,20 @@ export function TransferCard({
           />
         </div>
         <div style={{ flex: 1, minWidth: 0 }}>
+          {/* Up to two lines: with the status badge beside it a phone
+              only had room for "Las Crónicas del …". */}
           <div
+            title={title}
             style={{
               fontSize: 14,
               fontWeight: 700,
               color: "var(--color-text)",
               lineHeight: 1.35,
               overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              WebkitLineClamp: 2,
+              overflowWrap: "anywhere",
             }}
           >
             {title}
