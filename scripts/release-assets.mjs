@@ -126,9 +126,30 @@ async function getRelease(repo, tag) {
   for (let page = 1; page <= 5; page += 1) {
     const releases = await gh("GET", `/repos/${repo}/releases?per_page=100&page=${page}`);
     const found = findRelease(releases, tag);
-    if (found || releases.length < 100) return found;
+    if (found) return found;
+    if (releases.length < 100) break;
   }
-  return null;
+  return getReleaseViaGraphql(repo, tag);
+}
+
+// During a GitHub incident (2026-12-02) a new draft was missing from the
+// REST release list for over half an hour while GraphQL and GET by id still
+// returned it, so every upload failed with "no existe la release". Look the
+// draft up through GraphQL before giving up.
+async function getReleaseViaGraphql(repo, tag) {
+  const [owner, name] = repo.split("/");
+  const query = `query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      releases(first: 20, orderBy: { field: CREATED_AT, direction: DESC }) {
+        nodes { databaseId tagName }
+      }
+    }
+  }`;
+  const res = await gh("POST", "/graphql", { query, variables: { owner, name } });
+  const nodes = res?.data?.repository?.releases?.nodes ?? [];
+  const node = nodes.find((n) => n.tagName === tag);
+  if (!node) return null;
+  return gh("GET", `/repos/${repo}/releases/${node.databaseId}`);
 }
 
 async function requireRelease(repo, tag) {
