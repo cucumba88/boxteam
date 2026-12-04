@@ -61,6 +61,7 @@ import ActivityLog from "../components/ActivityLog";
 import DetailPage from "../components/DetailPage";
 import TVShowPage from "../components/TVShowPage";
 import { isShowItem } from "../utils/mediaKind";
+import { compareVersionQuality } from "../utils/versionQuality";
 import FixMatchModal from "../components/FixMatchModal";
 import DownloadsTab from "../components/DownloadsTab";
 import WatchlistTab from "../features/watchlist/WatchlistTab";
@@ -364,6 +365,20 @@ function getAddedTimestamp(item: MediaItem): number {
 // `String#localeCompare`, which builds a collator on every call.
 const TITLE_COLLATOR = new Intl.Collator();
 
+/** The item a link to a TMDB id opens: a film's best version, a show's first
+ *  episode found. */
+function findByTmdbId(items: MediaItem[], tmdbId: number): MediaItem | undefined {
+  const matches = items.filter((i) => i.tmdb_id === tmdbId);
+  if (matches.length < 2 || isShowItem(matches[0])) return matches[0];
+  return [...matches].sort(compareVersionQuality)[0];
+}
+
+/**
+ * One entry per title for the grouped views. Films keep their best version
+ * (resolution, then HDR / Dolby Vision, source…) so the poster badge and the
+ * detail page's "Actual" row show the best quality on hand, not whatever was
+ * uploaded last. Shows keep their newest episode.
+ */
 function deduplicateByTitle(entries: MediaItem[]): MediaItem[] {
   // The winner's timestamp is cached next to it so a 60-episode show parses
   // each `indexed_at` once instead of twice per collision.
@@ -378,6 +393,14 @@ function deduplicateByTitle(entries: MediaItem[]): MediaItem[] {
     if (!current) {
       seen.set(key, { item: entry, addedAt: entryAddedAt });
       continue;
+    }
+    if (!isShowItem(entry) && !isShowItem(current.item)) {
+      const byQuality = compareVersionQuality(entry, current.item);
+      if (byQuality < 0) {
+        seen.set(key, { item: entry, addedAt: entryAddedAt });
+        continue;
+      }
+      if (byQuality > 0) continue;
     }
     if (entryAddedAt > current.addedAt) {
       seen.set(key, { item: entry, addedAt: entryAddedAt });
@@ -764,7 +787,7 @@ export default function Library({
       // selected/tvShow null when the URL is a list view.
       const detailId = detailIdFromPath();
       if (detailId != null) {
-        const match = items.find((i) => i.tmdb_id === detailId);
+        const match = findByTmdbId(items, detailId);
         if (match) {
           const isTV = isShowItem(match);
           if (isTV) {
@@ -805,7 +828,7 @@ export default function Library({
     if (selected || tvShow) return;
     const detailId = detailIdFromPath();
     if (detailId == null) return;
-    const match = items.find((i) => i.tmdb_id === detailId);
+    const match = findByTmdbId(items, detailId);
     if (!match) return;
     const isTV = isShowItem(match);
     if (isTV) {
@@ -995,7 +1018,7 @@ export default function Library({
   const handleNavigateFromWatchlist = (tmdbId: number, mediaType: string) => {
     const targetTab = mediaType === "movie" ? "movie" : "tv";
     setActiveTab(targetTab);
-    const found = items.find((i) => i.tmdb_id === tmdbId);
+    const found = findByTmdbId(items, tmdbId);
     if (found) handleCardSelect(found);
   };
 
@@ -1096,15 +1119,18 @@ export default function Library({
     return map;
   }, [items]);
 
+  // Best version first, so «Versiones disponibles» lists them by quality.
   const getMovieVersions = (movie: MediaItem): MediaItem[] =>
-    items.filter(
-      (entry) =>
-        entry.media_type === "movie" &&
-        (movie.tmdb_id
-          ? entry.tmdb_id === movie.tmdb_id
-          : (entry.title ?? entry.filename) ===
-            (movie.title ?? movie.filename)),
-    );
+    items
+      .filter(
+        (entry) =>
+          entry.media_type === "movie" &&
+          (movie.tmdb_id
+            ? entry.tmdb_id === movie.tmdb_id
+            : (entry.title ?? entry.filename) ===
+              (movie.title ?? movie.filename)),
+      )
+      .sort(compareVersionQuality);
 
   // Memoised so the memos that depend on it (sidebar, command palette)
   // don't rebuild on every Library render.
