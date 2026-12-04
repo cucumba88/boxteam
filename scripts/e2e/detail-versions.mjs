@@ -12,7 +12,8 @@
 // One film exists in 1080p and 2160p. Opened from a deep link (the grid's
 // non-grouped view, where both copies are separate cards) and from the
 // grouped grid, pressing the other version's row must switch the page's
-// quality and file details to that version, and back.
+// quality and file details to that version, and back. A deep link opens the
+// best version (2160p) first.
 
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -110,18 +111,23 @@ const check = async (name, fn) => {
 
 try {
   await page.goto(`http://localhost:${port}/peliculas/${base.tmdb_id}`);
-  await page.getByText(media[0].ftp_path, { exact: true }).waitFor({ timeout: 30_000 });
-  await shot("01-deeplink-1080p");
+  await page.getByText(media[1].ftp_path, { exact: true }).waitFor({ timeout: 30_000 });
+  await shot("01-deeplink-2160p");
 
-  await check("deep link: pressing the 2160p row opens it", async () => {
-    await page.getByTitle(media[1].filename).click();
+  await check("deep link: pressing the 1080p row opens it", async () => {
+    await page.getByTitle(media[0].filename).click();
     await page.waitForTimeout(500);
-    await shot("02-after-pressing-2160p");
-    await waitOpen(media[1]);
+    await shot("02-after-pressing-1080p");
+    await waitOpen(media[0]);
     assert.equal(await page.evaluate(() => location.pathname), `/peliculas/${base.tmdb_id}`);
   });
 
-  await check("deep link: pressing the 1080p row goes back", async () => {
+  await check("deep link: pressing the 2160p row goes back", async () => {
+    await page.getByTitle(media[1].filename).click();
+    await waitOpen(media[1]);
+  });
+
+  await check("going back to 1080p before the keyboard check", async () => {
     await page.getByTitle(media[0].filename).click();
     await waitOpen(media[0]);
   });
