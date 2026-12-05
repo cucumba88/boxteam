@@ -105,7 +105,11 @@ fn title_similarity_score(title: &str, query: &str) -> f64 {
         return 100.0;
     }
 
-    if title_n.contains(&query_n) || query_n.contains(&title_n) {
+    // Whole-word containment only: "the dark knight rises" contains
+    // "dark knight", but "a dog and a plane" must not contain "plan".
+    let title_padded = format!(" {title_n} ");
+    let query_padded = format!(" {query_n} ");
+    if title_padded.contains(&query_padded) || query_padded.contains(&title_padded) {
         return 50.0;
     }
 
@@ -117,21 +121,110 @@ fn title_similarity_score(title: &str, query: &str) -> f64 {
 }
 
 
-fn score_result(result: &TmdbMovie, query: &str, year: Option<u16>) -> f64 {
-    let mut score = title_similarity_score(&result.title, query).max(
+/// How much the result's Spanish or English title looks like the query.
+fn title_score(result: &TmdbMovie, query: &str) -> f64 {
+    title_similarity_score(&result.title, query).max(
         result.title_en
             .as_deref()
             .map(|title| title_similarity_score(title, query))
             .unwrap_or(0.0),
-    );
+    )
+}
+
+/// Title similarity an automatic match needs: at least half of the words in
+/// common (see `title_similarity_score`). A matching year alone is not
+/// enough — "Un Plan Perfecto (2026)" once matched the Thai series "A Dog and
+/// a Plane" (2026) only because the year agreed.
+const MIN_AUTO_TITLE_SCORE: f64 = 20.0;
+
+fn result_year(result: &TmdbMovie) -> Option<i32> {
+    result
+        .release_date
+        .as_deref()
+        .and_then(|d| d.get(..4))
+        .and_then(|s| s.parse().ok())
+}
+
+/// Whether `result` may be picked automatically for `query`: its title or one
+/// of its alternative titles must resemble the query.
+fn is_plausible_match(result: &TmdbMovie, query: &str, alternative_titles: &[String]) -> bool {
+    title_score(result, query) >= MIN_AUTO_TITLE_SCORE
+        || alternative_titles
+            .iter()
+            .any(|title| title_similarity_score(title, query) >= MIN_AUTO_TITLE_SCORE)
+}
+
+/// Whether a stored match's titles resemble the parsed `query` closely enough
+/// for an automatic match (see `is_plausible_match`). Used by the one-shot
+/// repair of matches made before that check existed.
+pub fn stored_match_is_plausible(query: &str, tmdb_title: Option<&str>, tmdb_title_en: Option<&str>) -> bool {
+    [tmdb_title, tmdb_title_en]
+        .into_iter()
+        .flatten()
+        .any(|title| title_similarity_score(title, query) >= MIN_AUTO_TITLE_SCORE)
+}
+
+async fn fetch_alternative_titles(api_key: &str, endpoint: &str, id: i64) -> Result<Vec<String>, String> {
+    #[derive(Deserialize)]
+    struct AltTitle {
+        title: String,
+    }
+    #[derive(Deserialize)]
+    struct AltTitles {
+        // /movie/{id}/alternative_titles → "titles"; /tv/{id}/… → "results".
+        #[serde(default)]
+        titles: Vec<AltTitle>,
+        #[serde(default)]
+        results: Vec<AltTitle>,
+    }
+    let url = format!("https://api.themoviedb.org/3/{endpoint}/{id}/alternative_titles?api_key={api_key}");
+    let resp: AltTitles = fetch_json_with_retry(&url, "alternative titles request").await?;
+    Ok(resp.titles.into_iter().chain(resp.results).map(|t| t.title).collect())
+}
+
+/// How many of the top results (that don't already match by title) get their
+/// alternative titles checked. Each check is one TMDB request.
+const ALT_TITLE_CHECKS: usize = 3;
+
+/// The best-ranked result of `results` (already sorted by `score_result`) that
+/// is a plausible automatic match for `query`. With `max_year_gap`, results
+/// whose year is further from `year` than that are skipped.
+async fn best_plausible(
+    api_key: &str,
+    endpoint: &str,
+    results: &[TmdbMovie],
+    query: &str,
+    year: Option<u16>,
+    max_year_gap: Option<i32>,
+) -> Option<TmdbMovie> {
+    let mut alt_checks = 0;
+    for result in results {
+        if let (Some(gap), Some(y)) = (max_year_gap, year) {
+            match result_year(result) {
+                Some(ry) if (ry - y as i32).abs() <= gap => {}
+                _ => continue,
+            }
+        }
+        if is_plausible_match(result, query, &[]) {
+            return Some(result.clone());
+        }
+        if alt_checks < ALT_TITLE_CHECKS {
+            alt_checks += 1;
+            if let Ok(alts) = fetch_alternative_titles(api_key, endpoint, result.id).await {
+                if is_plausible_match(result, query, &alts) {
+                    return Some(result.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn score_result(result: &TmdbMovie, query: &str, year: Option<u16>) -> f64 {
+    let mut score = title_score(result, query);
 
     if let Some(y) = year {
-        let result_year: Option<i32> = result
-            .release_date
-            .as_deref()
-            .and_then(|d| d.get(..4))
-            .and_then(|s| s.parse().ok());
-        if let Some(ry) = result_year {
+        if let Some(ry) = result_year(result) {
             let diff = (ry - y as i32).abs();
             if diff == 0 {
                 score += 50.0;
@@ -520,6 +613,9 @@ async fn search_endpoint_results(
 /// that actually found it. Callers must use the returned endpoint type when
 /// calling `fetch_movie_by_id` to avoid fetching the wrong item (e.g. a TV
 /// documentary matched via the tv endpoint must also be fetched via tv).
+///
+/// Only results whose title (or an alternative title) resembles `title` are
+/// considered: a result that merely shares the year is never picked.
 pub async fn smart_search(
     api_key: &str,
     title: &str,
@@ -530,7 +626,7 @@ pub async fn smart_search(
     let other_endpoint: &'static str = if preferred_type == "tv" { "movie" } else { "tv" };
 
     let primary = search_endpoint_results(api_key, title, year, primary_endpoint).await?;
-    let primary_best = primary.first().cloned();
+    let primary_best = best_plausible(api_key, primary_endpoint, &primary, title, year, None).await;
 
     if let Some(ref movie) = primary_best {
         if score_result(movie, title, year) >= 50.0 {
@@ -539,7 +635,7 @@ pub async fn smart_search(
     }
 
     let secondary = search_endpoint_results(api_key, title, year, other_endpoint).await?;
-    let secondary_best = secondary.first().cloned();
+    let secondary_best = best_plausible(api_key, other_endpoint, &secondary, title, year, None).await;
 
     Ok(match (primary_best, secondary_best) {
         (Some(p), Some(s)) => {
@@ -555,31 +651,61 @@ pub async fn smart_search(
     })
 }
 
+/// Automatic match for a TV file (series folder / SxxEyy name).
+///
+/// The TV search comes first and wins whenever one of its results resembles
+/// the title. When none does, a film with the same title and a year at most
+/// one off is accepted instead: platforms sometimes release a film as a
+/// miniseries (e.g. "Un plan perfecto" (2026), a 93-minute film on TMDB that
+/// Prime Video split into 6 episodes). Otherwise there is no match, and the
+/// item is left for a manual match rather than tied to an unrelated show.
+pub async fn tv_auto_match(
+    api_key: &str,
+    title: &str,
+    year: Option<u16>,
+) -> Result<Option<(TmdbMovie, &'static str)>, String> {
+    let shows = search_tmdb_multi_with_year(api_key, title, "tv", year).await?;
+    let query = clean_search_query(title).0;
+    if let Some(show) = best_plausible(api_key, "tv", &shows, &query, year, None).await {
+        return Ok(Some((show, "tv")));
+    }
+    if year.is_none() {
+        return Ok(None);
+    }
+    let films = search_tmdb_multi_with_year(api_key, title, "movie", year).await?;
+    Ok(best_plausible(api_key, "movie", &films, &query, year, Some(1))
+        .await
+        .map(|film| (film, "movie")))
+}
+
 pub async fn search_tmdb_multi(api_key: &str, query: &str, media_type: &str) -> Result<Vec<TmdbMovie>, String> {
     search_tmdb_multi_with_year(api_key, query, media_type, None).await
+}
+
+/// Clean a query before sending it to TMDB:
+/// - strip year in parens/brackets, e.g. "(2026)" or "[2026]"
+/// - replace " - " separator (dash-subtitle) with a space
+/// - collapse extra whitespace
+///
+/// Returns the cleaned query and the main title (before " - "), if any, for
+/// a subtitle-less fallback.
+fn clean_search_query(query: &str) -> (String, Option<String>) {
+    let s = regex::Regex::new(r"[\(\[]\d{4}[\)\]]").unwrap().replace_all(query, " ");
+    let main_only: Option<String> = if s.contains(" - ") {
+        let part = s.split(" - ").next().unwrap_or("").trim().to_string();
+        if !part.is_empty() { Some(part) } else { None }
+    } else {
+        None
+    };
+    let s = s.replace(" - ", " ");
+    let cleaned = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    (cleaned, main_only)
 }
 
 pub async fn search_tmdb_multi_with_year(api_key: &str, query: &str, media_type: &str, hint_year: Option<u16>) -> Result<Vec<TmdbMovie>, String> {
     let endpoint = if media_type == "tv" { "tv" } else { "movie" };
 
-    // Clean the query before sending to TMDB:
-    // - strip year in parens/brackets, e.g. "(2026)" or "[2026]"
-    // - replace " - " separator (dash-subtitle) with a space
-    // - collapse extra whitespace
-    // Also capture the main title (before " - ") for subtitle-less fallback.
-    let (cleaned, main_title_only) = {
-        let s = regex::Regex::new(r"[\(\[]\d{4}[\)\]]").unwrap().replace_all(query, " ");
-        // Extract main title before " - " from the original (pre-stripped) string
-        let main_only: Option<String> = if s.contains(" - ") {
-            let part = s.split(" - ").next().unwrap_or("").trim().to_string();
-            if !part.is_empty() { Some(part) } else { None }
-        } else {
-            None
-        };
-        let s = s.replace(" - ", " ");
-        let cleaned = s.split_whitespace().collect::<Vec<_>>().join(" ");
-        (cleaned, main_only)
-    };
+    let (cleaned, main_title_only) = clean_search_query(query);
 
     // Year for scoring: prefer the explicit hint, fall back to extracting from the raw query.
     let year: Option<u16> = hint_year.or_else(|| {
@@ -1095,5 +1221,58 @@ mod tests {
         // Both should score 100 for their respective exact-match title
         assert!(score_en >= 100.0, "score_en={score_en}");
         assert!(score_es >= 100.0, "score_es={score_es}");
+    }
+
+    // ── automatic-match plausibility ───────────────────────────────────────
+
+    #[test]
+    fn word_containment_needs_whole_words() {
+        // "plan" is inside "plane" as text, but not as a word.
+        assert!(title_similarity_score("A Dog and a Plane", "Un Plan").abs() < f64::EPSILON);
+        assert!((title_similarity_score("Un plan perfecto", "Un Plan") - 50.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn same_year_alone_is_not_a_plausible_match() {
+        // Real case: the folder "Un plan perfecto (2026) S01 WEB DL 1080p"
+        // was tied to TMDB tv 278168 (Thai "หมาเห่าเครื่องบิน" /
+        // "A Dog and a Plane", 2026) because the year matched.
+        let thai = make_movie("หมาเห่าเครื่องบิน", Some("A Dog and a Plane"), Some("2026-05-29"), Some(8.25));
+        assert!(score_result(&thai, "Un Plan Perfecto", Some(2026)) >= 50.0, "the old threshold let it through");
+        assert!(!is_plausible_match(&thai, "Un Plan Perfecto", &[]));
+    }
+
+    #[test]
+    fn title_or_alternative_title_makes_a_plausible_match() {
+        let film = make_movie("Un plan perfecto", None, Some("2026-09-11"), None);
+        assert!(is_plausible_match(&film, "Un Plan Perfecto", &[]));
+
+        let show = make_movie("Kaguya-sama: Love is War", None, Some("2019-01-12"), None);
+        assert!(!is_plausible_match(&show, "Kaguya-sama wa Kokurasetai", &[]));
+        assert!(is_plausible_match(
+            &show,
+            "Kaguya-sama wa Kokurasetai",
+            &["Kaguya-sama wa Kokurasetai: Tensai-tachi no Renai Zunousen".to_string()],
+        ));
+    }
+
+    #[test]
+    fn half_the_words_in_common_is_enough() {
+        let show = make_movie("The Office", None, Some("2005-03-24"), None);
+        assert!(is_plausible_match(&show, "Office US", &[]));
+        let other = make_movie("Plan B", None, Some("2026-01-01"), None);
+        assert!(!is_plausible_match(&other, "Un Plan Perfecto", &[]));
+    }
+
+    #[test]
+    fn clean_search_query_drops_year_and_keeps_main_title() {
+        assert_eq!(
+            clean_search_query("Un Plan Perfecto (2026)"),
+            ("Un Plan Perfecto".to_string(), None)
+        );
+        assert_eq!(
+            clean_search_query("28 Años Después - El Templo de los Huesos [2026]"),
+            ("28 Años Después El Templo de los Huesos".to_string(), Some("28 Años Después".to_string()))
+        );
     }
 }

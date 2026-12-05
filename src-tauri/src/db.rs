@@ -1549,6 +1549,88 @@ impl Db {
         Ok(reset)
     }
 
+    /// One-shot repair for series matched by year alone. Before automatic
+    /// matches had to resemble the title, the TV search took TMDB's first
+    /// result even when it only came from a last-resort fallback query: the
+    /// folder "Un plan perfecto (2026)" got the Thai series "A Dog and a
+    /// Plane" (2026), its poster and its IMDb link.
+    ///
+    /// Non-manual series rows whose stored TMDB titles share too few words
+    /// with the parsed title drop their match (and backoff) so the metadata
+    /// refresh right after this re-matches them with the stricter search.
+    /// Rows matched through a "{tmdb-…}" / "{imdb-…}" tag and manual matches
+    /// are left alone. Runs once per install. Returns the number of rows reset.
+    pub fn rematch_implausible_tv_matches(&self) -> Result<usize, String> {
+        let migration_id = "data:rematch-implausible-tv-matches:v1";
+        {
+            let conn = self.conn.lock().unwrap();
+            if Self::migration_applied(&conn, migration_id)? {
+                return Ok(0);
+            }
+        }
+
+        let rows: Vec<(i64, String, String, String, Option<String>, Option<String>)> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, ftp_path, filename, COALESCE(title, ''), tmdb_title, tmdb_title_en
+                     FROM media_items
+                     WHERE tmdb_id IS NOT NULL
+                       AND COALESCE(manual_match, 0) = 0
+                       AND COALESCE(tmdb_type, '') = 'tv'
+                       AND media_type = 'tv'",
+                )
+                .map_err(|e| e.to_string())?;
+            let mut out = Vec::new();
+            let mut rowset = stmt.query([]).map_err(|e| e.to_string())?;
+            while let Some(row) = rowset.next().map_err(|e| e.to_string())? {
+                out.push((
+                    row.get(0).map_err(|e| e.to_string())?,
+                    row.get(1).map_err(|e| e.to_string())?,
+                    row.get(2).map_err(|e| e.to_string())?,
+                    row.get(3).map_err(|e| e.to_string())?,
+                    row.get(4).map_err(|e| e.to_string())?,
+                    row.get(5).map_err(|e| e.to_string())?,
+                ));
+            }
+            out
+        };
+
+        let mut reset = 0usize;
+        for (id, ftp_path, filename, title, tmdb_title, tmdb_title_en) in rows {
+            if title.trim().is_empty()
+                || crate::tmdb::stored_match_is_plausible(&title, tmdb_title.as_deref(), tmdb_title_en.as_deref())
+            {
+                continue;
+            }
+            let parsed = crate::parser::parse_media_path(&ftp_path, &filename);
+            if parsed.tmdb_id.is_some() || parsed.imdb_id.is_some() {
+                continue;
+            }
+            let conn = self.conn.lock().unwrap();
+            reset += conn
+                .execute(
+                    "UPDATE media_items SET
+                        tmdb_id = NULL, imdb_id = NULL, tmdb_type = NULL,
+                        tmdb_title = NULL, tmdb_title_en = NULL, tmdb_year = NULL,
+                        tmdb_release_date = NULL, tmdb_overview = NULL, tmdb_overview_en = NULL,
+                        tmdb_poster = NULL, tmdb_poster_en = NULL, tmdb_rating = NULL,
+                        tmdb_genres = NULL, tmdb_watch_providers = NULL,
+                        imdb_rating = NULL, imdb_votes = NULL, tvdb_id = NULL, tvdb_rating = NULL,
+                        ratings_fetched_at = NULL, metadata_at = NULL, metadata_checked_at = NULL
+                     WHERE id = ?1",
+                    params![id],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+
+        {
+            let conn = self.conn.lock().unwrap();
+            Self::mark_migration_applied(&conn, migration_id)?;
+        }
+        Ok(reset)
+    }
+
     /// One-shot data repair for titles mangled by two parser bugs:
     ///  - a library *category* folder used as the title fallback ("Peliculas",
     ///    "Series HD") — then matched to some random TMDB entry;
@@ -4412,6 +4494,55 @@ mod tests {
         assert_eq!(row(3).0, Some(329865));
         assert_eq!(row(4).0, Some(1));
         assert_eq!(row(5).2.as_deref(), Some(checked));
+    }
+
+    #[test]
+    fn rematch_implausible_tv_matches_drops_year_only_series_matches() {
+        let db = in_memory_db();
+        let checked = "2026-12-05T07:36:30+00:00";
+        {
+            let conn = db.conn.lock().unwrap();
+            let insert = |id: i64, path: &str, title: &str, tmdb: i64, es: &str, en: &str, kind: &str, manual: i64| {
+                let file = path.rsplit('/').next().unwrap();
+                conn.execute(
+                    "INSERT INTO media_items (id, ftp_path, filename, title, tmdb_id, tmdb_type, tmdb_title,
+                                              tmdb_title_en, imdb_id, media_type, manual_match, metadata_at, metadata_checked_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'tt1', 'tv', ?9, ?10, ?10)",
+                    params![id, path, file, title, tmdb, kind, es, en, manual, checked],
+                )
+                .expect("insert");
+            };
+            // 1: the real case — matched only because the year agreed.
+            insert(1, "/Series/Un plan perfecto (2026) S01/Un Plan Perfecto (2026) S01E01 WEB-DL 1080p.mkv",
+                   "Un Plan Perfecto", 278168, "หมาเห่าเครื่องบิน", "A Dog and a Plane", "tv", 0);
+            // 2: a good match, Spanish title.
+            insert(2, "/Series/La Casa de Papel/La Casa de Papel S01E01.mkv",
+                   "La Casa de Papel", 71446, "La casa de papel", "Money Heist", "tv", 0);
+            // 3: same bad match, but the person chose it.
+            insert(3, "/Series/Otro (2026)/Otro (2026) S01E01.mkv", "Otro", 278168, "หมาเห่าเครื่องบิน", "A Dog and a Plane", "tv", 1);
+            // 4: matched through the file's id tag.
+            insert(4, "/Series/X/Kaguya S01E01 {tmdb-83121}.mkv", "Kaguya", 83121, "Kaguya-sama: Love is War", "Kaguya-sama: Love is War", "tv", 0);
+            // 5: a series tied to a film (miniseries cut of a film): not a TV-search match.
+            insert(5, "/Series/Y/Un Plan Perfecto (2026) S01E02.mkv", "Un Plan Perfecto", 1732875, "Un plan perfecto", "Un plan perfecto", "movie", 0);
+        }
+
+        assert_eq!(db.rematch_implausible_tv_matches().expect("repair"), 1);
+        assert_eq!(db.rematch_implausible_tv_matches().expect("second run"), 0, "runs once");
+
+        let conn = db.conn.lock().unwrap();
+        let row = |id: i64| -> (Option<i64>, Option<String>, Option<String>) {
+            conn.query_row(
+                "SELECT tmdb_id, imdb_id, metadata_checked_at FROM media_items WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .expect("row")
+        };
+        assert_eq!(row(1), (None, None, None), "wrong match and its IMDb id dropped");
+        assert_eq!(row(2).0, Some(71446));
+        assert_eq!(row(3).0, Some(278168));
+        assert_eq!(row(4).0, Some(83121));
+        assert_eq!(row(5).0, Some(1732875));
     }
 
     // ── leading-year mismatch repair migration ─────────────────────────────
