@@ -411,6 +411,13 @@ pub fn run() {
                     Ok(_) => {}
                     Err(e) => eprintln!("rematch_tagged_files failed: {e}"),
                 }
+                // One-shot: series matched to an unrelated show only because
+                // the year agreed are re-matched by the refresh below.
+                match db.rematch_implausible_tv_matches() {
+                    Ok(n) if n > 0 => println!("Queued {n} series file(s) with a year-only match for re-match"),
+                    Ok(_) => {}
+                    Err(e) => eprintln!("rematch_implausible_tv_matches failed: {e}"),
+                }
                 commands::restore_download_queue(db.clone(), queue.clone());
                 commands::restore_upload_queue(db.clone(), handle.state::<uploads::SharedUploadQueue>().inner().clone());
 

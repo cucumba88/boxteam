@@ -1139,11 +1139,11 @@ async fn resolve_tmdb_match_with_plex(
     let result = if tmdb_search_type == "tv" {
         // Pass the parsed year: it is what tells "Doctor Who (2005)" from the
         // 1963 series, or "Shogun (2024)" from the 1980 miniseries.
-        crate::tmdb::search_tmdb_multi_with_year(api_key, title, "tv", year)
+        crate::tmdb::tv_auto_match(api_key, title, year)
             .await
             .ok()
-            .and_then(|mut r| if r.is_empty() { None } else { Some(r.remove(0)) })
-            .map(|m| (m, "tv".to_string()))
+            .flatten()
+            .map(|(m, ep)| (m, ep.to_string()))
     } else {
         crate::tmdb::smart_search(api_key, title, year, tmdb_search_type)
             .await
