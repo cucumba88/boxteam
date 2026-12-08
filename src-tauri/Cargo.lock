@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "boxteam"
-version = "0.22.13"
+version = "0.22.14"
 dependencies = [
  "async-trait",
  "axum",
