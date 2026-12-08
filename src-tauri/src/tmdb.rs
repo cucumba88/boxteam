@@ -36,6 +36,11 @@ pub struct TmdbMovie {
     /// search-result-only path triggers an update.
     #[serde(default)]
     pub watch_providers: Option<Vec<i64>>,
+    /// "movie" / "tv" when the result came from an id lookup that may resolve
+    /// to the other kind than the one searched (an IMDb id or a TMDB URL), so
+    /// the UI applies it with the right type. `None` for name searches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -554,6 +559,7 @@ async fn search_endpoint_results(
                 runtime_mins: result.runtime_mins,
                 origin_country: result.origin_country,
                 watch_providers: None,
+                media_type: None,
             });
     }
 
@@ -597,6 +603,7 @@ async fn search_endpoint_results(
                 runtime_mins: result.runtime_mins,
                 origin_country: result.origin_country,
                 watch_providers: None,
+                media_type: None,
             });
     }
 
@@ -678,10 +685,6 @@ pub async fn tv_auto_match(
         .map(|film| (film, "movie")))
 }
 
-pub async fn search_tmdb_multi(api_key: &str, query: &str, media_type: &str) -> Result<Vec<TmdbMovie>, String> {
-    search_tmdb_multi_with_year(api_key, query, media_type, None).await
-}
-
 /// Clean a query before sending it to TMDB:
 /// - strip year in parens/brackets, e.g. "(2026)" or "[2026]"
 /// - replace " - " separator (dash-subtitle) with a space
@@ -700,6 +703,118 @@ fn clean_search_query(query: &str) -> (String, Option<String>) {
     let s = s.replace(" - ", " ");
     let cleaned = s.split_whitespace().collect::<Vec<_>>().join(" ");
     (cleaned, main_only)
+}
+
+/// An IMDb or TMDB id pasted into a search box (see `parse_external_id`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExternalId {
+    Imdb(String),
+    Tmdb {
+        id: i64,
+        /// Named by a themoviedb.org URL (`/movie/…`, `/tv/…`).
+        media_type: Option<&'static str>,
+        /// False for a bare number, which may also be a numeric title
+        /// ("1917", "300"), so the name search still runs.
+        explicit: bool,
+    },
+}
+
+static IMDB_ID_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)^tt\d{6,10}$").expect("valid regex"));
+static IMDB_URL_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?i)(?:^|//|\.)imdb\.com/.*?\b(tt\d{6,10})\b|^imdb\.com/.*?\b(tt\d{6,10})\b")
+        .expect("valid regex")
+});
+static TMDB_URL_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?i)themoviedb\.org/(?:[a-z]{2}(?:-[a-z]{2})?/)?(movie|tv)/(\d+)")
+        .expect("valid regex")
+});
+static TMDB_TAG_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)^\{?tmdb(?:id)?[-:= ]?(\d+)\}?$").expect("valid regex"));
+static BARE_NUMBER_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"^\d{1,9}$").expect("valid regex"));
+
+/// Recognise an IMDb id (`tt0133093` or an IMDb URL) or a TMDB id (a
+/// themoviedb.org URL, `tmdb-603` / `{tmdb-603}`, or a bare number).
+/// Mirrors `src/utils/externalId.ts`.
+pub fn parse_external_id(raw: &str) -> Option<ExternalId> {
+    let query = raw.trim();
+    if query.is_empty() {
+        return None;
+    }
+    if IMDB_ID_RE.is_match(query) {
+        return Some(ExternalId::Imdb(query.to_lowercase()));
+    }
+    if let Some(c) = IMDB_URL_RE.captures(query) {
+        if let Some(m) = c.get(1).or_else(|| c.get(2)) {
+            return Some(ExternalId::Imdb(m.as_str().to_lowercase()));
+        }
+    }
+    if let Some(c) = TMDB_URL_RE.captures(query) {
+        let media_type = if c[1].eq_ignore_ascii_case("tv") { "tv" } else { "movie" };
+        if let Ok(id) = c[2].parse() {
+            return Some(ExternalId::Tmdb { id, media_type: Some(media_type), explicit: true });
+        }
+    }
+    if let Some(c) = TMDB_TAG_RE.captures(query) {
+        if let Ok(id) = c[1].parse() {
+            return Some(ExternalId::Tmdb { id, media_type: None, explicit: true });
+        }
+    }
+    if BARE_NUMBER_RE.is_match(query) {
+        if let Ok(id) = query.parse() {
+            return Some(ExternalId::Tmdb { id, media_type: None, explicit: false });
+        }
+    }
+    None
+}
+
+/// Look up a pasted id. Returns the matching title (tagged with its kind),
+/// or an empty list when TMDB has nothing under that id.
+///
+/// `media_type` is the kind picked in the UI ("documentary" counts as a
+/// film). It decides a bare number or `tmdb-…` tag; an IMDb id or a TMDB URL
+/// can resolve to the other kind, which `TmdbMovie::media_type` reports.
+pub async fn lookup_external_id(
+    api_key: &str,
+    id: &ExternalId,
+    media_type: &str,
+) -> Result<Vec<TmdbMovie>, String> {
+    let preferred = if media_type == "tv" { "tv" } else { "movie" };
+    let found = match id {
+        ExternalId::Imdb(imdb) => find_by_imdb_id_typed(api_key, imdb, preferred).await?,
+        ExternalId::Tmdb { id, media_type: url_type, .. } => {
+            let kind = url_type.unwrap_or(preferred);
+            // A missing id is a 404: treat it as "no result", not an error.
+            fetch_movie_by_id(api_key, *id, kind).await.ok().map(|m| (m, kind))
+        }
+    };
+    Ok(found
+        .map(|(mut movie, kind)| {
+            movie.media_type = Some(kind.to_string());
+            vec![movie]
+        })
+        .unwrap_or_default())
+}
+
+/// Search by name, or by id when the query is a pasted IMDb/TMDB id. A bare
+/// number gets both: the id hit first, then the name results.
+///
+/// For searches a person types. Automatic matching keeps to
+/// `search_tmdb_multi_with_year`, so a file called "1917" is never tied to
+/// whatever TMDB title has id 1917.
+pub async fn search_tmdb_or_id(api_key: &str, query: &str, media_type: &str, hint_year: Option<u16>) -> Result<Vec<TmdbMovie>, String> {
+    let Some(id) = parse_external_id(query) else {
+        return search_tmdb_multi_with_year(api_key, query, media_type, hint_year).await;
+    };
+    let mut results = lookup_external_id(api_key, &id, media_type).await?;
+    if matches!(id, ExternalId::Tmdb { explicit: false, .. }) {
+        let by_name = search_tmdb_multi_with_year(api_key, query, media_type, hint_year).await?;
+        let first = results.first().map(|m| m.id);
+        results.extend(by_name.into_iter().filter(|m| Some(m.id) != first));
+        results.truncate(10);
+    }
+    Ok(results)
 }
 
 pub async fn search_tmdb_multi_with_year(api_key: &str, query: &str, media_type: &str, hint_year: Option<u16>) -> Result<Vec<TmdbMovie>, String> {
@@ -980,6 +1095,7 @@ pub async fn fetch_movie_by_id(api_key: &str, tmdb_id: i64, media_type: &str) ->
         runtime_mins: spanish.runtime_mins.or(english.runtime_mins),
         origin_country: spanish.origin_country.or(english.origin_country),
         watch_providers: providers,
+        media_type: None,
     })
 }
 
@@ -1128,7 +1244,52 @@ mod tests {
             origin_country: None,
             runtime_mins: None,
             watch_providers: None,
+            media_type: None,
         }
+    }
+
+    // ── parse_external_id ──────────────────────────────────────────────────
+
+    #[test]
+    fn parses_imdb_ids_and_urls() {
+        let imdb = |s: &str| Some(ExternalId::Imdb(s.to_string()));
+        assert_eq!(parse_external_id("tt0133093"), imdb("tt0133093"));
+        assert_eq!(parse_external_id("  TT0133093 "), imdb("tt0133093"));
+        assert_eq!(parse_external_id("https://www.imdb.com/title/tt0133093/"), imdb("tt0133093"));
+        assert_eq!(parse_external_id("https://m.imdb.com/es/title/tt10872600/?ref_=x"), imdb("tt10872600"));
+        assert_eq!(parse_external_id("imdb.com/title/tt0944947"), imdb("tt0944947"));
+        // A title that merely contains "tt" is not an id.
+        assert_eq!(parse_external_id("Matrix tt0133093"), None);
+    }
+
+    #[test]
+    fn parses_tmdb_urls_tags_and_numbers() {
+        assert_eq!(
+            parse_external_id("https://www.themoviedb.org/movie/603-the-matrix"),
+            Some(ExternalId::Tmdb { id: 603, media_type: Some("movie"), explicit: true })
+        );
+        assert_eq!(
+            parse_external_id("https://www.themoviedb.org/tv/1399-game-of-thrones/season/1?language=es"),
+            Some(ExternalId::Tmdb { id: 1399, media_type: Some("tv"), explicit: true })
+        );
+        assert_eq!(
+            parse_external_id("themoviedb.org/es/tv/1399"),
+            Some(ExternalId::Tmdb { id: 1399, media_type: Some("tv"), explicit: true })
+        );
+        for tag in ["tmdb-603", "{tmdb-603}", "tmdb:603", "TMDB 603", "tmdbid-603"] {
+            assert_eq!(
+                parse_external_id(tag),
+                Some(ExternalId::Tmdb { id: 603, media_type: None, explicit: true }),
+                "{tag}"
+            );
+        }
+        assert_eq!(
+            parse_external_id("1917"),
+            Some(ExternalId::Tmdb { id: 1917, media_type: None, explicit: false })
+        );
+        assert_eq!(parse_external_id("The Matrix"), None);
+        assert_eq!(parse_external_id("Blade Runner 2049"), None);
+        assert_eq!(parse_external_id(""), None);
     }
 
     // ── title_similarity_score ─────────────────────────────────────────────

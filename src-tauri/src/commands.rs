@@ -3415,8 +3415,16 @@ pub async fn search_tmdb(
     let omdb_key = config.omdb_api_key.clone();
     let tvdb_key = config.tvdb_api_key.clone();
 
+    // A pasted IMDb/TMDB id is looked up directly; TVDB/OMDb title discovery
+    // has nothing to add to it (a bare number still searches names too).
+    if let Some(id) = crate::tmdb::parse_external_id(&query) {
+        if !matches!(id, crate::tmdb::ExternalId::Tmdb { explicit: false, .. }) {
+            return crate::tmdb::lookup_external_id(&tmdb_key, &id, &media_type).await;
+        }
+    }
+
     // 1. Primary TMDB search runs first so its native scoring drives ordering.
-    let mut results = crate::tmdb::search_tmdb_multi_with_year(
+    let mut results = crate::tmdb::search_tmdb_or_id(
         &tmdb_key,
         &query,
         &media_type,
