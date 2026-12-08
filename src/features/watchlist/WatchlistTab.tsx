@@ -8,6 +8,7 @@ import { useIsMobile } from "../../hooks/useIsMobile";
 import { isTauri } from "../../lib/transport";
 import WatchlistCard from "./WatchlistCard";
 import WatchlistDetailPanel from "./WatchlistDetailPanel";
+import { matchesExternalId, parseExternalId } from "../../utils/externalId";
 import { foldForSearch } from "../../utils/textSearch";
 import { t } from "../../utils/i18n";
 import { pushToast } from "../../components/Toaster";
@@ -107,9 +108,17 @@ export default function WatchlistTab({
       // while the user types the original/English name (or vice versa).
       if (search) {
         const q = foldForSearch(search);
-        const hit = [item.title, item.title_en].some(
-          (title) => !!title && foldForSearch(title).includes(q),
-        );
+        // A pasted IMDb/TMDB id (or link) finds the entry with that id; a
+        // bare number also still matches titles ("1917").
+        const id = parseExternalId(search);
+        const byId = id != null && matchesExternalId(id, item);
+        const textToo = !id || (id.kind === "tmdb" && !id.explicit);
+        const hit =
+          byId ||
+          (textToo &&
+            [item.title, item.title_en].some(
+              (title) => !!title && foldForSearch(title).includes(q),
+            ));
         if (!hit) return false;
       }
       if (typeFilter !== "all" && item.tmdb_type !== typeFilter) return false;

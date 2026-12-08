@@ -158,8 +158,8 @@ const messages = {
   "filter.clear": { es: "Limpiar", en: "Clear" },
   "filter.clearSearch": { es: "Borrar búsqueda", en: "Clear search" },
   "filter.searchPlaceholder": {
-    es: "Título, archivo, release group…",
-    en: "Title, filename, release group…",
+    es: "Título, archivo, grupo, ID de IMDb o TMDB…",
+    en: "Title, filename, group, IMDb or TMDB id…",
   },
   "filter.sort.releaseDesc": {
     es: "Lanzamiento más reciente",
@@ -393,16 +393,16 @@ const messages = {
   "modal.type": { es: "Tipo", en: "Type" },
   "modal.documentary": { es: "Documental", en: "Documentary" },
   "modal.searchPlaceholder": {
-    es: "Buscar título TMDB…",
-    en: "Search TMDB title…",
+    es: "Título, ID o enlace de IMDb/TMDB…",
+    en: "Title, IMDb/TMDB id or link…",
   },
   "modal.emptyTitle": {
     es: "Busca en TMDB para elegir la coincidencia correcta",
     en: "Search TMDB to choose the correct match",
   },
   "modal.emptyBody": {
-    es: "Usa la búsqueda de arriba y selecciona el mejor resultado. La coincidencia elegida se aplicará a todos los archivos de este alcance.",
-    en: "Use the title search above, then pick the best result. The selected match will be applied to every file in this scope.",
+    es: "Busca por título o pega un ID de IMDb (tt0133093), de TMDB o su enlace, y selecciona el mejor resultado. La coincidencia elegida se aplicará a todos los archivos de este alcance.",
+    en: "Search by title or paste an IMDb id (tt0133093), a TMDB id or their link, then pick the best result. The selected match will be applied to every file in this scope.",
   },
   "modal.rating": { es: "Puntuación {rating}", en: "Rating {rating}" },
 
@@ -1498,7 +1498,10 @@ const messages = {
   "watchlist.saving": { es: "Guardando…", en: "Saving…" },
   "watchlist.saveChanges": { es: "Guardar cambios", en: "Save changes" },
   "watchlist.noResults": { es: "Sin resultados.", en: "No results." },
-  "watchlist.searchPlaceholder": { es: "Buscar título…", en: "Search title…" },
+  "watchlist.searchPlaceholder": {
+    es: "Título, ID o enlace de IMDb/TMDB…",
+    en: "Title, IMDb/TMDB id or link…",
+  },
   "watchlist.searching": { es: "Buscando…", en: "Searching…" },
   "watchlist.search": { es: "Buscar", en: "Search" },
   "watchlist.movie": { es: "Película", en: "Movie" },

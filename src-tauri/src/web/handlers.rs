@@ -1243,8 +1243,8 @@ pub async fn search_tmdb_handler(
     let config = state.db.load_config().map_err(ApiError::from)?;
     let media_type = body.media_type.as_deref().unwrap_or("movie");
     let year = body.year.map(|y| y as u16);
-    let results = crate::tmdb::search_tmdb_multi(
-        &config.tmdb_api_key, &body.query, media_type,
+    let results = crate::tmdb::search_tmdb_or_id(
+        &config.tmdb_api_key, &body.query, media_type, None,
     ).await.map_err(ApiError::from)?;
     let _ = year; // year filtering can be added client-side
     Ok(Json(results))

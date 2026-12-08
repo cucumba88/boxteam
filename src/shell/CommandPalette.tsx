@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, CornerDownLeft, Search, type LucideIcon } from "lucide-react";
+import { externalIdToken, parseExternalId } from "../utils/externalId";
 import { foldForSearch } from "../utils/textSearch";
 
 export type CommandItem = {
@@ -61,7 +62,16 @@ export default function CommandPalette({
   const filtered = useMemo(() => {
     if (!query.trim()) return items;
     const q = foldForSearch(query).trim();
-    return items.filter((item) => item.searchKey.includes(q));
+    // A pasted IMDb/TMDB id (or link) matches the id tokens library items
+    // add to their key; a bare number also still matches as text.
+    const id = parseExternalId(query);
+    const idToken = id ? externalIdToken(id) : null;
+    const textToo = !id || (id.kind === "tmdb" && !id.explicit);
+    return items.filter(
+      (item) =>
+        (idToken != null && ` ${item.searchKey} `.includes(` ${idToken} `)) ||
+        (textToo && item.searchKey.includes(q)),
+    );
   }, [query, items]);
 
   useEffect(() => {
