@@ -793,7 +793,9 @@ export default function AnalysisRow({
         year: suggestion?.detected_year ?? null,
       });
       setTmdbResults(
-        results.slice(0, 6).map((r) => ({ ...r, media_type: kind })),
+        results
+          .slice(0, 6)
+          .map((r) => ({ ...r, media_type: r.media_type ?? kind })),
       );
       setTmdbSearched(true);
     } catch {
@@ -1191,7 +1193,7 @@ export default function AnalysisRow({
                     value={tmdbQuery}
                     onChange={(e) => setTmdbQuery(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && searchTmdb()}
-                    placeholder="Buscar en TMDB..."
+                    placeholder="Título, ID o enlace de IMDb/TMDB…"
                     style={{ ...inputStyle, flex: 1 }}
                   />
                   <button

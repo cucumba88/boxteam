@@ -27,6 +27,8 @@ interface TmdbResult {
   overview_en?: string;
   poster_path?: string;
   vote_average?: number;
+  /** Set when an IMDb id / TMDB link resolved to a film or a series. */
+  media_type?: "movie" | "tv";
 }
 
 interface WatchlistAddModalProps {
@@ -601,7 +603,12 @@ export default function WatchlistAddModal({
                   <button
                     key={r.id}
                     disabled={alreadyAdded}
-                    onClick={() => !alreadyAdded && setSelected(r)}
+                    onClick={() => {
+                      if (alreadyAdded) return;
+                      // A pasted IMDb id / TMDB link may be the other kind.
+                      if (r.media_type) setMediaType(r.media_type);
+                      setSelected(r);
+                    }}
                     style={{
                       display: "flex",
                       gap: 12,

@@ -16,6 +16,8 @@ interface TmdbResult {
   poster_path?: string;
   poster_path_en?: string;
   vote_average?: number;
+  /** Set when an IMDb id / TMDB link resolved to a film or a series. */
+  media_type?: "movie" | "tv";
 }
 
 const TMDB_IMG = "https://image.tmdb.org/t/p/w154";
@@ -78,11 +80,19 @@ export default function FixMatchModal({
     setApplying(movie.id);
     setError("");
     try {
+      // A pasted IMDb id or TMDB link can be the other kind than the one
+      // picked; a film found by id stays a documentary if that was picked.
+      const applyType =
+        movie.media_type === "tv"
+          ? "tv"
+          : movie.media_type === "movie" && mediaType === "tv"
+            ? "movie"
+            : mediaType;
       for (const id of itemIds) {
         await call("apply_tmdb_match", {
           itemId: id,
           tmdbId: movie.id,
-          mediaType,
+          mediaType: applyType,
         });
         onApply(id, movie);
       }
@@ -486,8 +496,11 @@ export default function FixMatchModal({
                     key={movie.id}
                     style={{
                       display: "grid",
-                      gridTemplateColumns: "92px minmax(0, 1fr) auto",
-                      gap: 14,
+                      // Phones: poster + text, the button on its own row.
+                      gridTemplateColumns: isMobile
+                        ? "64px minmax(0, 1fr)"
+                        : "92px minmax(0, 1fr) auto",
+                      gap: isMobile ? 12 : 14,
                       alignItems: "center",
                       padding: "0.9rem",
                       borderRadius: "calc(var(--radius-lg) + 2px)",
@@ -506,7 +519,7 @@ export default function FixMatchModal({
                         src={`${TMDB_IMG}${posterPath}`}
                         alt={title}
                         style={{
-                          width: 92,
+                          width: isMobile ? 64 : 92,
                           aspectRatio: "2 / 3",
                           objectFit: "cover",
                           borderRadius: "var(--radius)",
@@ -517,7 +530,7 @@ export default function FixMatchModal({
                     ) : (
                       <div
                         style={{
-                          width: 92,
+                          width: isMobile ? 64 : 92,
                           aspectRatio: "2 / 3",
                           borderRadius: "var(--radius)",
                           border:
@@ -538,7 +551,7 @@ export default function FixMatchModal({
                     >
                       <div
                         style={{
-                          fontSize: 18,
+                          fontSize: isMobile ? 16 : 18,
                           fontWeight: 700,
                           color: "var(--color-text)",
                           lineHeight: 1.15,
@@ -629,7 +642,8 @@ export default function FixMatchModal({
                       disabled={applying != null}
                       style={{
                         minWidth: 110,
-                        padding: "0.85rem 1rem",
+                        gridColumn: isMobile ? "1 / -1" : undefined,
+                        padding: isMobile ? "0.75rem 1rem" : "0.85rem 1rem",
                         borderRadius: "var(--radius-full)",
                         border: "none",
                         background: isApplying

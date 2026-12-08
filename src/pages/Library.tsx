@@ -52,6 +52,11 @@ import {
   normalizeCodec,
 } from "../utils/filterUtils";
 import { foldForSearch } from "../utils/textSearch";
+import {
+  externalIdSearchTokens,
+  matchesExternalId,
+  parseExternalId,
+} from "../utils/externalId";
 // Lazy-load the two content-area takeover pages — Settings is 4 000+ lines
 // (the biggest single module in the bundle) and WebUsers is admin-only.
 // Splitting them out shaves ~30 KB gzipped off the Library hot path.
@@ -1245,10 +1250,16 @@ export default function Library({
 
   const filtered = useMemo(() => {
     const q = foldForSearch(filters.search);
+    // A pasted IMDb/TMDB id (or link) finds the titles that carry it; a bare
+    // number also still matches as text ("1917", "300").
+    const externalId = parseExternalId(filters.search);
     const matchingItems = filterableItems
       .filter((item) => {
         const matchesSearch =
           !q ||
+          (externalId != null && matchesExternalId(externalId, item)) ||
+          ((externalId == null ||
+            (externalId.kind === "tmdb" && !externalId.explicit)) &&
           (
             searchHaystacks?.get(item.id) ??
             foldForSearch(
@@ -1260,7 +1271,7 @@ export default function Library({
                 item.filename,
               ].join("\n"),
             )
-          ).includes(q);
+          ).includes(q));
         const matchesGenre =
           !filters.genre ||
           (parsedGenreMap.get(item.id) ?? []).includes(Number(filters.genre));
@@ -1975,7 +1986,7 @@ export default function Library({
               : Tv2,
         section: libraryLabel,
         searchKey: foldForSearch(
-          `${title} ${item.tmdb_title_en ?? ""} ${item.title ?? ""} ${item.release_group ?? ""} ${item.filename}`,
+          `${title} ${item.tmdb_title_en ?? ""} ${item.title ?? ""} ${item.release_group ?? ""} ${item.filename} ${externalIdSearchTokens(item)}`,
         ),
         onSelect: () => handleCardSelectRef.current(item),
       };

@@ -208,9 +208,10 @@ export default function UploadPrepareModal({
           mediaType: kind,
           year: suggestion?.detected_year ?? null,
         });
-        const tmdbMatch = tmdbMatches[0]
-          ? { ...tmdbMatches[0], media_type: kind }
-          : null;
+        // Only name hits: a file titled "1917" must not auto-match the
+        // TMDB title whose id is 1917 (id hits carry media_type).
+        const byName = tmdbMatches.find((m) => !m.media_type);
+        const tmdbMatch = byName ? { ...byName, media_type: kind } : null;
         setFiles((prev) =>
           prev.map((entry) =>
             entry.path === f.path ? { ...entry, tmdbMatch } : entry,
