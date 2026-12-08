@@ -18,10 +18,12 @@
 //   1. Library search: an IMDb id, an IMDb link and a bare TMDB id find the
 //      film; the {tmdb-…} tag finds the series.
 //   2. Command palette: an IMDb id finds the film.
-//   3. Fix-match modal: a TMDB series link finds the series while "Película"
+//   3. Fix-match modal: bare TMDB ids find a film (Película) and a series
+//      (TV); a TMDB series link finds the series while "Película"
 //      is picked, and applying it saves it as a series.
 //   4. Seguimiento list: an IMDb id filters to that title.
-//   5. Seguimiento add modal: an IMDb id finds the title.
+//   5. Seguimiento add modal: an IMDb id finds the film, a bare TMDB id the
+//      series (TV).
 
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -234,16 +236,42 @@ try {
     });
   }
 
-  await check("fix match: a TMDB series link finds the series and applies it as TV", async () => {
+  const fixInput = page.locator(".modal-overlay input").first();
+  const fixSearch = async (q) => {
+    await fixInput.fill(q);
+    await fixInput.press("Enter");
+    await page.waitForTimeout(600);
+    return page.locator(".modal-overlay").innerText();
+  };
+  const fixType = (label) =>
+    page.locator(".modal-overlay button", { hasText: new RegExp(`^${label}$`) }).first().click();
+
+  await check("fix match: a bare TMDB id finds the film (Película)", async () => {
     if (await page.locator(".cmdk-input").count()) await page.keyboard.press("Escape");
     await libSearch.fill("Thrones");
     await page.waitForTimeout(400);
     await cards.first().click();
     await page.waitForTimeout(800);
     await page.getByRole("button", { name: "Corregir coincidencia" }).first().click();
-    const input = page.locator('.modal-overlay input').first();
-    await input.waitFor({ timeout: 5000 });
+    await fixInput.waitFor({ timeout: 5000 });
     await page.waitForTimeout(500);
+    const text = await fixSearch("603");
+    await shot("03a-fix-match-bare-movie-id");
+    assert.match(text, /TMDB #603/);
+    assert.match(text, /Matrix/);
+  });
+
+  await check("fix match: a bare TMDB id finds the series (TV)", async () => {
+    await fixType("TV");
+    const text = await fixSearch("1399");
+    await shot("03b-fix-match-bare-tv-id");
+    assert.match(text, /TMDB #1399/);
+    assert.match(text, /Juego de tronos/);
+    await fixType("Película");
+  });
+
+  await check("fix match: a TMDB series link finds the series and applies it as TV", async () => {
+    const input = fixInput;
     await input.fill("https://www.themoviedb.org/tv/1399-game-of-thrones");
     await input.press("Enter");
     await page.waitForTimeout(600);
@@ -280,6 +308,16 @@ try {
     const body = await page.locator("body").innerText();
     assert.match(body, /Matrix/);
     assert.doesNotMatch(body, /No se encontraron|Sin resultados/i);
+  });
+
+  await check("seguimiento add: a bare TMDB id finds the series (TV)", async () => {
+    await page.getByRole("button", { name: "TV", exact: true }).first().click();
+    const input = page.locator('input[placeholder*="IMDb"], input[placeholder="Buscar título…"]').first();
+    await input.fill("1399");
+    await input.press("Enter");
+    await page.waitForTimeout(600);
+    await shot("06-watchlist-add-bare-tv-id");
+    assert.match(await page.locator("body").innerText(), /Juego de tronos/);
   });
 
   await check("no page errors", async () => assert.deepEqual(pageErrors, []));
