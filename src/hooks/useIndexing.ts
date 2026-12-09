@@ -8,6 +8,7 @@ import {
   joinedRunningPass,
   watchUntilIdle,
 } from "./indexingStatus";
+import { applyItemUpdates, normalizeStreamedItem } from "./itemUpdates";
 
 export interface MediaItem {
   id: number;
@@ -116,22 +117,9 @@ export function useIndexing() {
     if (additions.length === 0 && patches.size === 0) return;
     pendingAdditionsRef.current = [];
     pendingPatchesRef.current = new Map();
-    setItems((prev) => {
-      let next: MediaItem[] | null = null;
-      for (const item of additions) {
-        if (itemIndexRef.current.has(item.id)) continue;
-        if (!next) next = prev.slice();
-        itemIndexRef.current.set(item.id, next.length);
-        next.push(item);
-      }
-      for (const [id, patch] of patches) {
-        const index = itemIndexRef.current.get(id);
-        if (index == null) continue;
-        if (!next) next = prev.slice();
-        next[index] = { ...next[index], ...patch };
-      }
-      return next ?? prev;
-    });
+    setItems((prev) =>
+      applyItemUpdates(prev, itemIndexRef.current, additions, patches),
+    );
   }, []);
 
   const scheduleFlush = useCallback(() => {
@@ -238,7 +226,7 @@ export function useIndexing() {
       // Only genuinely new items are appended (checked again at flush time).
       for (const item of payload) {
         if (!itemIndexRef.current.has(item.id)) {
-          pendingAdditionsRef.current.push(item);
+          pendingAdditionsRef.current.push(normalizeStreamedItem(item));
         }
       }
       scheduleFlush();

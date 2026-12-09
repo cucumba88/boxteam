@@ -2336,7 +2336,10 @@ async fn run_index_pass(
             "codec": parsed.codec,
             "audio_codec": parsed.audio_codec,
             "hdr": parsed.hdr,
-            "languages": parsed.languages,
+            // Same shape as the stored row (comma-joined, null when none):
+            // the frontend splits it as a string, and an array here crashed
+            // the library on the first new card.
+            "languages": (!parsed.languages.is_empty()).then(|| parsed.languages.join(",")),
             "release_type": parsed.release_type,
             "release_group": parsed.release_group,
             "media_type": media_type_str,
