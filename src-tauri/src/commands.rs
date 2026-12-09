@@ -47,6 +47,11 @@ pub(crate) static BADGE_RESULT_CACHE: LazyLock<Mutex<std::collections::HashMap<S
     LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
 fn emit_index_log(window: &Option<tauri::WebviewWindow>, msg: String) {
+    // Warnings and reconnects also go to stdout/stderr so a headless (Docker)
+    // install shows why a pass is slow or failing in `docker logs`.
+    if msg.starts_with('⚠') || msg.starts_with('↻') || msg.starts_with('✓') {
+        eprintln!("[index] {msg}");
+    }
     #[cfg(debug_assertions)]
     {
         if let Some(w) = window {
@@ -2151,7 +2156,28 @@ pub async fn start_indexing_internal(
     window: Option<tauri::WebviewWindow>,
     queue: Option<crate::downloads::SharedQueue>,
 ) -> Result<(), String> {
+    let result = run_index_pass(db, window, queue).await;
+    match &result {
+        Ok(()) => println!("[index] Index pass finished"),
+        Err(e) => eprintln!("[index] Index pass failed: {e}"),
+    }
+    result
+}
+
+async fn run_index_pass(
+    db: crate::db::Db,
+    window: Option<tauri::WebviewWindow>,
+    queue: Option<crate::downloads::SharedQueue>,
+) -> Result<(), String> {
+    // Read before the settings: a change saved after this point stops the crawl.
+    let ftp_generation = crate::ftp::ftp_config_generation();
     let config = db.load_config()?;
+    println!(
+        "[index] Index pass started: {}:{} root {}",
+        config.ftp_host.trim(),
+        config.ftp_port,
+        config.ftp_root
+    );
 
     if let Some(ref w) = window { w.emit("index:start", serde_json::json!({})).ok(); }
     crate::ws_broadcast("index:start", serde_json::json!({}));
@@ -2174,6 +2200,7 @@ pub async fn start_indexing_internal(
             match crate::ftp::list_files(
                 &crate::ftp::FtpEndpoint::from_config(&config),
                 &root,
+                ftp_generation,
                 on_log.clone(),
             )
             .await
@@ -2181,7 +2208,9 @@ pub async fn start_indexing_internal(
                 Ok(crawl) => break crawl,
                 Err(e) => {
                     attempt += 1;
-                    if attempt >= MAX_RETRIES {
+                    // Retrying would reuse the old settings; the scheduler's
+                    // next pass picks up the new ones.
+                    if attempt >= MAX_RETRIES || e == crate::ftp::FTP_CONFIG_CHANGED_ERROR {
                         if let Some(ref w) = window { w.emit("index:error", serde_json::json!({ "message": e })).ok(); }
                         crate::ws_broadcast("index:error", serde_json::json!({ "message": e }));
                         return Err(e);
@@ -2431,6 +2460,11 @@ pub async fn start_indexing_internal(
             "⚠ {} folder(s) could not be listed; their titles are kept until the next complete scan",
             failed_dirs.len()
         ));
+    }
+    // The listing came from settings that are no longer saved: removing what
+    // it lacks would wipe the new server's titles.
+    if crate::ftp::ftp_config_generation() != ftp_generation {
+        return Err(crate::ftp::FTP_CONFIG_CHANGED_ERROR.to_string());
     }
     let removed_stale = db.delete_media_missing_from_scan(&current_paths, &failed_dirs)?;
     if removed_stale > 0 {

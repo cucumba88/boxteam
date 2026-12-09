@@ -9,6 +9,47 @@ fn clean_ftp_error(e: impl std::fmt::Display) -> String {
     e.to_string().replace("`\"", "").replace("\"`", "")
 }
 
+/// Longest wait to open and log in to the FTP server.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// Longest wait for one directory listing (CWD + LIST, data channel included)
+/// or one MDTM. Without it a server that stops answering mid-listing (one
+/// that was replaced by a new FTP, for instance) keeps the crawl, and with it
+/// the indexing lock, waiting forever: every later index pass is skipped.
+const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Run `fut`, failing with "<what>: timed out after Ns" when it takes longer
+/// than `limit`. The message contains "timed out" so
+/// [`is_transient_ftp_error`] treats it as retryable.
+async fn with_timeout<T>(
+    limit: std::time::Duration,
+    what: &str,
+    fut: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    match tokio::time::timeout(limit, fut).await {
+        Ok(result) => result,
+        Err(_) => Err(format!("{what}: timed out after {}s", limit.as_secs())),
+    }
+}
+
+/// Bumped whenever the stored FTP connection settings change (host, port,
+/// user, password, root or TLS). A crawl remembers the value it started
+/// with and stops as soon as it differs, so a pass that is still talking to
+/// the old server can't hold the indexing lock or write its listing over
+/// the new server's library.
+static FTP_CONFIG_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn ftp_config_generation() -> u64 {
+    FTP_CONFIG_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+pub fn bump_ftp_config_generation() {
+    FTP_CONFIG_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Error returned by a crawl stopped because the FTP settings changed.
+pub const FTP_CONFIG_CHANGED_ERROR: &str =
+    "Indexación cancelada: la configuración FTP cambió durante la pasada";
+
 /// Classify an FTP error message as transient (worth retrying) vs. permanent.
 ///
 /// We intentionally pattern-match on the human-readable error text rather than
@@ -275,11 +316,15 @@ async fn open(ep: &FtpEndpoint) -> Result<FtpConn, String> {
 
 /// Open a fresh authenticated FTP/FTPS connection.
 async fn connect(ep: &FtpEndpoint) -> Result<FtpConn, String> {
-    let mut ftp = open(ep).await?;
-    ftp.login(ep.user.as_str(), ep.pass.as_str())
-        .await
-        .map_err(|e| clean_ftp_error_redacted(e, &ep.pass))?;
-    Ok(ftp)
+    let host = ep.host.trim().to_string();
+    with_timeout(CONNECT_TIMEOUT, &format!("Connect to {host}:{}", ep.port), async {
+        let mut ftp = open(ep).await?;
+        ftp.login(ep.user.as_str(), ep.pass.as_str())
+            .await
+            .map_err(|e| clean_ftp_error_redacted(e, &ep.pass))?;
+        Ok(ftp)
+    })
+    .await
 }
 
 /// Parse raw FTP LIST lines into (is_dir, name, size) tuples.
@@ -490,9 +535,13 @@ pub struct FtpCrawl {
     pub failed_dirs: Vec<String>,
 }
 
+/// `generation` is the [`ftp_config_generation`] read before `ep` was loaded
+/// from the settings: the crawl stops with [`FTP_CONFIG_CHANGED_ERROR`] once
+/// the settings change.
 pub async fn list_files(
     ep: &FtpEndpoint,
     root: &str,
+    generation: u64,
     on_log: Arc<dyn Fn(String) + Send + Sync>,
 ) -> Result<FtpCrawl, String> {
     const MAX_WORKERS: usize = 8;
@@ -500,10 +549,16 @@ pub async fn list_files(
 
     // Seed: one shallow scan of root to populate the initial queue.
     on_log(format!("Connected — discovering root entries in {root}"));
+    if ftp_config_generation() != generation {
+        return Err(FTP_CONFIG_CHANGED_ERROR.to_string());
+    }
     let mut root_ftp = connect(ep).await?;
-    root_ftp.cwd(root).await.map_err(|e| format!("CWD {root}: {e}"))?;
-    let root_entries = root_ftp.list(None).await.map_err(|e| e.to_string())?;
-    root_ftp.quit().await.ok();
+    let root_entries = with_timeout(COMMAND_TIMEOUT, &format!("LIST in {root}"), async {
+        root_ftp.cwd(root).await.map_err(|e| format!("CWD {root}: {e}"))?;
+        root_ftp.list(None).await.map_err(|e| e.to_string())
+    })
+    .await?;
+    let _ = tokio::time::timeout(CONNECT_TIMEOUT, root_ftp.quit()).await;
 
     let (top_dirs, root_files) = parse_entries(&root_entries, root);
     on_log(format!(
@@ -525,6 +580,8 @@ pub async fn list_files(
     // Wakes idle workers when new directories are queued or a busy worker
     // finishes (instead of polling the queue every few milliseconds).
     let wake = Arc::new(tokio::sync::Notify::new());
+    // Set by the first worker that sees the FTP settings change.
+    let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     let mut handles = vec![];
 
@@ -534,6 +591,7 @@ pub async fn list_files(
         let failed_dirs = failed_dirs.clone();
         let busy = busy.clone();
         let wake = wake.clone();
+        let cancelled = cancelled.clone();
         let log = on_log.clone();
         let ep = ep.clone();
 
@@ -553,6 +611,13 @@ pub async fn list_files(
                 let notified = wake.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
+
+                // The FTP settings changed: stop listing the old server.
+                if ftp_config_generation() != generation {
+                    cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+                    wake.notify_waiters();
+                    break;
+                }
 
                 // Pop a directory from the queue, incrementing busy *before*
                 // releasing the lock so the "done" check is race-free.
@@ -604,7 +669,7 @@ pub async fn list_files(
                         // We're still CWD'd in `dir` so filename-only MDTM works.
                         for file in &mut files {
                             if file.modified_at.is_none() {
-                                if let Ok(civil) = ftp.mdtm(&file.filename).await {
+                                if let Ok(Ok(civil)) = tokio::time::timeout(COMMAND_TIMEOUT, ftp.mdtm(&file.filename)).await {
                                     if let Some(dt) = civil_to_utc(civil) {
                                         file.modified_at = Some(normalize_ftp_modified(dt).to_rfc3339());
                                     }
@@ -636,12 +701,16 @@ pub async fn list_files(
                 wake.notify_waiters();
             }
 
-            ftp.quit().await.ok();
+            let _ = tokio::time::timeout(CONNECT_TIMEOUT, ftp.quit()).await;
         }));
     }
 
     for handle in handles {
         handle.await.ok();
+    }
+
+    if cancelled.load(std::sync::atomic::Ordering::SeqCst) || ftp_config_generation() != generation {
+        return Err(FTP_CONFIG_CHANGED_ERROR.to_string());
     }
 
     let result = Arc::try_unwrap(all_files)
@@ -681,8 +750,11 @@ async fn list_one_dir(
     ftp: &mut FtpConn,
     path: &str,
 ) -> Result<(Vec<String>, Vec<FtpFile>), String> {
-    ftp.cwd(path).await.map_err(|e| format!("CWD {path}: {e}"))?;
-    let raw = ftp.list(None).await.map_err(|e| format!("LIST in {path}: {e}"))?;
+    let raw = with_timeout(COMMAND_TIMEOUT, &format!("LIST in {path}"), async {
+        ftp.cwd(path).await.map_err(|e| format!("CWD {path}: {e}"))?;
+        ftp.list(None).await.map_err(|e| format!("LIST in {path}: {e}"))
+    })
+    .await?;
     Ok(parse_entries(&raw, path))
 }
 
@@ -1163,5 +1235,39 @@ mod control_char_tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].filename, "ok.mkv");
     }
-}
 
+    #[tokio::test]
+    async fn slow_ftp_command_times_out_as_a_retryable_error() {
+        let result: Result<(), String> = with_timeout(
+            std::time::Duration::from_millis(20),
+            "LIST in /Peliculas",
+            async {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                Ok(())
+            },
+        )
+        .await;
+        let err = result.expect_err("must time out");
+        assert!(err.starts_with("LIST in /Peliculas: timed out"), "{err}");
+        assert!(is_transient_ftp_error(&err));
+    }
+
+    #[tokio::test]
+    async fn crawl_started_with_old_ftp_settings_stops_before_connecting() {
+        let stale = ftp_config_generation();
+        bump_ftp_config_generation();
+        // Port 9 on a reserved test address: reaching connect() would hang
+        // or fail with a different error.
+        let ep = FtpEndpoint {
+            host: "192.0.2.1".into(),
+            port: 9,
+            user: "u".into(),
+            pass: "p".into(),
+            tls: false,
+            tls_accept_invalid_certs: false,
+        };
+        let noop: Arc<dyn Fn(String) + Send + Sync> = Arc::new(|_| {});
+        let err = list_files(&ep, "/", stale, noop).await.expect_err("must stop");
+        assert_eq!(err, FTP_CONFIG_CHANGED_ERROR);
+    }
+}

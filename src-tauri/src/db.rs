@@ -1880,6 +1880,38 @@ impl Db {
         };
 
         let conn = self.conn.lock().unwrap();
+        // Connection settings as stored before this save, to tell a running
+        // crawl that it is listing the wrong server.
+        let ftp_keys = [
+            "ftp_host", "ftp_port", "ftp_user", "ftp_pass", "ftp_root",
+            "ftp_tls", "ftp_tls_accept_invalid_certs",
+        ];
+        let stored_ftp: Vec<Option<String>> = ftp_keys
+            .iter()
+            .map(|k| {
+                conn.query_row(
+                    "SELECT value FROM app_config WHERE key = ?1",
+                    params![k],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .unwrap_or(None)
+            })
+            .collect();
+        let port_value = config.ftp_port.to_string();
+        let new_ftp = [
+            config.ftp_host.as_str(),
+            port_value.as_str(),
+            config.ftp_user.as_str(),
+            config.ftp_pass.as_str(),
+            config.ftp_root.as_str(),
+            if config.ftp_tls { "1" } else { "0" },
+            if config.ftp_tls_accept_invalid_certs { "1" } else { "0" },
+        ];
+        let ftp_changed = stored_ftp
+            .iter()
+            .zip(new_ftp.iter())
+            .any(|(old, new)| old.as_deref() != Some(*new));
         let pairs = [
             ("ftp_host", config.ftp_host.as_str()),
             ("ftp_user", config.ftp_user.as_str()),
@@ -1960,6 +1992,9 @@ impl Db {
             }
         }
 
+        if ftp_changed {
+            crate::ftp::bump_ftp_config_generation();
+        }
         Ok(())
     }
 
@@ -4740,5 +4775,32 @@ mod tests {
             Db::apply_migrations(&conn).expect("re-run migrations");
         }
         assert_eq!(db.get_watchlist(0).expect("list")[0].profile_id, 1);
+    }
+
+    fn config_with_port(port: u16) -> AppConfig {
+        serde_json::from_value(serde_json::json!({
+            "ftp_host": "ftp.example.test",
+            "ftp_port": port,
+            "ftp_user": "user",
+            "ftp_pass": "secret",
+            "ftp_root": "/",
+            "tmdb_api_key": "",
+            "default_language": "es",
+            "download_folder": "/downloads",
+            "folder_types": "{}",
+            "max_concurrent_downloads": 2
+        }))
+        .expect("config json")
+    }
+
+    #[test]
+    fn saving_new_ftp_settings_bumps_the_crawl_generation() {
+        let db = in_memory_db();
+        db.save_config(&config_with_port(21)).expect("first save");
+
+        let before = crate::ftp::ftp_config_generation();
+        db.save_config(&config_with_port(10015)).expect("port change");
+        // Other tests may bump it too, so only "it moved" is checked here.
+        assert!(crate::ftp::ftp_config_generation() > before);
     }
 }
