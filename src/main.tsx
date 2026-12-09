@@ -7,6 +7,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import Router from "./router";
 import ThemeProvider from "./components/ThemeProvider";
+import AppErrorBoundary from "./components/AppErrorBoundary";
 
 // Disable right-click context menu for a native app feel.
 document.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -39,7 +40,9 @@ void setupWatchdogBridge();
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ThemeProvider>
-      <Router />
+      <AppErrorBoundary>
+        <Router />
+      </AppErrorBoundary>
     </ThemeProvider>
   </React.StrictMode>,
 );

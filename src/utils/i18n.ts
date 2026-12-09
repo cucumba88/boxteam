@@ -17,6 +17,12 @@ const messages = {
     en: "Reading your saved titles. Large libraries take a few seconds.",
   },
   "startup.loadingSettings": { es: "Cargando tus ajustes…", en: "Loading your settings…" },
+  "app.crashTitle": { es: "Algo ha fallado", en: "Something went wrong" },
+  "app.crashDetail": {
+    es: "BoxTeam ha tenido un error al mostrar esta pantalla. Recarga para seguir; tu biblioteca y tus ajustes están guardados.",
+    en: "BoxTeam hit an error while drawing this screen. Reload to continue; your library and settings are saved.",
+  },
+  "app.crashReload": { es: "Recargar", en: "Reload" },
   "common.search": { es: "Buscar", en: "Search" },
   "common.clear": { es: "Limpiar", en: "Clear" },
   "common.cancel": { es: "Cancelar", en: "Cancel" },
