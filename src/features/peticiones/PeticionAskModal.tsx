@@ -1,15 +1,33 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Search, X } from "lucide-react";
+import { ArrowLeft, Search, ThumbsUp, X } from "lucide-react";
 import Button from "../../components/ui/Button";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { formInputStandard, formSelectStandard } from "../../lib/formStyles";
+import { call } from "../../lib/transport";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import type { TmdbSeason } from "../watchlist/types";
-import { errorMessage, type AskResult } from "./types";
+import { errorMessage, isOpen, type AskResult, type Peticion, type PeticionStatus } from "./types";
 import type { TmdbSearchResult } from "./usePeticiones";
 
 const TMDB_IMG = "https://image.tmdb.org/t/p/w154";
+
+const STATUS_WORD: Record<PeticionStatus, { es: string; en: string }> = {
+  pending: { es: "pendiente", en: "pending" },
+  accepted: { es: "aceptada", en: "accepted" },
+  uploaded: { es: "subida", en: "uploaded" },
+  rejected: { es: "rechazada", en: "rejected" },
+};
+
+/** "Pedida · 3 votos · la has votado" for one existing request. */
+function describe(p: Peticion, es: boolean): string {
+  const parts = [
+    es ? `Ya pedida (${STATUS_WORD[p.status].es})` : `Already requested (${STATUS_WORD[p.status].en})`,
+    es ? `${p.votes} ${p.votes === 1 ? "voto" : "votos"}` : `${p.votes} ${p.votes === 1 ? "vote" : "votes"}`,
+  ];
+  if (p.voted_by_me) parts.push(es ? "la has votado" : "you voted");
+  return parts.join(" · ");
+}
 
 interface PeticionAskModalProps {
   language: AppLanguage;
@@ -42,6 +60,23 @@ export default function PeticionAskModal({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  // Every request (any state), so results can say what was already asked.
+  const [existing, setExisting] = useState<Peticion[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    call<Peticion[]>("list_peticiones", { filter: "all" })
+      .then((list) => {
+        if (alive) setExisting(list);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const requestsFor = (type: "movie" | "tv", tmdbId: number) =>
+    existing.filter((p) => p.media_type === type && p.tmdb_id === tmdbId);
 
   useEffect(() => {
     const id = window.setTimeout(() => inputRef.current?.focus(), 50);
@@ -108,6 +143,11 @@ export default function PeticionAskModal({
 
   const titleOf = (r: TmdbSearchResult) => (es ? r.title : (r.title_en ?? r.title));
   const tvNeedsSeason = mediaType === "tv" && (seasonList === null || seasonList.length === 0);
+  const match = selected
+    ? requestsFor(mediaType, selected.id).find((p) => (mediaType === "tv" ? p.season === season : true)) ?? null
+    : null;
+  const alreadyVoted = !!match && isOpen(match.status) && match.voted_by_me;
+  const willVote = !!match && isOpen(match.status) && !match.voted_by_me;
 
   const chip = (active: boolean): React.CSSProperties => ({
     border: "none",
@@ -226,22 +266,56 @@ export default function PeticionAskModal({
                     onChange={(e) => setSeason(Number(e.target.value))}
                     style={formSelectStandard}
                   >
-                    {seasonList.map((s) => (
-                      <option key={s.season_number} value={s.season_number}>
-                        {s.name || `${es ? "Temporada" : "Season"} ${s.season_number}`}
-                        {s.air_date ? ` (${s.air_date.slice(0, 4)})` : ""}
-                      </option>
-                    ))}
+                    {seasonList.map((s) => {
+                      const asked = selected ? requestsFor("tv", selected.id).find((p) => p.season === s.season_number) : undefined;
+                      return (
+                        <option key={s.season_number} value={s.season_number}>
+                          {s.name || `${es ? "Temporada" : "Season"} ${s.season_number}`}
+                          {s.air_date ? ` (${s.air_date.slice(0, 4)})` : ""}
+                          {asked ? ` · ${es ? "ya pedida" : "already requested"}${asked.voted_by_me ? (es ? ", votada" : ", voted") : ""}` : ""}
+                        </option>
+                      );
+                    })}
                   </select>
                 )}
               </div>
             )}
 
-            <p style={{ ...muted, margin: 0 }}>
-              {es
-                ? "Si alguien ya lo ha pedido, sumas tu voto a su petición."
-                : "If someone already asked for it, your vote is added to theirs."}
-            </p>
+            {match ? (
+              <div
+                role="status"
+                style={{
+                  ...muted,
+                  display: "flex",
+                  gap: 8,
+                  alignItems: "flex-start",
+                  padding: "10px 12px",
+                  borderRadius: "var(--radius)",
+                  background: "color-mix(in srgb, var(--color-primary) 10%, transparent)",
+                  color: "var(--color-text)",
+                }}
+              >
+                <ThumbsUp size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2, color: "var(--color-primary)" }} />
+                <span>
+                  {describe(match, es)}.{" "}
+                  {alreadyVoted
+                    ? es ? "No hace falta pedirla otra vez." : "No need to ask again."
+                    : willVote
+                      ? es ? "Al pulsar Votar sumas tu voto." : "Press Vote to add yours."
+                      : match.status === "uploaded"
+                        ? es ? "Ya debería estar en el FTP." : "It should already be on the FTP."
+                        : match.reject_reason
+                          ? `${es ? "Motivo" : "Reason"}: ${match.reject_reason}`
+                          : ""}
+                </span>
+              </div>
+            ) : (
+              <p style={{ ...muted, margin: 0 }}>
+                {es
+                  ? "Si alguien ya lo ha pedido, sumas tu voto a su petición."
+                  : "If someone already asked for it, your vote is added to theirs."}
+              </p>
+            )}
 
             {error && <div style={{ color: "var(--color-danger)", fontSize: 13 }}>{error}</div>}
 
@@ -249,8 +323,18 @@ export default function PeticionAskModal({
               <Button variant="ghost" onClick={() => setSelected(null)}>
                 {es ? "Cancelar" : "Cancel"}
               </Button>
-              <Button variant="primary" disabled={sending || tvNeedsSeason} onClick={() => void confirm()}>
-                {sending ? (es ? "Pidiendo…" : "Sending…") : es ? "Pedir" : "Request"}
+              <Button
+                variant="primary"
+                disabled={sending || tvNeedsSeason || alreadyVoted}
+                onClick={() => void confirm()}
+              >
+                {sending
+                  ? es ? "Enviando…" : "Sending…"
+                  : alreadyVoted
+                    ? es ? "Ya la has votado" : "Already voted"
+                    : willVote
+                      ? es ? "Votar" : "Vote"
+                      : es ? "Pedir" : "Request"}
               </Button>
             </div>
           </div>
@@ -349,6 +433,7 @@ export default function PeticionAskModal({
                       {r.release_date?.slice(0, 4)}
                       {r.vote_average ? ` · ★ ${r.vote_average.toFixed(1)}` : ""}
                     </div>
+                    <ExistingNote list={requestsFor(r.media_type ?? mediaType, r.id)} es={es} />
                   </div>
                 </button>
               ))}
@@ -360,6 +445,41 @@ export default function PeticionAskModal({
   );
 
   return createPortal(body, document.body);
+}
+
+/** Under a search result: what was already asked for this title. */
+function ExistingNote({ list, es }: { list: Peticion[]; es: boolean }) {
+  if (list.length === 0) return null;
+  const voted = list.some((p) => p.voted_by_me && isOpen(p.status));
+  const text =
+    list.length === 1 && list[0].season == null
+      ? describe(list[0], es)
+      : `${es ? "Ya pedidas" : "Already requested"}: ${list
+          .slice()
+          .sort((a, b) => (a.season ?? 0) - (b.season ?? 0))
+          .map((p) => `${es ? "T" : "S"}${p.season ?? "?"}${p.voted_by_me ? " ✓" : ""}`)
+          .join(", ")}`;
+  return (
+    <div
+      style={{
+        marginTop: 4,
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 5,
+        fontSize: 11.5,
+        fontWeight: 700,
+        padding: "2px 8px",
+        borderRadius: 999,
+        background: voted
+          ? "color-mix(in srgb, var(--color-primary) 16%, transparent)"
+          : "var(--color-surface-2)",
+        color: voted ? "var(--color-primary)" : "var(--color-text-muted)",
+      }}
+    >
+      <ThumbsUp size={11} strokeWidth={2.6} fill={voted ? "currentColor" : "none"} aria-hidden="true" />
+      {text}
+    </div>
+  );
 }
 
 const iconBtn: React.CSSProperties = {
