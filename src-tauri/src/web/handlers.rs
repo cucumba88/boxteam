@@ -1679,6 +1679,13 @@ pub async fn connect_peticiones_handler(
     headers: HeaderMap,
     Json(body): Json<PeticionesLoginRequest>,
 ) -> ApiResult<Json<crate::peticiones::PeticionesStatus>> {
+    let url = body.url.as_deref().map(str::trim).filter(|u| !u.is_empty());
+    if url.is_some() && user.role != "admin" {
+        return Err(ApiError {
+            status: StatusCode::FORBIDDEN,
+            message: "Solo un administrador puede elegir el servidor de peticiones.".to_string(),
+        });
+    }
     let ip = client_ip(&headers, peer.ip());
     let subject = format!("peticiones:{}", body.username.trim().to_lowercase());
     if let Err(retry_after) = rate_limit::check_login_allowed(&subject, ip) {
@@ -1687,7 +1694,7 @@ pub async fn connect_peticiones_handler(
             message: format!("Demasiados intentos. Prueba otra vez en {} minutos.", retry_after.as_secs() / 60 + 1),
         });
     }
-    match crate::peticiones::connect(&state.db, user.id, &body.username, &body.password).await {
+    match crate::peticiones::connect(&state.db, user.id, url, &body.username, &body.password).await {
         Ok(status) => {
             rate_limit::clear(&subject, ip);
             Ok(Json(status))

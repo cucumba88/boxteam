@@ -4,9 +4,12 @@ import AppIcon from "../components/AppIcon";
 import ApiKeysGuideLink from "../components/ApiKeysGuideLink";
 import { friendlyFtpError } from "../components/wizard/wizardUi";
 import FtpTlsFields from "../components/FtpTlsFields";
+import StepPeticiones from "../components/wizard/StepPeticiones";
 
 interface WebSetupWizardProps {
   onComplete: () => void;
+  /** Admins also get the optional Peticiones step (it picks a server URL). */
+  showPeticiones?: boolean;
 }
 
 interface FtpFields {
@@ -271,11 +274,14 @@ function StepTMDB({
   onBack,
   onFinish,
   saving,
+  isLast,
 }: {
   defaultKey: string;
   onBack: () => void;
   onFinish: (key: string) => void;
   saving: boolean;
+  /** Last step: "Guardar y empezar"; otherwise "Siguiente". */
+  isLast: boolean;
 }) {
   const [key, setKey] = useState(defaultKey);
 
@@ -328,14 +334,21 @@ function StepTMDB({
           </span>
           Atrás
         </button>
-        <button type="submit" disabled={saving || !key.trim()} style={primaryBtn(saving || !key.trim())}>
-          {saving ? (
-            <AppIcon name="refresh-cw" size={14} strokeWidth={2} />
-          ) : (
-            <AppIcon name="check" size={14} strokeWidth={2.5} />
-          )}
-          {saving ? "Guardando..." : "Guardar y empezar"}
-        </button>
+        {isLast ? (
+          <button type="submit" disabled={saving || !key.trim()} style={primaryBtn(saving || !key.trim())}>
+            {saving ? (
+              <AppIcon name="refresh-cw" size={14} strokeWidth={2} />
+            ) : (
+              <AppIcon name="check" size={14} strokeWidth={2.5} />
+            )}
+            {saving ? "Guardando..." : "Guardar y empezar"}
+          </button>
+        ) : (
+          <button type="submit" disabled={!key.trim()} style={primaryBtn(!key.trim())}>
+            Siguiente
+            <AppIcon name="chevron-right" size={14} strokeWidth={2.2} />
+          </button>
+        )}
       </div>
     </form>
   );
@@ -343,8 +356,10 @@ function StepTMDB({
 
 // ── Shell ─────────────────────────────────────────────────────────────────────
 
-export default function WebSetupWizard({ onComplete }: WebSetupWizardProps) {
-  const [step, setStep] = useState<1 | 2>(1);
+export default function WebSetupWizard({ onComplete, showPeticiones = false }: WebSetupWizardProps) {
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [tmdbKey, setTmdbKey] = useState("");
+  const [peticiones, setPeticiones] = useState({ peticiones_url: "", peticiones_user: "" });
   const [ftp, setFtp] = useState<FtpFields>({
     ftp_host: "",
     ftp_port: 21,
@@ -357,7 +372,7 @@ export default function WebSetupWizard({ onComplete }: WebSetupWizardProps) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
 
-  const handleFinish = async (tmdbKey: string) => {
+  const handleFinish = async (tmdbKey: string, peticionesUrl: string) => {
     setSaving(true);
     setSaveError("");
     try {
@@ -369,6 +384,7 @@ export default function WebSetupWizard({ onComplete }: WebSetupWizardProps) {
         ...existing,
         ...ftp,
         tmdb_api_key: tmdbKey,
+        ...(peticionesUrl ? { peticiones_url: peticionesUrl } : {}),
         default_language: existing.default_language ?? "es",
         download_folder: existing.download_folder ?? "/downloads",
         folder_types: existing.folder_types ?? "{}",
@@ -390,7 +406,9 @@ export default function WebSetupWizard({ onComplete }: WebSetupWizardProps) {
     }
   };
 
-  const STEPS = ["Servidor FTP", "API de TMDB"];
+  const STEPS = showPeticiones
+    ? ["Servidor FTP", "API de TMDB", "Peticiones"]
+    : ["Servidor FTP", "API de TMDB"];
 
   return (
     <div
@@ -404,7 +422,7 @@ export default function WebSetupWizard({ onComplete }: WebSetupWizardProps) {
       <div style={{ maxWidth: 740, margin: "0 auto", display: "grid", gap: 20 }}>
         {/* Header */}
         <section style={{ ...shellCard, padding: "1.25rem 1.5rem" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
             <div
               style={{
                 width: 42,
@@ -420,7 +438,7 @@ export default function WebSetupWizard({ onComplete }: WebSetupWizardProps) {
             >
               <AppIcon name="settings" size={20} strokeWidth={2.1} />
             </div>
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: "1 1 180px", minWidth: 0 }}>
               <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--color-text)" }}>
                 Configuración inicial
               </div>
@@ -429,7 +447,7 @@ export default function WebSetupWizard({ onComplete }: WebSetupWizardProps) {
               </div>
             </div>
             {/* Step pills */}
-            <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {STEPS.map((label, i) => {
                 const num = i + 1;
                 const active = num === step;
@@ -451,7 +469,7 @@ export default function WebSetupWizard({ onComplete }: WebSetupWizardProps) {
                       transition: "background 0.15s ease, color 0.15s ease",
                     }}
                   >
-                    {done ? "✓" : num}. {label}
+                    {done ? "✓" : `${num}.`} {label}
                   </div>
                 );
               })}
@@ -472,11 +490,40 @@ export default function WebSetupWizard({ onComplete }: WebSetupWizardProps) {
           )}
           {step === 2 && (
             <StepTMDB
-              defaultKey=""
+              defaultKey={tmdbKey}
               onBack={() => setStep(1)}
-              onFinish={handleFinish}
+              onFinish={(key) => {
+                setTmdbKey(key);
+                if (showPeticiones) setStep(3);
+                else void handleFinish(key, "");
+              }}
               saving={saving}
+              isLast={!showPeticiones}
             />
+          )}
+          {step === 3 && (
+            <div style={{ display: "grid", gap: 20 }}>
+              <div>
+                <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--color-text)" }}>
+                  Peticiones <span style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-muted)" }}>(opcional)</span>
+                </h2>
+                <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
+                  Conecta tu cuenta para pedir películas y series desde BoxTeam.
+                </p>
+              </div>
+              <StepPeticiones
+                language="es"
+                defaults={peticiones}
+                onBack={() => setStep(2)}
+                busy={saving}
+                nextLabel={saving ? "Guardando..." : "Guardar y empezar"}
+                skipLabel={saving ? "Guardando..." : "Saltar y empezar"}
+                onNext={(choice) => {
+                  setPeticiones(choice);
+                  void handleFinish(tmdbKey, choice.peticiones_url);
+                }}
+              />
+            </div>
           )}
           {saveError && (
             <div

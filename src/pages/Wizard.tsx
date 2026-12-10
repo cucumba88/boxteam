@@ -7,6 +7,7 @@ import StepFTP from "../components/wizard/StepFTP";
 import StepTMDB from "../components/wizard/StepTMDB";
 import StepDownloads from "../components/wizard/StepDownloads";
 import StepDataDir from "../components/wizard/StepDataDir";
+import StepPeticiones from "../components/wizard/StepPeticiones";
 import StepConfirm, {
   type ConfirmEditTarget,
 } from "../components/wizard/StepConfirm";
@@ -21,7 +22,13 @@ import type { AppLanguage } from "../utils/mediaLanguage";
 
 const DEFAULT_FTP_ROOT = "/";
 
-type StepId = "ftp" | "tmdb" | "downloads" | "storage" | "confirm";
+type StepId =
+  | "ftp"
+  | "tmdb"
+  | "downloads"
+  | "peticiones"
+  | "storage"
+  | "confirm";
 
 interface StepDef {
   id: StepId;
@@ -61,11 +68,12 @@ const responsiveOverviewGrid: React.CSSProperties = {
   alignItems: "start",
 };
 
+/** Step list beside the step; on a narrow window the step list goes on top. */
 const responsiveWizardGrid: React.CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "minmax(220px, 260px) minmax(0, 1fr)",
+  display: "flex",
+  flexWrap: "wrap",
   gap: 20,
-  alignItems: "start",
+  alignItems: "flex-start",
 };
 
 function ChoiceCard({
@@ -217,7 +225,10 @@ export default function Wizard({
     auto_check_updates: false,
     updater_endpoint: "",
     updater_pubkey: "",
+    peticiones_url: "",
   });
+  /** Account linked in the Peticiones step ("" = skipped). */
+  const [peticionesUser, setPeticionesUser] = useState("");
 
   const steps = useMemo<StepDef[]>(
     () => [
@@ -238,6 +249,12 @@ export default function Wizard({
         label: t(language, "settings.downloadsTitle"),
         description: t(language, "wizard.stepDownloadsDesc"),
         icon: "download",
+      },
+      {
+        id: "peticiones",
+        label: t(language, "wizard.stepPeticiones"),
+        description: t(language, "wizard.stepPeticionesDesc"),
+        icon: "inbox",
       },
       ...(isTauri()
         ? [
@@ -508,7 +525,12 @@ export default function Wizard({
           <div style={responsiveWizardGrid}>
             <nav
               aria-label={t(language, "wizard.progressLabel")}
-              style={{ ...shellCard, padding: "0.75rem", alignSelf: "start" }}
+              style={{
+                ...shellCard,
+                padding: "0.75rem",
+                flex: "1 1 220px",
+                maxWidth: "100%",
+              }}
             >
               <ol
                 style={{
@@ -593,7 +615,7 @@ export default function Wizard({
               style={{
                 ...shellCard,
                 overflow: "hidden",
-                alignSelf: "start",
+                flex: "999 1 420px",
                 minWidth: 0,
               }}
             >
@@ -646,6 +668,20 @@ export default function Wizard({
                     onBack={back}
                   />
                 )}
+                {currentStep.id === "peticiones" && (
+                  <StepPeticiones
+                    language={language}
+                    defaults={{
+                      peticiones_url: config.peticiones_url,
+                      peticiones_user: peticionesUser,
+                    }}
+                    onNext={({ peticiones_url, peticiones_user }) => {
+                      setPeticionesUser(peticiones_user);
+                      void next({ peticiones_url });
+                    }}
+                    onBack={back}
+                  />
+                )}
                 {currentStep.id === "storage" && (
                   <StepDataDir
                     language={language}
@@ -656,6 +692,7 @@ export default function Wizard({
                 {currentStep.id === "confirm" && (
                   <StepConfirm
                     config={config}
+                    peticionesUser={peticionesUser}
                     language={language}
                     onComplete={onComplete}
                     onBack={back}

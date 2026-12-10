@@ -276,6 +276,10 @@ pub struct PeticionesTestRequest {
 pub struct PeticionesLoginRequest {
     pub username: String,
     pub password: String,
+    /// First-run wizard only: the server URL it is about to save. Admin-only,
+    /// because it makes BoxTeam call a URL the caller picked.
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

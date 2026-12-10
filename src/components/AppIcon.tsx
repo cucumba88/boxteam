@@ -12,6 +12,7 @@ import {
   Database,
   Download,
   FileText,
+  Inbox,
   Filter,
   Folder,
   LayoutGrid,
@@ -62,7 +63,8 @@ export type IconName =
   | "monitor"
   | "filter"
   | "bookmark"
-  | "arrow-left";
+  | "arrow-left"
+  | "inbox";
 
 const ICON_MAP: Record<IconName, React.ComponentType<LucideProps>> = {
   grid: LayoutGrid,
@@ -95,6 +97,7 @@ const ICON_MAP: Record<IconName, React.ComponentType<LucideProps>> = {
   filter: Filter,
   bookmark: Bookmark,
   "arrow-left": ArrowLeft,
+  inbox: Inbox,
 };
 
 export default function AppIcon({

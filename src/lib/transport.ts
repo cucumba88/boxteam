@@ -187,7 +187,7 @@ export const WEB_ROUTES: Record<
   connect_peticiones: (a) => [
     "POST",
     "/peticiones/account",
-    { username: a.username, password: a.password },
+    { username: a.username, password: a.password, url: a.url },
   ],
   disconnect_peticiones: ["DELETE", "/peticiones/account"],
   list_peticiones: (a) => [
