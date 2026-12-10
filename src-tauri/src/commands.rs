@@ -1803,8 +1803,9 @@ pub async fn test_plex_connection(url: String, token: String) -> Result<String, 
 #[tauri::command]
 pub async fn save_config(
     state: tauri::State<'_, crate::db::Db>,
-    config: crate::db::AppConfig,
+    mut config: crate::db::AppConfig,
 ) -> Result<(), String> {
+    config.peticiones_url = crate::peticiones::normalize_url(&config.peticiones_url)?;
     let result = state.save_config(&config);
     // Invalidate badge cache so stale "not-configured" entries are evicted immediately.
     BADGE_RESULT_CACHE.lock().unwrap().clear();
@@ -5524,6 +5525,71 @@ pub async fn update_telegram_sub(
 pub async fn revoke_telegram_sub(app: tauri::AppHandle) -> Result<(), String> {
     let db = app.state::<crate::db::Db>();
     db.delete_telegram_sub(0)
+}
+
+// ── Request server ("peticiones") ─────────────────────────────────────────────
+// Desktop twins of the /peticiones web routes. The desktop is user 0.
+
+#[tauri::command]
+pub async fn test_peticiones_server(url: String) -> Result<String, String> {
+    crate::peticiones::test_server(&url).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn get_peticiones_status(
+    state: tauri::State<'_, crate::db::Db>,
+) -> Result<crate::peticiones::PeticionesStatus, String> {
+    crate::peticiones::status(&state, 0).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn connect_peticiones(
+    state: tauri::State<'_, crate::db::Db>,
+    username: String,
+    password: String,
+) -> Result<crate::peticiones::PeticionesStatus, String> {
+    crate::peticiones::connect(&state, 0, &username, &password).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn disconnect_peticiones(state: tauri::State<'_, crate::db::Db>) -> Result<(), String> {
+    crate::peticiones::disconnect(&state, 0).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn list_peticiones(
+    state: tauri::State<'_, crate::db::Db>,
+    filter: String,
+) -> Result<Vec<crate::peticiones::Peticion>, String> {
+    crate::peticiones::list(&state, 0, &filter).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn ask_peticion(
+    state: tauri::State<'_, crate::db::Db>,
+    media_type: String,
+    tmdb_id: i64,
+    season: Option<i64>,
+) -> Result<crate::peticiones::AskResult, String> {
+    crate::peticiones::ask(&state, 0, &media_type, tmdb_id, season).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn set_peticion_status(
+    state: tauri::State<'_, crate::db::Db>,
+    id: i64,
+    status: String,
+    reason: Option<String>,
+) -> Result<crate::peticiones::Peticion, String> {
+    crate::peticiones::set_status(&state, 0, id, &status, reason).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn unvote_peticion(
+    state: tauri::State<'_, crate::db::Db>,
+    id: i64,
+) -> Result<String, String> {
+    crate::peticiones::unvote(&state, 0, id).await.map_err(String::from)
 }
 
 // `start_indexing_internal` requires a live FTP connection and a Tauri

@@ -986,6 +986,7 @@ pub async fn put_settings(
     config.telegram_bot_token = keep(&config.telegram_bot_token, |c| &c.telegram_bot_token);
     config.omdb_api_key = keep(&config.omdb_api_key, |c| &c.omdb_api_key);
     config.tvdb_api_key = keep(&config.tvdb_api_key, |c| &c.tvdb_api_key);
+    config.peticiones_url = crate::peticiones::normalize_url(&config.peticiones_url).map_err(ApiError::bad_request)?;
 
     state.db.save_config(&config).map_err(ApiError::from)?;
     // Invalidate badge cache so stale "not-configured" entries are evicted on config changes.
@@ -1641,3 +1642,121 @@ async fn handle_ws(
     }
 }
 
+
+// ── Request server ("peticiones") ─────────────────────────────────────────────
+// The browser talks to BoxTeam only; BoxTeam calls the request server with
+// the caller's own linked account (see crate::peticiones).
+
+fn pet_error(e: crate::peticiones::PetError) -> ApiError {
+    use crate::peticiones::PetError;
+    // Never 401: the web frontend reads that as "BoxTeam session ended".
+    let status = match &e {
+        PetError::Invalid(_) => StatusCode::BAD_REQUEST,
+        PetError::NotConnected(_) => StatusCode::CONFLICT,
+        PetError::Upstream(_) => StatusCode::BAD_GATEWAY,
+    };
+    ApiError { status, message: e.message().to_string() }
+}
+
+/// POST /peticiones/test — admin-only, like the other connection probes: it
+/// makes the server fetch a URL the caller picked.
+pub async fn test_peticiones_handler(
+    AdminUser(_admin): AdminUser,
+    Json(body): Json<PeticionesTestRequest>,
+) -> ApiResult<Json<String>> {
+    crate::peticiones::test_server(&body.url).await.map(Json).map_err(pet_error)
+}
+
+/// GET /peticiones/account — the caller's link (never the token).
+pub async fn get_peticiones_account_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::peticiones::PeticionesStatus>> {
+    crate::peticiones::status(&state.db, user.id).await.map(Json).map_err(pet_error)
+}
+
+/// POST /peticiones/account — logs in to the request server and keeps the
+/// session token. Rate-limited per (username, real IP) here too, on top of
+/// the request server's own limit (docs/SECURITY.md §3).
+pub async fn connect_peticiones_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(body): Json<PeticionesLoginRequest>,
+) -> ApiResult<Json<crate::peticiones::PeticionesStatus>> {
+    let ip = client_ip(&headers, peer.ip());
+    let subject = format!("peticiones:{}", body.username.trim().to_lowercase());
+    if let Err(retry_after) = rate_limit::check_login_allowed(&subject, ip) {
+        return Err(ApiError {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            message: format!("Demasiados intentos. Prueba otra vez en {} minutos.", retry_after.as_secs() / 60 + 1),
+        });
+    }
+    match crate::peticiones::connect(&state.db, user.id, &body.username, &body.password).await {
+        Ok(status) => {
+            rate_limit::clear(&subject, ip);
+            Ok(Json(status))
+        }
+        Err(e) => {
+            if matches!(e, crate::peticiones::PetError::Invalid(_)) {
+                rate_limit::record_failure(&subject, ip);
+            }
+            Err(pet_error(e))
+        }
+    }
+}
+
+/// DELETE /peticiones/account — ends the session there and forgets it here.
+pub async fn disconnect_peticiones_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<StatusCode> {
+    crate::peticiones::disconnect(&state.db, user.id).await.map_err(pet_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /peticiones?filter=open|all|mine
+pub async fn list_peticiones_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<PeticionesListQuery>,
+) -> ApiResult<Json<Vec<crate::peticiones::Peticion>>> {
+    let filter = q.filter.unwrap_or_else(|| "open".to_string());
+    crate::peticiones::list(&state.db, user.id, &filter).await.map(Json).map_err(pet_error)
+}
+
+/// POST /peticiones — asks for a title, or votes for it when it's already asked.
+pub async fn ask_peticion_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<PeticionAskRequest>,
+) -> ApiResult<Json<crate::peticiones::AskResult>> {
+    crate::peticiones::ask(&state.db, user.id, &body.media_type, body.tmdb_id, body.season)
+        .await
+        .map(Json)
+        .map_err(pet_error)
+}
+
+/// DELETE /peticiones/{id}/vote
+pub async fn unvote_peticion_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<String>> {
+    crate::peticiones::unvote(&state.db, user.id, id).await.map(Json).map_err(pet_error)
+}
+
+/// POST /peticiones/{id}/status — staff actions; the request server checks
+/// that the linked account is admin or owner.
+pub async fn set_peticion_status_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<PeticionStatusRequest>,
+) -> ApiResult<Json<crate::peticiones::Peticion>> {
+    crate::peticiones::set_status(&state.db, user.id, id, &body.status, body.reason)
+        .await
+        .map(Json)
+        .map_err(pet_error)
+}
