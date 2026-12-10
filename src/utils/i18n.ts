@@ -619,6 +619,28 @@ const messages = {
     es: "Sin elegir: te la pediremos en Ajustes",
     en: "Not set: you can choose it in Settings",
   },
+  "wizard.stepPeticiones": { es: "Peticiones", en: "Requests" },
+  "wizard.stepPeticionesDesc": {
+    es: "Opcional: conecta tu cuenta para pedir películas y series desde la app.",
+    en: "Optional: link your account to ask for films and shows from the app.",
+  },
+  "wizard.peticionesUrl": { es: "Dirección del servidor", en: "Server address" },
+  "wizard.peticionesUser": { es: "Usuario", en: "Username" },
+  "wizard.peticionesPass": { es: "Contraseña", en: "Password" },
+  "wizard.peticionesHowTo": {
+    es: "¿No tienes cuenta? Escribe /peticiones por privado a {bot} en Telegram y te manda la dirección, el usuario y la contraseña.",
+    en: "No account? Send /peticiones in a private chat to {bot} on Telegram and it sends you the address, username and password.",
+  },
+  "wizard.peticionesConnect": { es: "Comprobar y conectar", en: "Check and connect" },
+  "wizard.peticionesConnecting": { es: "Comprobando…", en: "Checking…" },
+  "wizard.peticionesConnectedAs": { es: "Conectado como {user}", en: "Connected as {user}" },
+  "wizard.peticionesChange": { es: "Usar otra cuenta", en: "Use another account" },
+  "wizard.peticionesLater": {
+    es: "Puedes hacerlo luego en Ajustes → Conexión → Peticiones.",
+    en: "You can do it later in Settings → Connection → Requests.",
+  },
+  "wizard.peticionesSkip": { es: "Saltar este paso", en: "Skip this step" },
+  "wizard.peticionesNotSet": { es: "Sin configurar", en: "Not set up" },
   "wizard.stepConfirm": { es: "Confirmar", en: "Confirm" },
   "wizard.stepDataDir": { es: "Almacenamiento", en: "Storage" },
   "wizard.dataDir": {

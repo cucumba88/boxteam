@@ -19,4 +19,6 @@ export interface WizardConfig {
   auto_check_updates: boolean;
   updater_endpoint: string;
   updater_pubkey: string;
+  /** Request server ("" = the optional Peticiones step was skipped). */
+  peticiones_url: string;
 }

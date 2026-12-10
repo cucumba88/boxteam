@@ -5628,8 +5628,9 @@ pub async fn connect_peticiones(
     state: tauri::State<'_, crate::db::Db>,
     username: String,
     password: String,
+    url: Option<String>,
 ) -> Result<crate::peticiones::PeticionesStatus, String> {
-    crate::peticiones::connect(&state, 0, &username, &password).await.map_err(String::from)
+    crate::peticiones::connect(&state, 0, url.as_deref(), &username, &password).await.map_err(String::from)
 }
 
 #[tauri::command]

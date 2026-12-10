@@ -267,7 +267,16 @@ pub async fn status(db: &Db, user_id: i64) -> Result<PeticionesStatus, PetError>
     })
 }
 
-pub async fn connect(db: &Db, user_id: i64, username: &str, password: &str) -> Result<PeticionesStatus, PetError> {
+/// Logs in and keeps the session. `url` is the server set up in Settings,
+/// unless the first-run wizard passes the one it is about to save: the link
+/// then belongs to that URL and starts counting once the config has it.
+pub async fn connect(
+    db: &Db,
+    user_id: i64,
+    url: Option<&str>,
+    username: &str,
+    password: &str,
+) -> Result<PeticionesStatus, PetError> {
     let username = username.trim();
     if username.is_empty() || password.is_empty() {
         return Err(PetError::Invalid("Escribe tu usuario y tu contraseña de peticiones.".to_string()));
@@ -275,7 +284,16 @@ pub async fn connect(db: &Db, user_id: i64, username: &str, password: &str) -> R
     if username.len() > 64 || password.len() > 256 {
         return Err(PetError::Invalid("Usuario o contraseña demasiado largos.".to_string()));
     }
-    let url = server_url(db)?;
+    let explicit = url.map(str::trim).filter(|u| !u.is_empty());
+    let url = match explicit {
+        Some(raw) => {
+            // Same checks as "Probar": a clear message when the address is
+            // not a request server, before sending it a password.
+            test_server(raw).await?;
+            normalize_url(raw).map_err(PetError::Invalid)?
+        }
+        None => server_url(db)?,
+    };
     let body = serde_json::json!({ "username": username, "password": password });
     let login: LoginResponse = match send(Method::POST, endpoint(&url, "/api/auth/login")?, None, Some(body)).await {
         Ok(r) => required(r)?,
@@ -288,6 +306,16 @@ pub async fn connect(db: &Db, user_id: i64, username: &str, password: &str) -> R
     }
     db.upsert_peticiones_account(user_id, &url, &login.user.username, &login.user.role, &login.token)
         .map_err(PetError::Upstream)?;
+    if explicit.is_some() {
+        // First-run wizard: there may be no config yet (status() would fail),
+        // and it doesn't hold this URL until the wizard saves it.
+        return Ok(PeticionesStatus {
+            server_url: url,
+            connected: true,
+            username: Some(login.user.username),
+            role: Some(login.user.role),
+        });
+    }
     status(db, user_id).await
 }
 

@@ -169,6 +169,7 @@ function WebRouter() {
     return (
       <Suspense fallback={<LoadingScreen />}>
         <WebSetupWizard
+          showPeticiones={user.role === "admin"}
           onComplete={() => {
             setStartIndexingAfterSetup(true);
             setHasConfig(true);
