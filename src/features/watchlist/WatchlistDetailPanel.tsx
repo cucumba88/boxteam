@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import {
   ArrowLeft,
   CalendarClock,
@@ -897,35 +898,9 @@ export default function WatchlistDetailPanel({
                     : "Stop tracking this title and remove its configuration."}
                 </div>
               </div>
-              {confirmingRemove && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmingRemove(false)}
-                  style={{
-                    background: "transparent",
-                    border: "1px solid var(--color-border)",
-                    color: "var(--color-text)",
-                    borderRadius: 999,
-                    padding: "9px 16px",
-                    cursor: "pointer",
-                    fontSize: 13,
-                    fontWeight: 600,
-                    fontFamily: "inherit",
-                    flexShrink: 0,
-                  }}
-                >
-                  {t(language, "watchlist.cancel")}
-                </button>
-              )}
               <button
                 type="button"
-                onClick={() => {
-                  if (!confirmingRemove) {
-                    setConfirmingRemove(true);
-                    return;
-                  }
-                  onRemove(item.id);
-                }}
+                onClick={() => setConfirmingRemove(true)}
                 style={{
                   background: "var(--color-danger)",
                   border: "none",
@@ -939,12 +914,24 @@ export default function WatchlistDetailPanel({
                   flexShrink: 0,
                 }}
               >
-                {confirmingRemove
-                  ? t(language, "watchlist.confirmRemoveLong")
-                  : language === "es"
-                    ? "Eliminar"
-                    : "Remove"}
+                {language === "es" ? "Eliminar" : "Remove"}
               </button>
+              <ConfirmDialog
+                open={confirmingRemove}
+                title={language === "es" ? "Quitar del seguimiento" : "Stop following"}
+                description={
+                  language === "es"
+                    ? "Dejarás de seguir este título. Se pierden su descarga automática y su perfil de calidad."
+                    : "You'll stop following this title. Its auto-download and quality profile are lost."
+                }
+                confirmLabel={language === "es" ? "Quitar" : "Remove"}
+                cancelLabel={language === "es" ? "Cancelar" : "Cancel"}
+                onCancel={() => setConfirmingRemove(false)}
+                onConfirm={() => {
+                  setConfirmingRemove(false);
+                  onRemove(item.id);
+                }}
+              />
             </div>
           </Section>
         </div>{/* /container */}

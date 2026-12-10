@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import ConfirmDialog from "../components/ConfirmDialog";
 import {
   AppWindow,
   ArchiveRestore,
@@ -669,10 +670,7 @@ function QualityProfilesSection({ language }: { language: AppLanguage }) {
   };
 
   const handleDelete = async (id: number) => {
-    if (confirmDelete !== id) {
-      setConfirmDelete(id);
-      return;
-    }
+    setConfirmDelete(null);
     setDeleting(id);
     try {
       await deleteProfile(id);
@@ -765,7 +763,7 @@ function QualityProfilesSection({ language }: { language: AppLanguage }) {
               </button>
               <button
                 type="button"
-                onClick={() => void handleDelete(p.id)}
+                onClick={() => setConfirmDelete(p.id)}
                 disabled={deleting === p.id}
                 style={{
                   background:
@@ -782,16 +780,28 @@ function QualityProfilesSection({ language }: { language: AppLanguage }) {
                   transition: "background 0.15s ease",
                 }}
               >
-                {deleting === p.id
-                  ? "…"
-                  : confirmDelete === p.id
-                    ? t(language, "qualityProfile.confirmDelete")
-                    : t(language, "qualityProfile.delete")}
+                {deleting === p.id ? "…" : t(language, "qualityProfile.delete")}
               </button>
             </div>
           </div>
         ))}
       </div>
+
+      <ConfirmDialog
+        open={confirmDelete !== null}
+        title={language === "es" ? "Borrar el perfil de calidad" : "Delete the quality profile"}
+        description={
+          language === "es"
+            ? `Se borrará «${profiles.find((x) => x.id === confirmDelete)?.name ?? ""}». Los títulos en seguimiento que lo usan se quedan sin perfil.`
+            : `"${profiles.find((x) => x.id === confirmDelete)?.name ?? ""}" will be deleted. Followed titles using it lose their profile.`
+        }
+        confirmLabel={language === "es" ? "Borrar" : "Delete"}
+        cancelLabel={language === "es" ? "Cancelar" : "Cancel"}
+        onCancel={() => setConfirmDelete(null)}
+        onConfirm={() => {
+          if (confirmDelete !== null) void handleDelete(confirmDelete);
+        }}
+      />
 
       {/* Inline editor */}
       {(creating || editing) && (

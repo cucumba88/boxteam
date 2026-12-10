@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import Button from "../../components/ui/Button";
 import IconButton from "../../components/ui/IconButton";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import { pushToast } from "../../components/Toaster";
 import { formInputStandard } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
@@ -518,47 +519,22 @@ function PeticionCard({
         )}
       </div>
 
-      {confirmWithdraw && (
-        <div
-          role="alertdialog"
-          aria-label={es ? "Retirar la petición" : "Withdraw the request"}
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-            padding: 10,
-            borderRadius: "var(--radius)",
-            border: "1px solid color-mix(in srgb, var(--color-danger) 35%, transparent)",
-            background: "color-mix(in srgb, var(--color-danger) 8%, transparent)",
-            fontSize: 12,
-            color: "var(--color-text)",
-            lineHeight: 1.4,
-          }}
-        >
-          <span>
-            {es
-              ? "Eres el único voto. Si lo quitas, la petición se retira y desaparece."
-              : "Yours is the only vote. Removing it withdraws the request."}
-          </span>
-          <div style={{ display: "flex", gap: 6 }}>
-            <Button
-              size="sm"
-              variant="danger"
-              disabled={busy}
-              onClick={() => {
-                setConfirmWithdraw(false);
-                onVote();
-              }}
-              style={{ flex: 1 }}
-            >
-              {es ? "Retirar" : "Withdraw"}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirmWithdraw(false)}>
-              {es ? "Mantener" : "Keep"}
-            </Button>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={confirmWithdraw}
+        title={es ? "Retirar la petición" : "Withdraw the request"}
+        description={
+          es
+            ? `Tu voto es el único de «${r.title}». Si lo quitas, la petición se retira y desaparece de la lista.`
+            : `Yours is the only vote on "${r.title}". Removing it withdraws the request.`
+        }
+        confirmLabel={es ? "Retirar" : "Withdraw"}
+        cancelLabel={es ? "Mantener" : "Keep"}
+        onCancel={() => setConfirmWithdraw(false)}
+        onConfirm={() => {
+          setConfirmWithdraw(false);
+          onVote();
+        }}
+      />
 
       {staff &&
         (rejecting ? (
