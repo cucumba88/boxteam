@@ -186,6 +186,11 @@ fn build_router(state: AppState) -> Router {
         .route("/quality-profiles/{id}",        put(handlers::update_profile_handler).delete(handlers::delete_profile_handler))
         .route("/notifications/subscription",         get(handlers::get_telegram_sub_handler).put(handlers::update_telegram_sub_handler).delete(handlers::revoke_telegram_sub_handler))
         .route("/notifications/subscription/link",      post(handlers::link_telegram_bot_handler))
+        .route("/peticiones",                           get(handlers::list_peticiones_handler).post(handlers::ask_peticion_handler))
+        .route("/peticiones/{id}/vote",                 delete(handlers::unvote_peticion_handler))
+        .route("/peticiones/{id}/status",               post(handlers::set_peticion_status_handler))
+        .route("/peticiones/account",                   get(handlers::get_peticiones_account_handler).post(handlers::connect_peticiones_handler).delete(handlers::disconnect_peticiones_handler))
+        .route("/peticiones/test",                      post(handlers::test_peticiones_handler))
         .route("/ws",                                   get(handlers::ws_handler))
         .layer(auth_mw)
         .with_state(api_state);

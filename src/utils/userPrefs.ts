@@ -37,6 +37,7 @@ const VALID_TABS: TabId[] = [
   "documentary",
   "downloads",
   "watchlist",
+  "peticiones",
   "uploads",
 ];
 

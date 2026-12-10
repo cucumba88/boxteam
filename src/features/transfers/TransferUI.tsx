@@ -117,7 +117,8 @@ export function TransferBody({ children }: { children: ReactNode }) {
 export interface FilterChipDef<T extends string> {
   id: T;
   label: string;
-  count: number;
+  /** Left out when it isn't known (shows the label only). */
+  count?: number;
 }
 
 export function TransferFilterChips<T extends string>({
@@ -162,9 +163,11 @@ export function TransferFilterChips<T extends string>({
             }}
           >
             <span>{chip.label}</span>
-            <span style={{ opacity: 0.7, fontSize: 11, fontWeight: 600 }}>
-              {chip.count}
-            </span>
+            {chip.count !== undefined && (
+              <span style={{ opacity: 0.7, fontSize: 11, fontWeight: 600 }}>
+                {chip.count}
+              </span>
+            )}
           </button>
         );
       })}

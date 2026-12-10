@@ -7,6 +7,7 @@ const messages = {
   "nav.docs": { es: "Documentales", en: "Documentaries" },
   "nav.downloads": { es: "Descargas", en: "Downloads" },
   "nav.watchlist": { es: "Seguimiento", en: "Watchlist" },
+  "nav.peticiones": { es: "Peticiones", en: "Requests" },
   "nav.uploads": { es: "Subidas", en: "Uploads" },
 
   "common.loading": { es: "Cargando…", en: "Loading…" },

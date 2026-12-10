@@ -79,6 +79,9 @@ pub struct AppConfig {
     pub tvdb_api_key: String,            // "" = TVDB ratings disabled
     #[serde(default = "default_rating_source_order")]
     pub rating_source_order: String,     // CSV like "imdb,tmdb,tvdb"
+    /// Request server ("peticiones") base URL. "" = feature off.
+    #[serde(default)]
+    pub peticiones_url: String,
 }
 
 pub fn default_rating_source_order() -> String {
@@ -119,6 +122,16 @@ pub struct WebUser {
     pub role: String,
     pub is_active: bool,
     pub created_at: String,
+}
+
+/// A user's link to a request server. `token` is that server's session
+/// token: never serialise it to the frontend.
+#[derive(Debug, Clone)]
+pub struct PeticionesAccount {
+    pub server_url: String,
+    pub username: String,
+    pub role: String,
+    pub token: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -207,21 +220,23 @@ const PRESERVED_ON_FACTORY_RESET_SQL: &str =
 /// Tables holding web access, parents first. Kept from the running database
 /// when a backup is restored from the web interface. Static names: they are
 /// interpolated into SQL, so never build this from input.
-const WEB_ACCESS_TABLES: [&str; 6] = [
+const WEB_ACCESS_TABLES: [&str; 7] = [
     "web_users",
     "web_sessions",
     "web_otp_challenges",
     "web_invites",
     "telegram_subscriptions",
     "telegram_verify_tokens",
+    "peticiones_accounts",
 ];
 
 /// Live login material stripped from a downloaded backup.
-const WEB_LOGIN_TABLES: [&str; 4] = [
+const WEB_LOGIN_TABLES: [&str; 5] = [
     "web_sessions",
     "web_otp_challenges",
     "web_invites",
     "telegram_verify_tokens",
+    "peticiones_accounts",
 ];
 
 /// Rows copied out of one table, with their column names.
@@ -975,6 +990,19 @@ impl Db {
                 expires_at TEXT    NOT NULL
              );",
         ).ok();
+        // Request-server ("peticiones") account per user (0 = desktop). Holds
+        // the server's session token, never the password.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS peticiones_accounts (
+                user_id     INTEGER PRIMARY KEY,
+                server_url  TEXT    NOT NULL,
+                username    TEXT    NOT NULL,
+                role        TEXT    NOT NULL DEFAULT 'user',
+                token       TEXT    NOT NULL,
+                created_at  TEXT    NOT NULL
+             );",
+        ).ok();
+
         // Additive migration: add telegram_bot_token column if it doesn't exist yet
         conn.execute(
             "ALTER TABLE telegram_subscriptions ADD COLUMN telegram_bot_token TEXT NOT NULL DEFAULT ''",
@@ -1948,6 +1976,7 @@ impl Db {
             ("omdb_api_key", config.omdb_api_key.as_str()),
             ("tvdb_api_key", config.tvdb_api_key.as_str()),
             ("rating_source_order", config.rating_source_order.as_str()),
+            ("peticiones_url", config.peticiones_url.as_str()),
             ("ftp_tls", if config.ftp_tls { "1" } else { "0" }),
             (
                 "ftp_tls_accept_invalid_certs",
@@ -2137,6 +2166,9 @@ impl Db {
     pub fn delete_web_user(&self, id: i64) -> Result<(), String> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM web_users WHERE id=?1", params![id])
+            .map_err(|e| e.to_string())?;
+        // No FK (user 0 is the desktop): drop the request-server link by hand.
+        conn.execute("DELETE FROM peticiones_accounts WHERE user_id=?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -2418,6 +2450,7 @@ impl Db {
                 .ok()
                 .filter(|v| !v.trim().is_empty())
                 .unwrap_or_else(default_rating_source_order),
+            peticiones_url: get("peticiones_url").unwrap_or_default(),
         })
     }
 
@@ -2474,6 +2507,7 @@ impl Db {
             "quality_profiles",
             "telegram_subscriptions",
             "telegram_verify_tokens",
+            "peticiones_accounts",
         ] {
             tx.execute(&format!("DELETE FROM {table}"), [])
                 .map_err(|e| format!("factory reset: {table}: {e}"))?;
@@ -3601,6 +3635,57 @@ impl Db {
         Ok(())
     }
 
+    // ── Request server ("peticiones") accounts ───────────────────────────────
+
+    pub fn get_peticiones_account(&self, user_id: i64) -> Result<Option<PeticionesAccount>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT server_url, username, role, token FROM peticiones_accounts WHERE user_id = ?1",
+            params![user_id],
+            |row| {
+                Ok(PeticionesAccount {
+                    server_url: row.get(0)?,
+                    username: row.get(1)?,
+                    role: row.get(2)?,
+                    token: row.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn upsert_peticiones_account(
+        &self,
+        user_id: i64,
+        server_url: &str,
+        username: &str,
+        role: &str,
+        token: &str,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO peticiones_accounts (user_id, server_url, username, role, token, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(user_id) DO UPDATE SET
+                 server_url = excluded.server_url,
+                 username   = excluded.username,
+                 role       = excluded.role,
+                 token      = excluded.token,
+                 created_at = excluded.created_at",
+            params![user_id, server_url, username, role, token, chrono::Utc::now().to_rfc3339()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_peticiones_account(&self, user_id: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM peticiones_accounts WHERE user_id = ?1", params![user_id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     // ── Telegram personal subscriptions ──────────────────────────────────────
 
     pub fn get_telegram_sub(&self, user_id: i64) -> Result<Option<TelegramSub>, String> {
@@ -4699,6 +4784,21 @@ mod tests {
         drop(conn);
 
         assert_eq!(db.repair_misparsed_titles().expect("migration 2"), 0);
+    }
+
+    #[test]
+    fn peticiones_account_round_trip_and_user_delete() {
+        let db = in_memory_db();
+        assert!(db.get_peticiones_account(0).expect("get").is_none());
+        db.upsert_peticiones_account(0, "https://a.example", "laura", "user", "tok1").expect("insert");
+        db.upsert_peticiones_account(0, "https://b.example", "laura", "admin", "tok2").expect("replace");
+        let a = db.get_peticiones_account(0).expect("get").expect("row");
+        assert_eq!((a.server_url.as_str(), a.role.as_str(), a.token.as_str()), ("https://b.example", "admin", "tok2"));
+        db.upsert_peticiones_account(7, "https://b.example", "javi", "user", "tok3").expect("insert 7");
+        db.delete_web_user(7).expect("delete user");
+        assert!(db.get_peticiones_account(7).expect("get").is_none());
+        db.delete_peticiones_account(0).expect("delete");
+        assert!(db.get_peticiones_account(0).expect("get").is_none());
     }
 
     // ── watchlist QA (type-aware join, latest-season scope, profile migration) ──

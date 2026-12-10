@@ -8,6 +8,7 @@ mod omdb;
 mod parser;
 #[cfg(test)]
 mod perf_bench;
+mod peticiones;
 mod telegram;
 mod upload_notify;
 mod tmdb;
@@ -232,6 +233,14 @@ pub fn run() {
             commands::link_telegram_bot,
             commands::update_telegram_sub,
             commands::revoke_telegram_sub,
+            commands::test_peticiones_server,
+            commands::get_peticiones_status,
+            commands::connect_peticiones,
+            commands::disconnect_peticiones,
+            commands::list_peticiones,
+            commands::ask_peticion,
+            commands::unvote_peticion,
+            commands::set_peticion_status,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

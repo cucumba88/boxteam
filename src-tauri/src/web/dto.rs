@@ -261,3 +261,34 @@ pub struct TelegramChannelRequest {
 pub struct TestApiKeyRequest {
     pub api_key: String,
 }
+
+// ── Request server ("peticiones") ─────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct PeticionesTestRequest {
+    pub url: String,
+}
+
+#[derive(Deserialize)]
+pub struct PeticionesLoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeticionesListQuery {
+    pub filter: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeticionAskRequest {
+    pub media_type: String,
+    pub tmdb_id: i64,
+    pub season: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeticionStatusRequest {
+    pub status: String,
+    pub reason: Option<String>,
+}

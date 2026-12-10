@@ -180,6 +180,30 @@ export const WEB_ROUTES: Record<
     { notify_new_content: a.notifyNewContent, notify_downloads: a.notifyDownloads },
   ],
   revoke_telegram_sub: ["DELETE", "/notifications/subscription"],
+  // Request server (Settings → Peticiones, Peticiones tab)
+  test_peticiones_server: (a) => ["POST", "/peticiones/test", { url: a.url }],
+  get_peticiones_status: ["GET", "/peticiones/account"],
+  connect_peticiones: (a) => [
+    "POST",
+    "/peticiones/account",
+    { username: a.username, password: a.password },
+  ],
+  disconnect_peticiones: ["DELETE", "/peticiones/account"],
+  list_peticiones: (a) => [
+    "GET",
+    `/peticiones?filter=${encodeURIComponent(String(a.filter))}`,
+  ],
+  ask_peticion: (a) => [
+    "POST",
+    "/peticiones",
+    { media_type: a.mediaType, tmdb_id: a.tmdbId, season: a.season },
+  ],
+  unvote_peticion: (a) => ["DELETE", `/peticiones/${a.id}/vote`],
+  set_peticion_status: (a) => [
+    "POST",
+    `/peticiones/${a.id}/status`,
+    { status: a.status, reason: a.reason },
+  ],
   // Announcement channel (Settings → Avisos → Canal de anuncios)
   check_telegram_setup: (a) => [
     "POST",
