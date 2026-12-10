@@ -8,6 +8,7 @@ import {
 } from "../utils/techTags";
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronDown,
@@ -24,6 +25,8 @@ import { useIsMobile } from "../hooks/useIsMobile";
 import { PlexIcon, EmbyIcon } from "./ServerIcons";
 import type { DownloadItem } from "../hooks/useDownloads";
 import type { MediaItem } from "../hooks/useIndexing";
+import { localCopyOf, needsDownload, type DownloadOptions } from "../features/downloads/localCopy";
+import type { MediaBadge } from "../features/mediaServers/presence";
 import { useOverview } from "../hooks/useOverview";
 import {
   AppLanguage,
@@ -232,24 +235,14 @@ function groupEpisodesByRelease(episodes: MediaItem[]): ReleaseGroup[] {
   return groups.sort((a, b) => qualityRank(b) - qualityRank(a));
 }
 
-type BadgeMap = Record<
-  number,
-  {
-    downloaded?: boolean;
-    inEmby?: boolean;
-    plexInLibrary?: boolean;
-    embyInLibrary?: boolean;
-    cache?: string;
-    debug?: string;
-  }
->;
+type BadgeMap = Record<number, MediaBadge>;
 
 interface Props {
   show: MediaItem;
   allEpisodes: MediaItem[];
   language: AppLanguage;
   onClose: () => void;
-  onDownload: (item: MediaItem) => void;
+  onDownload: (item: MediaItem, options?: DownloadOptions) => void;
   onDownloadSeason: (episodes: MediaItem[]) => void;
   onFixMatch: (items: MediaItem[]) => void;
   watchlistedTmdbIds?: Set<number>;
@@ -393,17 +386,15 @@ export default function TVShowPage({
   /** Filter helper used by the per-group "Download" button to only enqueue
    *  episodes that aren't already done or in flight. */
   const filterDownloadable = (eps: MediaItem[]) =>
-    eps.filter((ep) => {
-      const dl = downloadMap.get(ep.ftp_path);
-      const active =
-        isDownloadPending(ep.ftp_path) ||
-        dl?.status === "queued" ||
-        dl?.status === "downloading";
-      const done =
-        dl?.status === "done" ||
-        downloadedBadgeMap[ep.id]?.downloaded === true;
-      return !active && !done;
-    });
+    eps.filter((ep) =>
+      needsDownload(
+        localCopyOf(
+          downloadMap.get(ep.ftp_path),
+          downloadedBadgeMap[ep.id],
+          isDownloadPending(ep.ftp_path),
+        ),
+      ),
+    );
 
   const tmdbUrl = show.tmdb_id
     ? `https://www.themoviedb.org/${show.tmdb_type === "movie" ? "movie" : "tv"}/${show.tmdb_id}`
@@ -1002,7 +993,7 @@ function ReleaseGroupBlock({
   defaultOpen: boolean;
   filterDownloadable: (eps: MediaItem[]) => MediaItem[];
   onDownloadGroup: (episodes: MediaItem[]) => void;
-  onDownload: (item: MediaItem) => void;
+  onDownload: (item: MediaItem, options?: DownloadOptions) => void;
   downloadMap: Map<string, DownloadItem>;
   isDownloadPending: (ftpPath: string) => boolean;
   downloadedBadgeMap: BadgeMap;
@@ -1395,7 +1386,7 @@ function EpisodeRow({
 }: {
   episode: MediaItem;
   language: AppLanguage;
-  onDownload: (item: MediaItem) => void;
+  onDownload: (item: MediaItem, options?: DownloadOptions) => void;
   downloadMap: Map<string, DownloadItem>;
   isDownloadPending: (ftpPath: string) => boolean;
   downloadedBadgeMap: BadgeMap;
@@ -1412,14 +1403,14 @@ function EpisodeRow({
       ? `${seasonPrefix}E${String(ep.episode).padStart(2, "0")}${ep.episodeEnd != null ? `-E${String(ep.episodeEnd).padStart(2, "0")}` : ""}`
       : "—";
 
-  const dl = downloadMap.get(episode.ftp_path);
-  const isActive =
-    isDownloadPending(episode.ftp_path) ||
-    dl?.status === "queued" ||
-    dl?.status === "downloading";
-  const isDone =
-    dl?.status === "done" ||
-    downloadedBadgeMap[episode.id]?.downloaded === true;
+  const copy = localCopyOf(
+    downloadMap.get(episode.ftp_path),
+    downloadedBadgeMap[episode.id],
+    isDownloadPending(episode.ftp_path),
+  );
+  const isActive = copy === "active";
+  const isDone = copy === "complete";
+  const isBroken = copy === "broken";
   const inPlex = downloadedBadgeMap[episode.id]?.plexInLibrary === true;
   const inEmby = downloadedBadgeMap[episode.id]?.embyInLibrary === true;
   const langs =
@@ -1506,6 +1497,11 @@ function EpisodeRow({
             color: "var(--color-text-muted)",
           }}
         >
+          {isBroken && (
+            <span style={{ color: "var(--color-warning)", fontWeight: 700 }}>
+              {t(language, "detail.brokenCopyShort")}
+            </span>
+          )}
           {episode.resolution && <span>{formatResolution(episode.resolution)}</span>}
           {episode.release_type && <span>{formatReleaseType(episode.release_type)}</span>}
           {(episode.codec || episode.video_encoder) && (
@@ -1527,26 +1523,32 @@ function EpisodeRow({
           )}
         </div>
       </div>
+      {/* A complete copy can be downloaded again (asks first); a broken one
+          (wrong size on disk) is offered as a plain download. */}
       <IconButton
-        icon={isDone ? Check : isActive ? Loader2 : Download}
+        icon={isDone ? Check : isActive ? Loader2 : isBroken ? AlertTriangle : Download}
         size="sm"
         variant={isDone || isActive ? "ghost" : "secondary"}
-        onClick={() => onDownload(episode)}
-        disabled={isActive || isDone}
+        onClick={() => onDownload(episode, isDone ? { replace: true } : undefined)}
+        disabled={isActive}
         className={isActive ? "ui-spin-icon" : undefined}
         style={
           isDone
             ? { color: "var(--color-success)", opacity: 1 }
             : isActive
               ? { color: "var(--color-warning)", opacity: 1 }
-              : undefined
+              : isBroken
+                ? { color: "var(--color-warning)" }
+                : undefined
         }
         label={
           isDone
-            ? t(language, "detail.alreadyDownloaded")
+            ? `${t(language, "detail.alreadyDownloaded")}. ${t(language, "detail.redownloadHint")}`
             : isActive
               ? t(language, "downloads.downloading")
-              : `${t(language, "detail.download")} ${epLabel}`
+              : isBroken
+                ? t(language, "detail.brokenCopyHint")
+                : `${t(language, "detail.download")} ${epLabel}`
         }
       />
     </div>

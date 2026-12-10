@@ -24,6 +24,11 @@ export interface ConfirmDialogProps {
   error?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
+  /**
+   * `danger` (default) for actions that remove something; `primary` for a
+   * safe action that still deserves a confirmation (e.g. download again).
+   */
+  tone?: "danger" | "primary";
 }
 
 /**
@@ -45,7 +50,9 @@ export default function ConfirmDialog({
   error,
   onConfirm,
   onCancel,
+  tone = "danger",
 }: ConfirmDialogProps) {
+  const accent = tone === "danger" ? "var(--color-danger)" : "var(--color-primary)";
   const titleId = useId();
   const descId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -96,7 +103,7 @@ export default function ConfirmDialog({
           maxWidth: 460,
           background: "var(--color-surface)",
           border:
-            "1px solid color-mix(in srgb, var(--color-danger) 45%, var(--color-border))",
+            `1px solid color-mix(in srgb, ${accent} 45%, var(--color-border))`,
           borderRadius: "var(--radius-lg)",
           boxShadow: "0 24px 64px rgba(0,0,0,0.5), 0 4px 12px rgba(0,0,0,0.3)",
           padding: 24,
@@ -114,13 +121,12 @@ export default function ConfirmDialog({
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              color: "var(--color-danger)",
-              background:
-                "color-mix(in srgb, var(--color-danger) 16%, transparent)",
+              color: accent,
+              background: `color-mix(in srgb, ${accent} 16%, transparent)`,
               flexShrink: 0,
             }}
           >
-            <AppIcon name="trash" size={18} strokeWidth={2.1} />
+            <AppIcon name={tone === "danger" ? "trash" : "refresh-cw"} size={18} strokeWidth={2.1} />
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2
@@ -235,7 +241,7 @@ export default function ConfirmDialog({
               padding: "9px 14px",
               borderRadius: "var(--radius-full)",
               border: "none",
-              background: "var(--color-danger)",
+              background: accent,
               color: "#fff",
               cursor: canConfirm ? "pointer" : "not-allowed",
               opacity: canConfirm ? (confirmHovered ? 0.88 : 1) : 0.45,

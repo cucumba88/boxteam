@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MediaItem } from "./useIndexing";
 import { call } from "../lib/transport";
+import type { DownloadOptions } from "../features/downloads/localCopy";
 
 type DownloadFeedbackDetail = {
   kind: "success" | "error";
@@ -64,7 +65,10 @@ export function useDownload() {
     };
   }, []);
 
-  const startDownload = async (item: MediaItem): Promise<number> => {
+  const startDownload = async (
+    item: MediaItem,
+    options?: DownloadOptions,
+  ): Promise<number> => {
     if (!markPending(item.ftp_path)) {
       return -1;
     }
@@ -76,6 +80,7 @@ export function useDownload() {
         ftpPath: item.ftp_path,
         filename: item.filename,
         mediaTitle: item.tmdb_title ?? item.title ?? undefined,
+        replaceExisting: options?.replace === true,
       });
       schedulePendingClear(item.ftp_path);
       window.dispatchEvent(new CustomEvent<DownloadFeedbackDetail>("download:feedback", {

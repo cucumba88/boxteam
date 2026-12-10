@@ -1,6 +1,7 @@
 import { audioLabel, hdrLabel } from "../utils/techTags";
 import React, { useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Clock,
   Download,
@@ -14,6 +15,8 @@ import { useIsMobile } from "../hooks/useIsMobile";
 import { PlexIcon, EmbyIcon } from "./ServerIcons";
 import type { DownloadItem } from "../hooks/useDownloads";
 import type { MediaItem } from "../hooks/useIndexing";
+import { localCopyOf, type DownloadOptions } from "../features/downloads/localCopy";
+import type { MediaBadge } from "../features/mediaServers/presence";
 import { useOverview } from "../hooks/useOverview";
 import FixMatchModal from "./FixMatchModal";
 import {
@@ -81,19 +84,9 @@ export default function DetailPanel({
   onUpdated?: (id: number, patch: Partial<MediaItem>) => void;
   downloadItem?: DownloadItem;
   downloadMap: Map<string, DownloadItem>;
-  downloadedBadgeMap: Record<
-    number,
-    {
-      downloaded?: boolean;
-      inEmby?: boolean;
-      plexInLibrary?: boolean;
-      embyInLibrary?: boolean;
-      cache?: string;
-      debug?: string;
-    }
-  >;
+  downloadedBadgeMap: Record<number, MediaBadge>;
   isDownloaded?: boolean;
-  onDownload: (item: MediaItem) => Promise<number>;
+  onDownload: (item: MediaItem, options?: DownloadOptions) => Promise<number>;
   isDownloadPending: (ftpPath: string) => boolean;
   onRetry?: (id: number) => void;
   onDevCheckInLibrary?: (item: MediaItem) => Promise<void>;
@@ -678,16 +671,19 @@ export default function DetailPanel({
                       const versionIsPending = isDownloadPending(
                         version.ftp_path,
                       );
-                      const versionIsActive =
-                        versionIsPending ||
-                        versionDownloadItem?.status === "queued" ||
-                        versionDownloadItem?.status === "downloading";
-                      const versionIsDownloaded =
-                        versionDownloadItem?.status === "done" ||
-                        downloadedBadgeMap[version.id]?.downloaded === true;
+                      const versionCopy = localCopyOf(
+                        versionDownloadItem,
+                        downloadedBadgeMap[version.id],
+                        versionIsPending,
+                      );
+                      const versionIsActive = versionCopy === "active";
+                      const versionIsDownloaded = versionCopy === "complete";
+                      const versionIsBroken = versionCopy === "broken";
                       const downloadLabel = versionIsDownloaded
                         ? t(language, "detail.alreadyDownloaded")
-                        : versionDownloadItem?.status === "downloading"
+                        : versionIsBroken
+                          ? t(language, "detail.brokenCopy")
+                          : versionDownloadItem?.status === "downloading"
                           ? t(language, "downloads.downloading")
                           : versionIsActive
                             ? t(language, "downloads.queued")
@@ -695,12 +691,19 @@ export default function DetailPanel({
 
                       return (
                         <button
-                          onClick={() => void onDownload(version)}
-                          disabled={versionIsActive || versionIsDownloaded}
+                          onClick={() =>
+                            void onDownload(
+                              version,
+                              versionIsDownloaded ? { replace: true } : undefined,
+                            )
+                          }
+                          disabled={versionIsActive}
                           title={
                             versionIsDownloaded
-                              ? t(language, "detail.alreadyDownloadedHint")
-                              : downloadLabel
+                              ? t(language, "detail.redownloadHint")
+                              : versionIsBroken
+                                ? t(language, "detail.brokenCopyHint")
+                                : downloadLabel
                           }
                           style={{
                             padding: "9px 12px",
@@ -708,22 +711,18 @@ export default function DetailPanel({
                             border: "none",
                             background: versionIsDownloaded
                               ? "color-mix(in srgb, var(--color-success) 18%, var(--color-surface) 82%)"
-                              : versionIsActive
+                              : versionIsActive || versionIsBroken
                                 ? "color-mix(in srgb, var(--color-warning) 26%, var(--color-surface) 74%)"
                                 : "color-mix(in srgb, var(--color-primary) 16%, transparent)",
                             color: versionIsDownloaded
                               ? "var(--color-success)"
-                              : versionIsActive
+                              : versionIsActive || versionIsBroken
                                 ? "var(--color-warning)"
                                 : "var(--color-primary)",
-                            cursor:
-                              versionIsActive || versionIsDownloaded
-                                ? "default"
-                                : "pointer",
+                            cursor: versionIsActive ? "default" : "pointer",
                             fontSize: 12,
                             fontWeight: 700,
-                            opacity:
-                              versionIsActive || versionIsDownloaded ? 0.8 : 1,
+                            opacity: versionIsActive ? 0.8 : 1,
                           }}
                         >
                           {downloadLabel}
@@ -931,6 +930,7 @@ export default function DetailPanel({
               item,
               downloadItem,
               isDownloaded,
+              localCopyOf(downloadItem, downloadedBadgeMap[item.id]) === "broken",
               isDownloadPending(item.ftp_path),
               onDownload,
               onRetry,
@@ -1022,8 +1022,9 @@ function renderDownloadButton(
   item: MediaItem,
   downloadItem: DownloadItem | undefined,
   isDownloaded: boolean,
+  isBroken: boolean,
   isPendingDownload: boolean,
-  onDownload: (item: MediaItem) => Promise<number>,
+  onDownload: (item: MediaItem, options?: DownloadOptions) => Promise<number>,
   onRetry: ((id: number) => void) | undefined,
   language: AppLanguage,
 ): React.ReactNode {
@@ -1119,13 +1120,13 @@ function renderDownloadButton(
   if (dlStatus === "done") {
     return (
       <button
-        disabled
-        title={t(language, "detail.alreadyDownloadedHint")}
+        onClick={() => void onDownload(item, { replace: true })}
+        title={t(language, "detail.redownloadHint")}
         style={{
           ...baseStyle,
           background: "var(--color-success)",
           color: "#fff",
-          cursor: "default",
+          cursor: "pointer",
         }}
       >
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
@@ -1141,11 +1142,36 @@ function renderDownloadButton(
     );
   }
 
+  if (isBroken) {
+    return (
+      <button
+        onClick={() => void onDownload(item)}
+        title={t(language, "detail.brokenCopyHint")}
+        style={{
+          ...baseStyle,
+          background: "var(--color-warning)",
+          color: "#fff",
+          cursor: "pointer",
+        }}
+      >
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <AlertTriangle
+            size={16}
+            strokeWidth={2.3}
+            aria-hidden="true"
+            style={{ display: "block" }}
+          />
+          {t(language, "detail.brokenCopy")}
+        </span>
+      </button>
+    );
+  }
+
   if (isDownloaded) {
     return (
       <button
-        disabled
-        title={t(language, "detail.alreadyDownloadedHint")}
+        onClick={() => void onDownload(item, { replace: true })}
+        title={t(language, "detail.redownloadHint")}
         style={{
           ...baseStyle,
           background:
@@ -1153,7 +1179,7 @@ function renderDownloadButton(
           color: "var(--color-success)",
           border:
             "1px solid color-mix(in srgb, var(--color-success) 36%, transparent)",
-          cursor: "default",
+          cursor: "pointer",
         }}
       >
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
