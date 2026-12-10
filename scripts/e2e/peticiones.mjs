@@ -38,6 +38,8 @@ const port = Number(args.port ?? 4424);
 const width = Number(args.width ?? 1440);
 const mobile = width < 768;
 const before = args.before === true;
+// --member: a normal user (no staff buttons) instead of an admin.
+const member = args.member === true;
 const dist = resolve(args.dist ?? "dist");
 const shots = typeof args.shots === "string" ? resolve(args.shots) : null;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -91,7 +93,7 @@ const STATIC = {
   "/api/settings/has-config": true,
   "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es", peticiones_url: "https://peticiones.example.invalid" },
   "/api/indexing/status": { running: false },
-  "/api/peticiones/account": { server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: before ? "user" : "admin" },
+  "/api/peticiones/account": { server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: before || member ? "user" : "admin" },
 };
 
 // PW_CHROME: a local Chromium-based browser when Playwright's own isn't installed.
@@ -144,7 +146,7 @@ const check = async (name, fn) => {
     console.log(`FAIL ${name}\n     ${e.message.split("\n")[0]}`);
   }
 };
-const suffix = mobile ? "-mobile" : "";
+const suffix = (member ? "-miembro" : "") + (mobile ? "-mobile" : "");
 const shot = async (name, opts = {}) => {
   if (shots) await page.screenshot({ path: join(shots, `${name}${suffix}.png`), ...opts });
 };
@@ -178,7 +180,12 @@ try {
   });
   await shot("02-antiguas");
 
-  await check("staff add a note", async () => {
+  if (member) {
+    await check("members get no note button", async () => {
+      assert.equal(await page.getByRole("button", { name: /nota/i }).count(), 0);
+    });
+  }
+  if (!member) await check("staff add a note", async () => {
     const card = page.locator("article.media-card", { hasText: "Oppenheimer" });
     await card.getByRole("button", { name: "Añadir nota" }).click();
     await card.getByLabel("Nota de la petición").fill("  Sale en Blu-ray el mes que viene ");
