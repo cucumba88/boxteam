@@ -1,0 +1,203 @@
+#!/usr/bin/env node
+// Peticiones tab in web mode against a mocked API (same harness as
+// redownload.mjs): order (votes / oldest / newest), rank, staff notes.
+//
+// Usage:
+//   npm run build
+//   node scripts/e2e/peticiones.mjs [--dist dist] [--port 4424] [--width 1440] [--shots <dir>] [--before]
+//
+// Playwright is not a project dependency: it is resolved from NODE_PATH or a
+// local install (playwright or playwright-core; PW_CHROME = browser binary). Exits non-zero if any check failed. `--before` only takes
+// screenshots (for a build without the feature).
+//
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { readFileSync, existsSync, mkdirSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
+import assert from "node:assert/strict";
+
+const require = createRequire(import.meta.url);
+const loadPw = () => {
+  for (const name of ["playwright", "playwright-core"]) {
+    try {
+      return require(name);
+    } catch {}
+  }
+  throw new Error("Playwright not found: install it or set NODE_PATH");
+};
+const { chromium } = loadPw();
+
+const argv = process.argv.slice(2);
+const args = Object.fromEntries(
+  argv.reduce((acc, cur, i, arr) => {
+    if (cur.startsWith("--")) acc.push([cur.slice(2), arr[i + 1]?.startsWith("--") ? true : arr[i + 1] ?? true]);
+    return acc;
+  }, []),
+);
+const port = Number(args.port ?? 4424);
+const width = Number(args.width ?? 1440);
+const mobile = width < 768;
+const before = args.before === true;
+const dist = resolve(args.dist ?? "dist");
+const shots = typeof args.shots === "string" ? resolve(args.shots) : null;
+if (shots) mkdirSync(shots, { recursive: true });
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64",
+);
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".json": "application/json" };
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url, "http://x");
+  let file = join(dist, url.pathname);
+  if (!file.startsWith(dist) || !existsSync(file) || url.pathname.endsWith("/")) file = join(dist, "index.html");
+  res.setHeader("Content-Type", MIME[extname(file)] ?? "text/html");
+  res.end(readFileSync(file));
+});
+await new Promise((r) => server.listen(port, r));
+
+
+// ── Mocked API ──────────────────────────────────────────────────────────
+const DAY = 86400;
+const t0 = Math.floor(Date.now() / 1000);
+const req = (id, media_type, title, year, season, status, by, daysAgo, votes, voted, extra = {}) => ({
+  id, media_type, tmdb_id: 1000 + id, season, title, year, poster_path: `/p${id}.jpg`, status,
+  reject_reason: null, created_by: by, created_at: t0 - daysAgo * DAY, updated_at: t0, votes, voted_by_me: voted,
+  admin_note: null, admin_note_at: null, uploaded_at: null, ...extra,
+});
+let requests = [
+  req(1, "movie", "Dune: Parte dos", 2024, null, "pending", "laura", 12, 3, true, { admin_note: "No hay versión en 4K todavía; la subimos en 1080p si nadie dice nada.", admin_note_at: t0 }),
+  req(2, "tv", "Juego de tronos", 2011, 4, "accepted", "javi", 30, 2, false, { admin_note: "Esperando al pack completo." }),
+  req(3, "movie", "Oppenheimer", 2023, null, "pending", "marta", 2, 1, false),
+  req(4, "tv", "La casa del dragón", 2022, 2, "pending", "laura", 5, 4, true),
+  req(5, "movie", "Del revés 2", 2024, null, "uploaded", "javi", 20, 1, true, { uploaded_at: t0 - 17 * DAY }),
+];
+const isOpen = (r) => r.status === "pending" || r.status === "accepted";
+const listFor = (filter, sort) => {
+  let rows = requests.filter((r) => (filter === "open" ? isOpen(r) : filter === "mine" ? r.voted_by_me : true));
+  const cmp = {
+    votes: (a, b) => b.votes - a.votes || a.created_at - b.created_at,
+    oldest: (a, b) => a.created_at - b.created_at,
+    newest: (a, b) => b.created_at - a.created_at,
+  }[sort ?? "votes"];
+  return rows.sort((a, b) => Number(!isOpen(a)) - Number(!isOpen(b)) || cmp(a, b));
+};
+const lists = [];
+const notes = [];
+const STATIC = {
+  "/api/server-info": { bootstrap_required: false, has_config: true },
+  "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
+  "/api/settings/has-config": true,
+  "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es", peticiones_url: "https://peticiones.example.invalid" },
+  "/api/indexing/status": { running: false },
+  "/api/peticiones/account": { server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: before ? "user" : "admin" },
+};
+
+// PW_CHROME: a local Chromium-based browser when Playwright's own isn't installed.
+const browser = await chromium.launch(process.env.PW_CHROME ? { executablePath: process.env.PW_CHROME } : {});
+const page = await browser.newPage({
+  viewport: { width, height: mobile ? 844 : 900 },
+  deviceScaleFactor: 2,
+  isMobile: mobile,
+  hasTouch: mobile,
+});
+const pageErrors = [];
+page.on("pageerror", (e) => pageErrors.push(e.message));
+await page.routeWebSocket(/\/api\/ws/, () => {});
+const posters = ["#5b4bd6", "#c8932a", "#3db07e", "#e05555", "#0ea5e9"];
+await page.route("**/image.tmdb.org/**", (route) => {
+  const n = Number(/p(\d+)\.jpg/.exec(route.request().url())?.[1] ?? 1);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="342" height="513"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${posters[(n - 1) % 5]}"/><stop offset="1" stop-color="#111"/></linearGradient></defs><rect width="342" height="513" fill="url(#g)"/></svg>`;
+  return route.fulfill({ body: svg, contentType: "image/svg+xml" });
+});
+await page.route(/\/api\//, (route) => {
+  const r = route.request();
+  const url = new URL(r.url());
+  const path = url.pathname;
+  const json = (body) => route.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
+  if (path === "/api/peticiones" && r.method() === "GET") {
+    lists.push(url.searchParams.get("sort"));
+    return json(listFor(url.searchParams.get("filter"), url.searchParams.get("sort")));
+  }
+  const m = /^\/api\/peticiones\/(\d+)\/note$/.exec(path);
+  if (m && r.method() === "POST") {
+    const id = Number(m[1]);
+    const note = (r.postDataJSON()?.note ?? "").trim();
+    notes.push({ id, note });
+    requests = requests.map((x) => (x.id === id ? { ...x, admin_note: note || null, admin_note_at: note ? t0 : null } : x));
+    return json(requests.find((x) => x.id === id));
+  }
+  return json(STATIC[path] ?? []);
+});
+page.setDefaultTimeout(5000);
+await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+
+let failed = false;
+const check = async (name, fn) => {
+  if (before) return;
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed = true;
+    console.log(`FAIL ${name}\n     ${e.message.split("\n")[0]}`);
+  }
+};
+const suffix = mobile ? "-mobile" : "";
+const shot = async (name, opts = {}) => {
+  if (shots) await page.screenshot({ path: join(shots, `${name}${suffix}.png`), ...opts });
+};
+const known = new Set(requests.map((r) => r.title));
+const titles = () =>
+  page.locator("article.media-card").evaluateAll(
+    (els, names) => els.map((e) => [...e.querySelectorAll("[title]")].map((n) => n.getAttribute("title")).find((t) => names.includes(t))),
+    [...known],
+  );
+
+try {
+  await page.goto(`http://localhost:${port}/peticiones`);
+  await page.getByText("Dune: Parte dos").first().waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(500);
+  await shot("01-votadas");
+
+  await check("most voted first, ranked", async () => {
+    assert.deepEqual(await titles(), ["La casa del dragón", "Dune: Parte dos", "Juego de tronos", "Oppenheimer"]);
+    await page.getByTitle("Puesto 1").first().waitFor();
+  });
+  await check("members see the staff note", async () => {
+    await page.getByText("No hay versión en 4K todavía", { exact: false }).first().waitFor();
+  });
+
+  await check("order: oldest, and it is remembered", async () => {
+    await page.getByLabel("Orden").selectOption("oldest");
+    await page.waitForTimeout(400);
+    assert.deepEqual(await titles(), ["Juego de tronos", "Dune: Parte dos", "La casa del dragón", "Oppenheimer"]);
+    assert.equal(lists.at(-1), "oldest");
+    assert.equal(await page.evaluate(() => localStorage.getItem("boxteam.peticiones.sort")), "oldest");
+  });
+  await shot("02-antiguas");
+
+  await check("staff add a note", async () => {
+    const card = page.locator("article.media-card", { hasText: "Oppenheimer" });
+    await card.getByRole("button", { name: "Añadir nota" }).click();
+    await card.getByLabel("Nota de la petición").fill("  Sale en Blu-ray el mes que viene ");
+    await shot("03-editar-nota");
+    await card.getByRole("button", { name: "Guardar nota" }).click();
+    await card.getByText("Sale en Blu-ray el mes que viene").waitFor();
+    assert.deepEqual(notes.at(-1), { id: 3, note: "Sale en Blu-ray el mes que viene" });
+  });
+  await page.waitForTimeout(300);
+  await shot("04-nota-guardada");
+} catch (e) {
+  failed = true;
+  console.log(`FAIL ${e.message.split("\n")[0]}`);
+} finally {
+  if (pageErrors.length) {
+    failed = true;
+    console.log(`page errors: ${pageErrors.join(" | ")}`);
+  }
+  await browser.close();
+  server.close();
+}
+process.exit(failed ? 1 : 0);

@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
   Settings as SettingsIcon,
+  StickyNote,
   ThumbsUp,
   Tv2,
   Upload,
@@ -20,7 +21,7 @@ import Button from "../../components/ui/Button";
 import IconButton from "../../components/ui/IconButton";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { pushToast } from "../../components/Toaster";
-import { formInputStandard } from "../../lib/formStyles";
+import { formInputStandard, selectChevron } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import {
   TransferBody,
@@ -38,7 +39,25 @@ import {
   type Peticion,
   type PeticionStatus,
   type PeticionesFilter,
+  type PeticionesSort,
 } from "./types";
+
+const SORT_KEY = "boxteam.peticiones.sort";
+const SORTS: { id: PeticionesSort; es: string; en: string }[] = [
+  { id: "votes", es: "Más votadas", en: "Most voted" },
+  { id: "oldest", es: "Más antiguas", en: "Oldest" },
+  { id: "newest", es: "Más recientes", en: "Newest" },
+];
+
+function savedSort(): PeticionesSort {
+  try {
+    const v = localStorage.getItem(SORT_KEY);
+    if (v === "votes" || v === "oldest" || v === "newest") return v;
+  } catch {
+    /* storage off */
+  }
+  return "votes";
+}
 
 const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
 
@@ -61,10 +80,21 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const connected = Boolean(account.status?.connected);
   const staff = connected && isStaffRole(account.status?.role);
   const [filter, setFilter] = useState<PeticionesFilter>("open");
-  const pet = usePeticiones(filter, connected);
+  const [sort, setSortState] = useState<PeticionesSort>(savedSort);
+  const setSort = (s: PeticionesSort) => {
+    setSortState(s);
+    try {
+      localStorage.setItem(SORT_KEY, s);
+    } catch {
+      /* storage off */
+    }
+  };
+  const pet = usePeticiones(filter, connected, sort);
   const [asking, setAsking] = useState(false);
   const [rejecting, setRejecting] = useState<number | null>(null);
   const [reason, setReason] = useState("");
+  const [noting, setNoting] = useState<number | null>(null);
+  const [note, setNote] = useState("");
   const [query, setQuery] = useState("");
 
   const onAsked = (result: AskResult) => {
@@ -115,6 +145,13 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
     );
   }
 
+  const saveNote = async (r: Peticion) => {
+    if (await pet.setNote(r, note)) {
+      setNoting(null);
+      pushToast({ kind: "success", title: note.trim() ? (es ? "Nota guardada" : "Note saved") : es ? "Nota quitada" : "Note removed", subject: r.title });
+    }
+  };
+
   const reject = async (r: Peticion) => {
     if (await pet.setStatus(r, "rejected", reason)) {
       setRejecting(null);
@@ -146,6 +183,29 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
         }
         right={
           <>
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value as PeticionesSort)}
+              aria-label={es ? "Orden" : "Order"}
+              title={es ? "Orden" : "Order"}
+              style={{
+                ...formInputStandard,
+                ...selectChevron,
+                width: "auto",
+                flex: "0 0 auto",
+                fontSize: 13,
+                height: 32,
+                padding: "0 30px 0 12px",
+                backgroundColor: "var(--color-surface-2)",
+                cursor: "pointer",
+              }}
+            >
+              {SORTS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {es ? s.es : s.en}
+                </option>
+              ))}
+            </select>
             <label
               style={{
                 position: "relative",
@@ -241,6 +301,8 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
               <PeticionCard
                 key={r.id}
                 r={r}
+                // Position in the open list (in the chosen order), not after filtering by text.
+                rank={filter === "open" ? pet.requests.indexOf(r) + 1 : null}
                 es={es}
                 staff={staff}
                 busy={pet.busyId === r.id}
@@ -255,6 +317,16 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
                 }}
                 onCancelReject={() => setRejecting(null)}
                 onReject={() => void reject(r)}
+                noting={noting === r.id}
+                note={note}
+                onNote={setNote}
+                onStartNote={() => {
+                  setNoting(r.id);
+                  setRejecting(null);
+                  setNote(r.admin_note ?? "");
+                }}
+                onCancelNote={() => setNoting(null)}
+                onSaveNote={() => void saveNote(r)}
               />
             ))}
           </div>
@@ -276,6 +348,8 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
 
 interface PeticionCardProps {
   r: Peticion;
+  /** 1-based position in the open list, or null. */
+  rank: number | null;
   es: boolean;
   staff: boolean;
   busy: boolean;
@@ -287,6 +361,12 @@ interface PeticionCardProps {
   onStartReject: () => void;
   onCancelReject: () => void;
   onReject: () => void;
+  noting: boolean;
+  note: string;
+  onNote: (v: string) => void;
+  onStartNote: () => void;
+  onCancelNote: () => void;
+  onSaveNote: () => void;
 }
 
 const pill: CSSProperties = {
@@ -316,6 +396,7 @@ const STATUS_BG: Record<PeticionStatus, string> = {
 
 function PeticionCard({
   r,
+  rank,
   es,
   staff,
   busy,
@@ -327,6 +408,12 @@ function PeticionCard({
   onStartReject,
   onCancelReject,
   onReject,
+  noting,
+  note,
+  onNote,
+  onStartNote,
+  onCancelNote,
+  onSaveNote,
 }: PeticionCardProps) {
   const meta = STATUS_META[r.status];
   const StatusIcon = meta.icon;
@@ -485,6 +572,14 @@ function PeticionCard({
             overflowWrap: "anywhere",
           }}
         >
+          {rank != null && rank > 0 && (
+            <span
+              title={es ? `Puesto ${rank}` : `Rank ${rank}`}
+              style={{ color: "var(--color-primary)", fontVariantNumeric: "tabular-nums", marginRight: 5 }}
+            >
+              #{rank}
+            </span>
+          )}
           {r.title}
         </div>
         <div
@@ -517,6 +612,34 @@ function PeticionCard({
             {r.reject_reason}
           </div>
         )}
+        {r.admin_note && (
+          <div
+            title={r.admin_note}
+            style={{
+              marginTop: 4,
+              padding: "5px 8px",
+              borderRadius: "var(--radius)",
+              fontSize: 12,
+              lineHeight: 1.35,
+              color: "var(--color-text)",
+              background: "color-mix(in srgb, var(--color-warning) 10%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--color-warning) 30%, transparent)",
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              WebkitLineClamp: 3,
+              overflow: "hidden",
+              overflowWrap: "anywhere",
+            }}
+          >
+            <StickyNote
+              size={11}
+              strokeWidth={2.4}
+              aria-label={es ? "Nota" : "Note"}
+              style={{ color: "var(--color-warning)", marginRight: 5, verticalAlign: "-1px" }}
+            />
+            {r.admin_note}
+          </div>
+        )}
       </div>
 
       <ConfirmDialog
@@ -537,7 +660,33 @@ function PeticionCard({
       />
 
       {staff &&
-        (rejecting ? (
+        (noting ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <textarea
+              autoFocus
+              value={note}
+              maxLength={300}
+              rows={3}
+              onChange={(e) => onNote(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  onSaveNote();
+                }
+                if (e.key === "Escape") onCancelNote();
+              }}
+              placeholder={es ? "Nota para todos (vacía = quitar)" : "Note for everyone (empty = remove)"}
+              aria-label={es ? "Nota de la petición" : "Request note"}
+              style={{ ...formInputStandard, width: "100%", boxSizing: "border-box", fontSize: 13, resize: "vertical", fontFamily: "inherit" }}
+            />
+            <div style={{ display: "flex", gap: 6 }}>
+              <Button size="sm" variant="primary" disabled={busy} onClick={onSaveNote} style={{ flex: 1 }}>
+                {es ? "Guardar nota" : "Save note"}
+              </Button>
+              <IconButton size="sm" variant="ghost" icon={X} label={es ? "Cancelar" : "Cancel"} onClick={onCancelNote} />
+            </div>
+          </div>
+        ) : rejecting ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <input
               autoFocus
@@ -577,6 +726,14 @@ function PeticionCard({
             {!open && (
               <IconButton size="sm" variant="ghost" icon={RotateCcw} label={es ? "Reabrir" : "Reopen"} disabled={busy} onClick={() => onStatus("pending")} />
             )}
+            <IconButton
+              size="sm"
+              variant="ghost"
+              icon={StickyNote}
+              label={r.admin_note ? (es ? "Editar nota" : "Edit note") : es ? "Añadir nota" : "Add note"}
+              disabled={busy}
+              onClick={onStartNote}
+            />
           </div>
         ))}
     </article>

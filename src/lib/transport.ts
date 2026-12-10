@@ -192,7 +192,7 @@ export const WEB_ROUTES: Record<
   disconnect_peticiones: ["DELETE", "/peticiones/account"],
   list_peticiones: (a) => [
     "GET",
-    `/peticiones?filter=${encodeURIComponent(String(a.filter))}`,
+    `/peticiones?filter=${encodeURIComponent(String(a.filter))}&sort=${encodeURIComponent(String(a.sort ?? "votes"))}`,
   ],
   ask_peticion: (a) => [
     "POST",
@@ -205,6 +205,7 @@ export const WEB_ROUTES: Record<
     `/peticiones/${a.id}/status`,
     { status: a.status, reason: a.reason },
   ],
+  set_peticion_note: (a) => ["POST", `/peticiones/${a.id}/note`, { note: a.note }],
   // Announcement channel (Settings → Avisos → Canal de anuncios)
   check_telegram_setup: (a) => [
     "POST",

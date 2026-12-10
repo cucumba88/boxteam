@@ -37,6 +37,14 @@ pub struct Peticion {
     pub updated_at: i64,
     pub votes: i64,
     pub voted_by_me: bool,
+    /// Staff note everyone sees (servers before notes don't send it).
+    #[serde(default)]
+    pub admin_note: Option<String>,
+    #[serde(default)]
+    pub admin_note_at: Option<i64>,
+    /// When it was marked uploaded (only while "uploaded").
+    #[serde(default)]
+    pub uploaded_at: Option<i64>,
 }
 
 /// What the account section in Settings shows.
@@ -318,12 +326,17 @@ async fn with_session<T: DeserializeOwned>(
     }
 }
 
-pub async fn list(db: &Db, user_id: i64, filter: &str) -> Result<Vec<Peticion>, PetError> {
+/// `sort`: "votes" (most voted, ties to the oldest), "oldest" or "newest".
+pub async fn list(db: &Db, user_id: i64, filter: &str, sort: &str) -> Result<Vec<Peticion>, PetError> {
     if !matches!(filter, "open" | "all" | "mine") {
         return Err(PetError::Invalid("Filtro no válido.".to_string()));
     }
+    if !matches!(sort, "votes" | "oldest" | "newest") {
+        return Err(PetError::Invalid("Orden no válido.".to_string()));
+    }
+    // Servers before ordering ignore `sort` and answer by votes.
     let list: RequestList = required(
-        with_session(db, user_id, Method::GET, &format!("/api/requests?filter={filter}"), None).await?,
+        with_session(db, user_id, Method::GET, &format!("/api/requests?filter={filter}&sort={sort}"), None).await?,
     )?;
     Ok(list.requests)
 }
@@ -387,9 +400,162 @@ pub async fn set_status(
     required(with_session(db, user_id, Method::POST, &format!("/api/requests/{request_id}/status"), Some(body)).await?)
 }
 
+/// Staff only: sets the note everyone sees on a request; empty clears it.
+pub async fn set_note(db: &Db, user_id: i64, request_id: i64, note: &str) -> Result<Peticion, PetError> {
+    if request_id <= 0 {
+        return Err(PetError::Invalid("Petición no válida.".to_string()));
+    }
+    let note: String = note.trim().chars().take(300).collect();
+    let body = serde_json::json!({ "note": note });
+    required(with_session(db, user_id, Method::POST, &format!("/api/requests/{request_id}/note"), Some(body)).await?)
+}
+
+// ── Library sync ─────────────────────────────────────────────────────────────
+
+/// What the library holds, by TMDB id, for the request server.
+#[derive(Debug, Default, Serialize, PartialEq)]
+pub struct LibraryReport {
+    pub movies: Vec<i64>,
+    pub tv: Vec<LibrarySeason>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct LibrarySeason {
+    pub tmdb_id: i64,
+    pub season: i64,
+    pub episodes: Vec<i64>,
+}
+
+/// One library row: (ftp_path, filename, stored tmdb_id, stored imdb_id,
+/// stored tmdb_type, season, episode, episode_end).
+pub type TaggedRow = (String, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<i64>);
+
+/// Builds the report from rows whose name carries an id tag. Only ids the
+/// file names itself count, never title-search matches:
+/// - "{tmdb-N}": N, as a film or a series by the stored TMDB type (or, before
+///   metadata ran, by whether the file has a season);
+/// - "{imdb-tt…}": the TMDB id stored for it, when the stored IMDb id agrees.
+pub fn library_report(rows: &[TaggedRow]) -> LibraryReport {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut movies = BTreeSet::new();
+    let mut seasons: BTreeMap<(i64, i64), BTreeSet<i64>> = BTreeMap::new();
+    for (path, filename, stored_tmdb, stored_imdb, tmdb_type, season, episode, episode_end) in rows {
+        let parsed = crate::parser::parse_media_path(path, filename);
+        let id = match (parsed.tmdb_id, parsed.imdb_id.as_deref()) {
+            (Some(id), _) => Some(id),
+            (None, Some(imdb)) if stored_imdb.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(imdb)) => *stored_tmdb,
+            _ => None,
+        };
+        let Some(id) = id.filter(|&i| i > 0) else { continue };
+        // The stored type only describes this id when the stored match is it.
+        let kind = match (tmdb_type.as_deref(), *stored_tmdb == Some(id)) {
+            (Some(t @ ("movie" | "tv")), true) => t,
+            _ if season.is_some() || parsed.season.is_some() => "tv",
+            _ => "movie",
+        };
+        if kind == "movie" {
+            movies.insert(id);
+            continue;
+        }
+        let Some(s) = season.or(parsed.season.map(i64::from)) else { continue };
+        let first = episode.or(parsed.episode.map(i64::from));
+        let last = episode_end.or(parsed.episode_end.map(i64::from)).or(first);
+        let entry = seasons.entry((id, s)).or_default();
+        if let (Some(a), Some(b)) = (first, last) {
+            if a <= b && b - a < 100 {
+                entry.extend(a..=b);
+            }
+        }
+    }
+    LibraryReport {
+        movies: movies.into_iter().collect(),
+        tv: seasons
+            .into_iter()
+            .map(|((tmdb_id, season), eps)| LibrarySeason { tmdb_id, season, episodes: eps.into_iter().collect() })
+            .collect(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SyncResult {
+    #[serde(default)]
+    marked: Vec<Peticion>,
+}
+
+/// After an index pass: tells the request server what the library has, so
+/// open requests for those titles close on their own (and the bot tells
+/// whoever asked). Needs a staff account (admin/owner) linked on this
+/// install; without one it does nothing. Errors are only logged.
+pub async fn sync_library(db: &Db) {
+    let Ok(url) = server_url(db) else { return };
+    let staff = match db.staff_peticiones_accounts(&url) {
+        Ok(s) => s,
+        Err(e) => return eprintln!("[peticiones] library sync: {e}"),
+    };
+    let Some((user_id, _)) = staff.into_iter().next() else { return };
+    let rows = match db.tagged_library_rows() {
+        Ok(r) => r,
+        Err(e) => return eprintln!("[peticiones] library sync: {e}"),
+    };
+    let report = library_report(&rows);
+    if report.movies.is_empty() && report.tv.is_empty() {
+        return;
+    }
+    let body = match serde_json::to_value(&report) {
+        Ok(b) => b,
+        Err(e) => return eprintln!("[peticiones] library sync: {e}"),
+    };
+    match with_session::<SyncResult>(db, user_id, Method::POST, "/api/library/sync", Some(body)).await {
+        Ok(Some(r)) if !r.marked.is_empty() => {
+            let titles: Vec<&str> = r.marked.iter().map(|p| p.title.as_str()).collect();
+            println!("[peticiones] library sync: {} marked uploaded ({})", titles.len(), titles.join(", "));
+        }
+        Ok(_) => println!(
+            "[peticiones] library sync: nothing new ({} films, {} seasons reported)",
+            report.movies.len(),
+            report.tv.len()
+        ),
+        Err(e) => eprintln!("[peticiones] library sync: {}", e.message()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row(path: &str, tmdb: Option<i64>, imdb: Option<&str>, kind: Option<&str>, s: Option<i64>, e: Option<i64>, e2: Option<i64>) -> TaggedRow {
+        let filename = path.rsplit('/').next().unwrap_or(path).to_string();
+        (path.to_string(), filename, tmdb, imdb.map(String::from), kind.map(String::from), s, e, e2)
+    }
+
+    #[test]
+    fn report_uses_only_tagged_ids() {
+        let rows = vec![
+            row("/Peliculas/Dune (2021) {tmdb-438631}.mkv", Some(438631), None, Some("movie"), None, None, None),
+            // Tag disagrees with an old stored match: the tag wins, typed by season.
+            row("/Peliculas/Her (2013) {tmdb-152601}.mkv", Some(1), None, Some("tv"), None, None, None),
+            row("/Series/Show/Show S01E01 {tmdb-1399}.mkv", Some(1399), None, Some("tv"), Some(1), Some(1), None),
+            row("/Series/Show/Show S01E02-E03 {tmdb-1399}.mkv", Some(1399), None, Some("tv"), Some(1), Some(2), Some(3)),
+            row("/Series/Show/Show S02E01 {tmdb-1399}.mkv", Some(1399), None, Some("tv"), Some(2), Some(1), None),
+            // IMDb tag: counts with the TMDB id stored for it.
+            row("/Peliculas/Arrival (2016) {imdb-tt2543164}.mkv", Some(329865), Some("tt2543164"), Some("movie"), None, None, None),
+            // IMDb tag whose stored match is another title: skipped.
+            row("/Peliculas/X (2016) {imdb-tt0000001}.mkv", Some(5), Some("tt9999999"), Some("movie"), None, None, None),
+            // "tmdb" in the path but no tag.
+            row("/Peliculas/tmdb fans (2020).mkv", Some(77), None, Some("movie"), None, None, None),
+        ];
+        let r = library_report(&rows);
+        assert_eq!(r.movies, vec![152601, 329865, 438631]);
+        assert_eq!(
+            r.tv,
+            vec![
+                LibrarySeason { tmdb_id: 1399, season: 1, episodes: vec![1, 2, 3] },
+                LibrarySeason { tmdb_id: 1399, season: 2, episodes: vec![1] },
+            ]
+        );
+        let json = serde_json::to_value(&r).expect("json");
+        assert_eq!(json["tv"][0]["episodes"], serde_json::json!([1, 2, 3]));
+    }
 
     #[test]
     fn urls_are_checked_and_trimmed() {

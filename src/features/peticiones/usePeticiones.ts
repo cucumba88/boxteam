@@ -9,6 +9,7 @@ import {
   type Peticion,
   type PeticionStatus,
   type PeticionesFilter,
+  type PeticionesSort,
 } from "./types";
 
 
@@ -35,12 +36,18 @@ export interface UsePeticionesReturn {
   vote: (r: Peticion) => Promise<void>;
   unvote: (r: Peticion) => Promise<void>;
   setStatus: (r: Peticion, status: PeticionStatus, reason?: string) => Promise<boolean>;
+  /** Staff: sets (or with "" clears) the note everyone sees. */
+  setNote: (r: Peticion, note: string) => Promise<boolean>;
   search: (query: string, mediaType: "movie" | "tv") => Promise<TmdbSearchResult[]>;
   seasons: (tmdbId: number) => Promise<TmdbSeason[]>;
 }
 
-/** Requests of the linked server, for one filter. */
-export function usePeticiones(filter: PeticionesFilter, enabled: boolean): UsePeticionesReturn {
+/** Requests of the linked server, for one filter and order. */
+export function usePeticiones(
+  filter: PeticionesFilter,
+  enabled: boolean,
+  sort: PeticionesSort = "votes",
+): UsePeticionesReturn {
   const [requests, setRequests] = useState<Peticion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -64,7 +71,7 @@ export function usePeticiones(filter: PeticionesFilter, enabled: boolean): UsePe
     const id = ++latest.current;
     setLoading(true);
     try {
-      const list = await call<Peticion[]>("list_peticiones", { filter });
+      const list = await call<Peticion[]>("list_peticiones", { filter, sort });
       if (id !== latest.current) return;
       setRequests(list);
       setError("");
@@ -73,7 +80,7 @@ export function usePeticiones(filter: PeticionesFilter, enabled: boolean): UsePe
     } finally {
       if (id === latest.current) setLoading(false);
     }
-  }, [enabled, filter, fail]);
+  }, [enabled, filter, sort, fail]);
 
   useEffect(() => {
     void refresh();
@@ -178,6 +185,23 @@ export function usePeticiones(filter: PeticionesFilter, enabled: boolean): UsePe
     [replace, fail],
   );
 
+  const setNote = useCallback(
+    async (r: Peticion, note: string) => {
+      setBusyId(r.id);
+      try {
+        const updated = await call<Peticion>("set_peticion_note", { id: r.id, note });
+        replace(updated);
+        return true;
+      } catch (e) {
+        fail(e);
+        return false;
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [replace, fail],
+  );
+
   const search = useCallback(
     (query: string, mediaType: "movie" | "tv") =>
       call<TmdbSearchResult[]>("search_tmdb", { query, mediaType }),
@@ -189,5 +213,5 @@ export function usePeticiones(filter: PeticionesFilter, enabled: boolean): UsePe
     [],
   );
 
-  return { requests, loading, error, busyId, refresh, ask, vote, unvote, setStatus, search, seasons };
+  return { requests, loading, error, busyId, refresh, ask, vote, unvote, setStatus, setNote, search, seasons };
 }

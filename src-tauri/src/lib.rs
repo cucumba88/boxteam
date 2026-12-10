@@ -241,6 +241,7 @@ pub fn run() {
             commands::ask_peticion,
             commands::unvote_peticion,
             commands::set_peticion_status,
+            commands::set_peticion_note,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

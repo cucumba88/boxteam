@@ -3681,6 +3681,55 @@ impl Db {
         Ok(())
     }
 
+    /// Linked accounts with staff rights (admin/owner) on `server_url`, as
+    /// (BoxTeam user id, account). The library sync reports with one of them.
+    pub fn staff_peticiones_accounts(&self, server_url: &str) -> Result<Vec<(i64, PeticionesAccount)>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT user_id, server_url, username, role, token FROM peticiones_accounts
+                 WHERE server_url = ?1 AND role IN ('owner','admin')
+                 ORDER BY CASE role WHEN 'owner' THEN 0 ELSE 1 END, user_id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![server_url], |row| {
+                Ok((
+                    row.get(0)?,
+                    PeticionesAccount {
+                        server_url: row.get(1)?,
+                        username: row.get(2)?,
+                        role: row.get(3)?,
+                        token: row.get(4)?,
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    /// Library rows whose path names a "{tmdb-…}" / "{imdb-…}" tag, for the
+    /// request-server sync: (ftp_path, filename, tmdb_id, imdb_id, tmdb_type,
+    /// season, episode, episode_end).
+    #[allow(clippy::type_complexity)]
+    pub fn tagged_library_rows(
+        &self,
+    ) -> Result<Vec<(String, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<i64>)>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT ftp_path, filename, tmdb_id, imdb_id, tmdb_type, season, episode, episode_end
+                 FROM media_items WHERE ftp_path LIKE '%tmdb%' OR ftp_path LIKE '%imdb%'",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
     pub fn delete_peticiones_account(&self, user_id: i64) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM peticiones_accounts WHERE user_id = ?1", params![user_id])

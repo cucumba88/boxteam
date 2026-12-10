@@ -1710,14 +1710,25 @@ pub async fn disconnect_peticiones_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// GET /peticiones?filter=open|all|mine
+/// GET /peticiones?filter=open|all|mine&sort=votes|oldest|newest
 pub async fn list_peticiones_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
     axum::extract::Query(q): axum::extract::Query<PeticionesListQuery>,
 ) -> ApiResult<Json<Vec<crate::peticiones::Peticion>>> {
     let filter = q.filter.unwrap_or_else(|| "open".to_string());
-    crate::peticiones::list(&state.db, user.id, &filter).await.map(Json).map_err(pet_error)
+    let sort = q.sort.unwrap_or_else(|| "votes".to_string());
+    crate::peticiones::list(&state.db, user.id, &filter, &sort).await.map(Json).map_err(pet_error)
+}
+
+/// POST /peticiones/{id}/note — staff note everyone sees; empty clears it.
+pub async fn set_peticion_note_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<PeticionNoteRequest>,
+) -> ApiResult<Json<crate::peticiones::Peticion>> {
+    crate::peticiones::set_note(&state.db, user.id, id, &body.note).await.map(Json).map_err(pet_error)
 }
 
 /// POST /peticiones — asks for a title, or votes for it when it's already asked.

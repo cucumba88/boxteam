@@ -17,6 +17,11 @@ export interface Peticion {
   updated_at: number;
   votes: number;
   voted_by_me: boolean;
+  /** Staff note everyone sees ("no hay versión en 4K todavía"). */
+  admin_note?: string | null;
+  admin_note_at?: number | null;
+  /** Unix seconds it was marked uploaded (only while uploaded). */
+  uploaded_at?: number | null;
 }
 
 /** The caller's link to the request server (Settings → Peticiones). */
@@ -34,6 +39,9 @@ export interface AskResult {
 }
 
 export type PeticionesFilter = "open" | "mine" | "all";
+
+/** votes = most voted (ties to the oldest), oldest = waiting longest, newest. */
+export type PeticionesSort = "votes" | "oldest" | "newest";
 
 /** Admin and owner manage requests (accept, uploaded, reject, reopen). */
 export function isStaffRole(role: string | null | undefined): boolean {

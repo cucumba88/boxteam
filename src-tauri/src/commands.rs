@@ -2198,9 +2198,13 @@ pub async fn start_indexing_internal(
     window: Option<tauri::WebviewWindow>,
     queue: Option<crate::downloads::SharedQueue>,
 ) -> Result<(), String> {
-    let result = run_index_pass(db, window, queue).await;
+    let result = run_index_pass(db.clone(), window, queue).await;
     match &result {
-        Ok(()) => println!("[index] Index pass finished"),
+        Ok(()) => {
+            println!("[index] Index pass finished");
+            // Requests for titles that are now in the library close on their own.
+            tokio::spawn(async move { crate::peticiones::sync_library(&db).await });
+        }
         Err(e) => eprintln!("[index] Index pass failed: {e}"),
     }
     result
@@ -5637,8 +5641,19 @@ pub async fn disconnect_peticiones(state: tauri::State<'_, crate::db::Db>) -> Re
 pub async fn list_peticiones(
     state: tauri::State<'_, crate::db::Db>,
     filter: String,
+    sort: Option<String>,
 ) -> Result<Vec<crate::peticiones::Peticion>, String> {
-    crate::peticiones::list(&state, 0, &filter).await.map_err(String::from)
+    let sort = sort.unwrap_or_else(|| "votes".to_string());
+    crate::peticiones::list(&state, 0, &filter, &sort).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn set_peticion_note(
+    state: tauri::State<'_, crate::db::Db>,
+    id: i64,
+    note: String,
+) -> Result<crate::peticiones::Peticion, String> {
+    crate::peticiones::set_note(&state, 0, id, &note).await.map_err(String::from)
 }
 
 #[tauri::command]
