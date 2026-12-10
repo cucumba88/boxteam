@@ -163,7 +163,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={es ? "Filtrar por título o persona" : "Filter by title or person"}
+                placeholder={es ? "Filtrar peticiones" : "Filter requests"}
                 aria-label={es ? "Filtrar peticiones" : "Filter requests"}
                 style={{ ...formInputStandard, width: "100%", boxSizing: "border-box", paddingLeft: 30, fontSize: 13, height: 32 }}
               />
