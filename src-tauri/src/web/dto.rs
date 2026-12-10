@@ -281,6 +281,7 @@ pub struct PeticionesLoginRequest {
 #[derive(Debug, Deserialize)]
 pub struct PeticionesListQuery {
     pub filter: Option<String>,
+    pub sort: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -294,4 +295,10 @@ pub struct PeticionAskRequest {
 pub struct PeticionStatusRequest {
     pub status: String,
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeticionNoteRequest {
+    #[serde(default)]
+    pub note: String,
 }
