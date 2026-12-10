@@ -1,20 +1,23 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import {
   Check,
   CircleCheck,
+  Clapperboard,
   Clock,
   Inbox,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings as SettingsIcon,
   ThumbsUp,
+  Tv2,
   Upload,
   X,
   type LucideIcon,
 } from "lucide-react";
 import Button from "../../components/ui/Button";
-import StatusBadge, { type BadgeTone } from "../../components/ui/StatusBadge";
+import IconButton from "../../components/ui/IconButton";
 import { pushToast } from "../../components/Toaster";
 import { formInputStandard } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
@@ -36,7 +39,7 @@ import {
   type PeticionesFilter,
 } from "./types";
 
-const TMDB_IMG = "https://image.tmdb.org/t/p/w154";
+const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
 
 interface PeticionesTabProps {
   language: AppLanguage;
@@ -44,11 +47,11 @@ interface PeticionesTabProps {
   onOpenSettings: () => void;
 }
 
-const STATUS_META: Record<PeticionStatus, { tone: BadgeTone; icon: LucideIcon; es: string; en: string }> = {
-  pending: { tone: "neutral", icon: Clock, es: "Pendiente", en: "Pending" },
-  accepted: { tone: "primary", icon: Check, es: "Aceptada", en: "Accepted" },
-  uploaded: { tone: "success", icon: CircleCheck, es: "Subida", en: "Uploaded" },
-  rejected: { tone: "danger", icon: X, es: "Rechazada", en: "Rejected" },
+const STATUS_META: Record<PeticionStatus, { icon: LucideIcon; es: string; en: string }> = {
+  pending: { icon: Clock, es: "Pendiente", en: "Pending" },
+  accepted: { icon: Check, es: "Aceptada", en: "Accepted" },
+  uploaded: { icon: CircleCheck, es: "Subida", en: "Uploaded" },
+  rejected: { icon: X, es: "Rechazada", en: "Rejected" },
 };
 
 export default function PeticionesTab({ language, onOpenSettings }: PeticionesTabProps) {
@@ -61,6 +64,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const [asking, setAsking] = useState(false);
   const [rejecting, setRejecting] = useState<number | null>(null);
   const [reason, setReason] = useState("");
+  const [query, setQuery] = useState("");
 
   const onAsked = (result: AskResult) => {
     const title = result.request.title;
@@ -73,7 +77,14 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
     pushToast({ kind: result.outcome === "already_voted" ? "info" : "success", title: text, subject: title });
   };
 
-  const counts = useMemo(() => pet.requests.length, [pet.requests]);
+  const shown = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    if (!q) return pet.requests;
+    return pet.requests.filter(
+      (r) => r.title.toLocaleLowerCase().includes(q) || r.created_by.toLocaleLowerCase().includes(q),
+    );
+  }, [pet.requests, query]);
+  const counts = pet.requests.length;
 
   if (account.loading) return null;
 
@@ -134,6 +145,29 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
         }
         right={
           <>
+            <label
+              style={{
+                position: "relative",
+                display: "inline-flex",
+                alignItems: "center",
+                flex: "1 1 160px",
+                maxWidth: 260,
+              }}
+            >
+              <Search
+                size={14}
+                aria-hidden="true"
+                style={{ position: "absolute", left: 10, color: "var(--color-text-muted)", pointerEvents: "none" }}
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={es ? "Filtrar por título o persona" : "Filter by title or person"}
+                aria-label={es ? "Filtrar peticiones" : "Filter requests"}
+                style={{ ...formInputStandard, width: "100%", boxSizing: "border-box", paddingLeft: 30, fontSize: 13, height: 32 }}
+              />
+            </label>
             <Button
               size="sm"
               variant="ghost"
@@ -164,7 +198,18 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
             {pet.error}
           </div>
         )}
-        {!pet.loading && pet.requests.length === 0 && !pet.error ? (
+        {!pet.loading && pet.requests.length > 0 && shown.length === 0 ? (
+          <TransferEmpty
+            icon={Search}
+            title={es ? "Nada coincide con el filtro" : "Nothing matches the filter"}
+            body={es ? "Prueba con otro título o pídelo tú." : "Try another title or request it yourself."}
+            action={
+              <Button variant="primary" icon={Plus} onClick={() => setAsking(true)}>
+                {es ? "Pedir un título" : "Request a title"}
+              </Button>
+            }
+          />
+        ) : !pet.loading && pet.requests.length === 0 && !pet.error ? (
           <TransferEmpty
             icon={Inbox}
             title={
@@ -187,11 +232,11 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 330px), 1fr))",
-              gap: 12,
+              gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
+              gap: "20px 14px",
             }}
           >
-            {pet.requests.map((r) => (
+            {shown.map((r) => (
               <PeticionCard
                 key={r.id}
                 r={r}
@@ -243,6 +288,31 @@ interface PeticionCardProps {
   onReject: () => void;
 }
 
+const pill: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 4,
+  minHeight: 22,
+  padding: "0.16rem 0.5rem",
+  borderRadius: 999,
+  border: "1px solid color-mix(in srgb, white 16%, transparent)",
+  color: "#fff",
+  fontSize: 11,
+  fontWeight: 800,
+  lineHeight: 1,
+  whiteSpace: "nowrap",
+  boxShadow: "0 2px 8px color-mix(in srgb, black 40%, transparent)",
+  backdropFilter: "blur(6px)",
+  WebkitBackdropFilter: "blur(6px)",
+};
+
+const STATUS_BG: Record<PeticionStatus, string> = {
+  pending: "color-mix(in srgb, black 72%, transparent)",
+  accepted: "color-mix(in srgb, var(--color-primary) 85%, black 10%)",
+  uploaded: "color-mix(in srgb, var(--color-success) 80%, black 12%)",
+  rejected: "color-mix(in srgb, var(--color-danger) 80%, black 12%)",
+};
+
 function PeticionCard({
   r,
   es,
@@ -258,77 +328,186 @@ function PeticionCard({
   onReject,
 }: PeticionCardProps) {
   const meta = STATUS_META[r.status];
+  const StatusIcon = meta.icon;
   const open = isOpen(r.status);
-  const kind =
-    r.media_type === "tv"
-      ? `${es ? "Serie" : "Series"} · ${r.season === 0 ? (es ? "Especiales" : "Specials") : `${es ? "Temporada" : "Season"} ${r.season}`}`
-      : es ? "Película" : "Movie";
+  const seasonCode =
+    r.media_type === "tv" && r.season != null
+      ? r.season === 0
+        ? es ? "Especiales" : "Specials"
+        : `${es ? "T" : "S"}${String(r.season).padStart(2, "0")}`
+      : null;
   const date = new Date(r.created_at * 1000).toLocaleDateString(es ? "es-ES" : "en-GB", {
     day: "numeric",
     month: "short",
   });
+  const voteLabel = !open
+    ? `${r.votes} ${es ? "votos" : "votes"}`
+    : r.voted_by_me
+      ? es ? "Quitar mi voto" : "Remove my vote"
+      : es ? "Votar" : "Vote";
+
   return (
     <article
+      className="media-card"
       style={{
-        borderRadius: "var(--radius-lg)",
-        border: "1px solid color-mix(in srgb, var(--color-border) 78%, transparent)",
-        background: "var(--color-surface)",
-        padding: 12,
         display: "flex",
-        gap: 12,
+        flexDirection: "column",
+        gap: 8,
         minWidth: 0,
-        opacity: busy ? 0.7 : 1,
+        opacity: busy ? 0.6 : 1,
         transition: "opacity 0.15s ease",
       }}
     >
-      {r.poster_path ? (
-        <img
-          loading="lazy"
-          src={`${TMDB_IMG}${r.poster_path}`}
-          alt=""
-          style={{ width: 64, height: 96, objectFit: "cover", borderRadius: "var(--radius)", flexShrink: 0 }}
-        />
-      ) : (
-        <div style={{ width: 64, height: 96, borderRadius: "var(--radius)", background: "var(--color-surface-2)", flexShrink: 0 }} />
-      )}
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-        <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div
-              title={r.title}
-              style={{
-                fontSize: 14,
-                fontWeight: 700,
-                color: "var(--color-text)",
-                lineHeight: 1.35,
-                overflowWrap: "anywhere",
-                display: "-webkit-box",
-                WebkitBoxOrient: "vertical",
-                WebkitLineClamp: 2,
-                overflow: "hidden",
-              }}
-            >
-              {r.title}
-              {r.year ? <span style={{ color: "var(--color-text-muted)", fontWeight: 500 }}> ({r.year})</span> : null}
-            </div>
-            <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 2 }}>{kind}</div>
+      <div
+        className="media-card-poster"
+        style={{
+          position: "relative",
+          aspectRatio: "2 / 3",
+          borderRadius: "var(--radius-lg)",
+          overflow: "hidden",
+          background: "var(--color-surface-2)",
+          border: "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
+          transition: "border-color 0.18s ease, box-shadow 0.18s ease",
+        }}
+      >
+        {r.poster_path ? (
+          <img
+            className="media-card-img loaded"
+            loading="lazy"
+            decoding="async"
+            src={`${TMDB_IMG}${r.poster_path}`}
+            alt={r.title}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              display: "block",
+              filter: r.status === "rejected" ? "grayscale(0.85)" : undefined,
+              transition: "transform 0.2s ease",
+            }}
+          />
+        ) : (
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "var(--color-text-muted)",
+            }}
+          >
+            {r.media_type === "tv" ? (
+              <Tv2 size={34} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <Clapperboard size={34} strokeWidth={1.8} aria-hidden="true" />
+            )}
           </div>
-          <StatusBadge tone={meta.tone} icon={meta.icon} style={{ flexShrink: 0 }}>
+        )}
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: "linear-gradient(to top, rgba(0,0,0,0.78) 0%, transparent 42%)",
+            pointerEvents: "none",
+          }}
+        />
+        <div style={{ position: "absolute", top: 8, left: 8, right: 8, display: "flex", justifyContent: "space-between", gap: 6 }}>
+          <span style={{ ...pill, background: STATUS_BG[r.status] }}>
+            <StatusIcon size={12} strokeWidth={2.6} aria-hidden="true" />
             {es ? meta.es : meta.en}
-          </StatusBadge>
+          </span>
+          {seasonCode && <span style={{ ...pill, background: "color-mix(in srgb, black 72%, transparent)" }}>{seasonCode}</span>}
         </div>
-        <div style={{ fontSize: 12, color: "var(--color-text-muted)", overflowWrap: "anywhere" }}>
-          {es ? `Pedida por ${r.created_by} · ${date}` : `Asked by ${r.created_by} · ${date}`}
+        <button
+          type="button"
+          onClick={onVote}
+          disabled={busy || !open}
+          aria-pressed={open ? r.voted_by_me : undefined}
+          aria-label={voteLabel}
+          title={voteLabel}
+          style={{
+            ...pill,
+            position: "absolute",
+            left: 8,
+            bottom: 8,
+            minHeight: 32,
+            padding: "0 12px",
+            gap: 6,
+            fontSize: 13,
+            fontFamily: "inherit",
+            cursor: open ? "pointer" : "default",
+            background: r.voted_by_me
+              ? "var(--color-primary)"
+              : "color-mix(in srgb, black 62%, transparent)",
+            borderColor: r.voted_by_me
+              ? "color-mix(in srgb, white 30%, transparent)"
+              : "color-mix(in srgb, white 22%, transparent)",
+            transition: "background 0.15s ease, transform 0.1s ease",
+          }}
+        >
+          <ThumbsUp
+            size={15}
+            strokeWidth={2.4}
+            fill={r.voted_by_me ? "currentColor" : "none"}
+            aria-hidden="true"
+          />
+          {r.votes}
+        </button>
+      </div>
+
+      <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+        <div
+          title={r.title}
+          style={{
+            fontSize: 13,
+            fontWeight: 700,
+            color: "var(--color-text)",
+            lineHeight: 1.3,
+            display: "-webkit-box",
+            WebkitBoxOrient: "vertical",
+            WebkitLineClamp: 2,
+            overflow: "hidden",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {r.title}
+        </div>
+        <div
+          style={{
+            fontSize: 12,
+            color: "var(--color-text-muted)",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+          title={es ? `Pedida por ${r.created_by} el ${date}` : `Asked by ${r.created_by} on ${date}`}
+        >
+          {r.year ? `${r.year} · ` : ""}
+          {r.created_by} · {date}
         </div>
         {r.status === "rejected" && r.reject_reason && (
-          <div style={{ fontSize: 12, color: "var(--color-danger)", overflowWrap: "anywhere" }}>
-            {es ? "Motivo: " : "Reason: "}
+          <div
+            title={r.reject_reason}
+            style={{
+              fontSize: 12,
+              color: "var(--color-danger)",
+              lineHeight: 1.35,
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              WebkitLineClamp: 2,
+              overflow: "hidden",
+              overflowWrap: "anywhere",
+            }}
+          >
             {r.reject_reason}
           </div>
         )}
+      </div>
 
-        {rejecting ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 2 }}>
+      {staff &&
+        (rejecting ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <input
               autoFocus
               value={reason}
@@ -340,59 +519,35 @@ function PeticionCard({
               }}
               placeholder={es ? "Motivo (opcional)" : "Reason (optional)"}
               aria-label={es ? "Motivo del rechazo" : "Reject reason"}
-              style={{ ...formInputStandard, width: "100%", boxSizing: "border-box" }}
+              style={{ ...formInputStandard, width: "100%", boxSizing: "border-box", fontSize: 13 }}
             />
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              <Button size="sm" variant="danger" icon={X} disabled={busy} onClick={onReject}>
+            <div style={{ display: "flex", gap: 6 }}>
+              <Button size="sm" variant="danger" disabled={busy} onClick={onReject} style={{ flex: 1 }}>
                 {es ? "Rechazar" : "Reject"}
               </Button>
-              <Button size="sm" variant="ghost" onClick={onCancelReject}>
-                {es ? "Cancelar" : "Cancel"}
-              </Button>
+              <IconButton size="sm" variant="ghost" icon={X} label={es ? "Cancelar" : "Cancel"} onClick={onCancelReject} />
             </div>
           </div>
         ) : (
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: "auto" }}>
-            {open ? (
-              <Button
-                size="sm"
-                variant={r.voted_by_me ? "secondary" : "primary"}
-                icon={ThumbsUp}
-                disabled={busy}
-                onClick={onVote}
-                aria-pressed={r.voted_by_me}
-                title={r.voted_by_me ? (es ? "Quitar mi voto" : "Remove my vote") : es ? "Votar" : "Vote"}
-              >
-                {r.votes} · {r.voted_by_me ? (es ? "Quitar voto" : "Unvote") : es ? "Votar" : "Vote"}
-              </Button>
-            ) : (
-              <span style={{ fontSize: 12, color: "var(--color-text-muted)", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <ThumbsUp size={13} aria-hidden="true" /> {r.votes}
-              </span>
+          <div
+            role="group"
+            aria-label={es ? "Gestionar petición" : "Manage request"}
+            style={{ display: "flex", gap: 6 }}
+          >
+            {r.status === "pending" && (
+              <IconButton size="sm" icon={Check} label={es ? "Aceptar" : "Accept"} disabled={busy} onClick={() => onStatus("accepted")} />
             )}
-            {staff && r.status === "pending" && (
-              <Button size="sm" variant="secondary" icon={Check} disabled={busy} onClick={() => onStatus("accepted")}>
-                {es ? "Aceptar" : "Accept"}
-              </Button>
+            {open && (
+              <IconButton size="sm" icon={Upload} label={es ? "Marcar como subida" : "Mark as uploaded"} disabled={busy} onClick={() => onStatus("uploaded")} />
             )}
-            {staff && open && (
-              <Button size="sm" variant="secondary" icon={Upload} disabled={busy} onClick={() => onStatus("uploaded")}>
-                {es ? "Subida" : "Uploaded"}
-              </Button>
+            {open && (
+              <IconButton size="sm" variant="ghost" icon={X} label={es ? "Rechazar" : "Reject"} disabled={busy} onClick={onStartReject} />
             )}
-            {staff && open && (
-              <Button size="sm" variant="ghost" icon={X} disabled={busy} onClick={onStartReject}>
-                {es ? "Rechazar" : "Reject"}
-              </Button>
-            )}
-            {staff && !open && (
-              <Button size="sm" variant="ghost" icon={RotateCcw} disabled={busy} onClick={() => onStatus("pending")}>
-                {es ? "Reabrir" : "Reopen"}
-              </Button>
+            {!open && (
+              <IconButton size="sm" variant="ghost" icon={RotateCcw} label={es ? "Reabrir" : "Reopen"} disabled={busy} onClick={() => onStatus("pending")} />
             )}
           </div>
-        )}
-      </div>
+        ))}
     </article>
   );
 }
