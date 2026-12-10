@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   Check,
   CircleCheck,
@@ -340,10 +340,23 @@ function PeticionCard({
     day: "numeric",
     month: "short",
   });
+  // Removing the only vote on a pending request deletes it on the server, so
+  // that click asks first instead of making the card vanish.
+  const lastVote = r.status === "pending" && r.voted_by_me && r.votes <= 1;
+  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  useEffect(() => {
+    if (!lastVote) setConfirmWithdraw(false);
+  }, [lastVote]);
+  const clickVote = () => {
+    if (lastVote) setConfirmWithdraw(true);
+    else onVote();
+  };
   const voteLabel = !open
     ? `${r.votes} ${es ? "votos" : "votes"}`
     : r.voted_by_me
-      ? es ? "Quitar mi voto" : "Remove my vote"
+      ? lastVote
+        ? es ? "Quitar mi voto (retira la petición)" : "Remove my vote (withdraws the request)"
+        : es ? "Quitar mi voto" : "Remove my vote"
       : es ? "Votar" : "Vote";
 
   return (
@@ -421,7 +434,7 @@ function PeticionCard({
         </div>
         <button
           type="button"
-          onClick={onVote}
+          onClick={clickVote}
           disabled={busy || !open}
           aria-pressed={open ? r.voted_by_me : undefined}
           aria-label={voteLabel}
@@ -504,6 +517,48 @@ function PeticionCard({
           </div>
         )}
       </div>
+
+      {confirmWithdraw && (
+        <div
+          role="alertdialog"
+          aria-label={es ? "Retirar la petición" : "Withdraw the request"}
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            padding: 10,
+            borderRadius: "var(--radius)",
+            border: "1px solid color-mix(in srgb, var(--color-danger) 35%, transparent)",
+            background: "color-mix(in srgb, var(--color-danger) 8%, transparent)",
+            fontSize: 12,
+            color: "var(--color-text)",
+            lineHeight: 1.4,
+          }}
+        >
+          <span>
+            {es
+              ? "Eres el único voto. Si lo quitas, la petición se retira y desaparece."
+              : "Yours is the only vote. Removing it withdraws the request."}
+          </span>
+          <div style={{ display: "flex", gap: 6 }}>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy}
+              onClick={() => {
+                setConfirmWithdraw(false);
+                onVote();
+              }}
+              style={{ flex: 1 }}
+            >
+              {es ? "Retirar" : "Withdraw"}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmWithdraw(false)}>
+              {es ? "Mantener" : "Keep"}
+            </Button>
+          </div>
+        </div>
+      )}
 
       {staff &&
         (rejecting ? (

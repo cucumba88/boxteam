@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "../../lib/transport";
 import type { TmdbSeason } from "../watchlist/types";
 import { announcePeticionesAccountChange } from "./usePeticionesAccount";
+import { pushToast } from "../../components/Toaster";
 import {
   errorMessage,
   type AskResult,
@@ -118,6 +119,7 @@ export function usePeticiones(filter: PeticionesFilter, enabled: boolean): UsePe
         const outcome = await call<string>("unvote_peticion", { id: r.id });
         if (outcome === "request_deleted") {
           setRequests((prev) => prev.filter((x) => x.id !== r.id));
+          pushToast({ kind: "info", title: "Petición retirada", subject: r.title });
         } else if (filter === "mine") {
           setRequests((prev) => prev.filter((x) => x.id !== r.id));
         } else {
