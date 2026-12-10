@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import { Check, Clapperboard, Download, Tv, X } from "lucide-react";
 import type { WatchlistItem } from "./types";
 import { AppLanguage } from "../../utils/mediaLanguage";
@@ -29,8 +30,8 @@ export default function WatchlistCard({
   onToggleCheck,
 }: WatchlistCardProps) {
   const [hovered, setHovered] = useState(false);
-  // Two-step remove: the first click on the X arms it, the second removes.
-  // A single stray click used to drop the title and its settings at once.
+  // The X opens a confirmation dialog: a single stray click used to drop
+  // the title and its settings at once.
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const isMobile = useIsMobile();
 
@@ -39,7 +40,7 @@ export default function WatchlistCard({
   // was permanently drawn over every poster (and hid the auto-download /
   // next-episode markers); mobile removes from the detail page or via
   // Select instead.
-  const showRemove = !selecting && !isMobile && (hovered || confirmingRemove);
+  const showRemove = !selecting && !isMobile && hovered;
 
   const poster = item.poster
     ? item.poster.startsWith("http")
@@ -89,10 +90,7 @@ export default function WatchlistCard({
         }
       }}
       onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => {
-        setHovered(false);
-        setConfirmingRemove(false);
-      }}
+      onMouseLeave={() => setHovered(false)}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -324,11 +322,7 @@ export default function WatchlistCard({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            if (!confirmingRemove) {
-              setConfirmingRemove(true);
-              return;
-            }
-            onRemove(item.id);
+            setConfirmingRemove(true);
           }}
           style={{
             position: "absolute",
@@ -356,10 +350,28 @@ export default function WatchlistCard({
           aria-label={t(language, "watchlist.removeFromWatchlist")}
         >
           <X size={14} strokeWidth={2.5} aria-hidden="true" />
-          {confirmingRemove && t(language, "watchlist.confirmRemove")}
         </button>
       )}
     </div>
+
+      <span onClick={(e) => e.stopPropagation()}>
+        <ConfirmDialog
+          open={confirmingRemove}
+          title={language === "es" ? "Quitar del seguimiento" : "Stop following"}
+          description={
+            language === "es"
+              ? `Dejarás de seguir «${displayTitle}». Se pierden su descarga automática y su perfil de calidad.`
+              : `You'll stop following "${displayTitle}". Its auto-download and quality profile are lost.`
+          }
+          confirmLabel={language === "es" ? "Quitar" : "Remove"}
+          cancelLabel={language === "es" ? "Cancelar" : "Cancel"}
+          onCancel={() => setConfirmingRemove(false)}
+          onConfirm={() => {
+            setConfirmingRemove(false);
+            onRemove(item.id);
+          }}
+        />
+      </span>
 
       {/* Title + meta under the poster, same as the library cards. Posters
           alone made titles unreadable when the artwork has no text or is

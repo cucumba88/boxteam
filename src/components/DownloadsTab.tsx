@@ -15,6 +15,7 @@ import { t } from "../utils/i18n";
 import { isTauri } from "../lib/transport";
 import { formatBytes } from "../lib/format";
 import Button from "./ui/Button";
+import ConfirmDialog from "./ConfirmDialog";
 import {
   TransferBody,
   TransferCard,
@@ -159,6 +160,10 @@ export default function DownloadsTab({
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const es = language === "es";
+  // Deleting a download also deletes its file, and clearing drops the
+  // history: both ask first.
+  const [pendingDelete, setPendingDelete] = useState<DownloadItem | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const activeDownloads = [...downloads]
     .filter((item) => item.status === "queued" || item.status === "downloading")
@@ -213,7 +218,7 @@ export default function DownloadsTab({
       onCancel={() => void cancelDownload(item.id)}
       onRetry={() => void retryDownload(item.id)}
       onOpenFolder={() => void openDownloadFolder(item.local_path)}
-      onDelete={() => void deleteDownload(item.id)}
+      onDelete={() => setPendingDelete(item)}
     />
   );
 
@@ -298,7 +303,7 @@ export default function DownloadsTab({
                     size="sm"
                     variant="ghost"
                     icon={Trash2}
-                    onClick={() => void clearCompleted()}
+                    onClick={() => setConfirmClear(true)}
                   >
                     {t(language, "downloads.clearCompleted")}
                   </Button>
@@ -315,6 +320,39 @@ export default function DownloadsTab({
           </>
         )}
       </TransferBody>
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={es ? "Borrar la descarga" : "Delete the download"}
+        description={
+          es
+            ? `Se borrará «${pendingDelete?.filename ?? ""}» de tu disco y de la lista. No se puede deshacer.`
+            : `"${pendingDelete?.filename ?? ""}" will be deleted from your disk and the list. This can't be undone.`
+        }
+        confirmLabel={es ? "Borrar" : "Delete"}
+        cancelLabel={es ? "Cancelar" : "Cancel"}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          const item = pendingDelete;
+          setPendingDelete(null);
+          if (item) void deleteDownload(item.id);
+        }}
+      />
+      <ConfirmDialog
+        open={confirmClear}
+        title={es ? "Limpiar el historial" : "Clear the history"}
+        description={
+          es
+            ? "Se quitan de la lista las descargas terminadas. Los archivos se quedan en tu disco."
+            : "Finished downloads leave the list. The files stay on your disk."
+        }
+        confirmLabel={es ? "Limpiar" : "Clear"}
+        cancelLabel={es ? "Cancelar" : "Cancel"}
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={() => {
+          setConfirmClear(false);
+          void clearCompleted();
+        }}
+      />
     </div>
   );
 }

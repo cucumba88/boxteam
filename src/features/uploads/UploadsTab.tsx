@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import Button from "../../components/ui/Button";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import StatusBadge from "../../components/ui/StatusBadge";
 import {
   TransferBody,
@@ -58,6 +59,7 @@ export default function UploadsTab({
 }: UploadsTabProps) {
   const [showModal, setShowModal] = useState(false);
   const [showTelegramGuide, setShowTelegramGuide] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [ffprobeAvailable, setFfprobeAvailable] = useState(false);
   const checkingWrite = writeOk === null;
 
@@ -230,7 +232,7 @@ export default function UploadsTab({
               count={filteredHistory.length}
               action={
                 history.length > 0 ? (
-                  <Button size="sm" variant="ghost" icon={Trash2} onClick={onClearCompleted}>
+                  <Button size="sm" variant="ghost" icon={Trash2} onClick={() => setConfirmClear(true)}>
                     {t(language, "upload.clearCompleted")}
                   </Button>
                 ) : undefined
@@ -344,6 +346,22 @@ export default function UploadsTab({
           }
         />
       </TransferBody>
+      <ConfirmDialog
+        open={confirmClear}
+        title={es ? "Limpiar el historial" : "Clear the history"}
+        description={
+          es
+            ? "Se quitan de la lista las subidas terminadas. En el servidor FTP no se borra nada."
+            : "Finished uploads leave the list. Nothing is deleted on the FTP server."
+        }
+        confirmLabel={es ? "Limpiar" : "Clear"}
+        cancelLabel={es ? "Cancelar" : "Cancel"}
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={() => {
+          setConfirmClear(false);
+          onClearCompleted();
+        }}
+      />
     </div>
   );
 }
