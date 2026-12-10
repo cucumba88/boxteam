@@ -758,10 +758,21 @@ async fn list_one_dir(
     Ok(parse_entries(&raw, path))
 }
 
+/// Downloads `remote_path` to `local_path`.
+///
+/// The data goes to `<local_path>.part` and is renamed to `local_path` only
+/// after the received size matches the server's, so an interrupted or short
+/// transfer never sits under the final name (where it would look finished).
+/// A `.part` left by an earlier attempt is resumed.
+///
+/// A file already at `local_path` with the server's size counts as done,
+/// unless `replace_existing` is set. One with any other size is broken and is
+/// replaced. Either way the old file stays until the new copy is complete.
 pub async fn download_file(
     ep: &FtpEndpoint,
     remote_path: &str,
     local_path: &str,
+    replace_existing: bool,
     on_progress: impl Fn(u64, u64) -> bool,
 ) -> Result<(), String> {
     reject_control_chars("Ruta remota", remote_path)?;
@@ -771,19 +782,37 @@ pub async fn download_file(
         .map_err(|e| e.to_string())?;
 
     let size = ftp.size(remote_path).await.unwrap_or(0) as u64;
-    let existing_size = tokio::fs::metadata(local_path)
+    let part_path = crate::downloads::partial_path(local_path);
+
+    if !replace_existing {
+        let final_size = tokio::fs::metadata(local_path).await.map(|m| m.len()).ok();
+        let already_complete = match final_size {
+            Some(len) if size > 0 => len == size,
+            // No SIZE reply: nothing to compare with, keep what is there.
+            Some(len) => len > 0,
+            None => false,
+        };
+        if already_complete {
+            ftp.quit().await.ok();
+            on_progress(size, size);
+            return Ok(());
+        }
+    }
+
+    let mut existing_size = tokio::fs::metadata(&part_path)
         .await
         .map(|meta| meta.len())
         .unwrap_or(0);
-
-    if size > 0 && existing_size >= size {
-        ftp.quit().await.ok();
-        return Ok(());
+    // A fresh copy was asked for, or the leftover can't be a prefix of this
+    // file: start over.
+    if existing_size > 0 && (replace_existing || (size > 0 && existing_size >= size)) {
+        tokio::fs::remove_file(&part_path).await.ok();
+        existing_size = 0;
     }
 
     if existing_size > 0 {
         if let Err(_) = ftp.resume_transfer(existing_size as usize).await {
-            tokio::fs::remove_file(local_path).await.ok();
+            tokio::fs::remove_file(&part_path).await.ok();
             ftp.transfer_type(FileType::Binary)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -799,11 +828,11 @@ pub async fn download_file(
         tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(local_path)
+            .open(&part_path)
             .await
             .map_err(|e| e.to_string())?
     } else {
-        tokio::fs::File::create(local_path)
+        tokio::fs::File::create(&part_path)
             .await
             .map_err(|e| e.to_string())?
     };
@@ -822,7 +851,7 @@ pub async fn download_file(
         }
         if let Err(e) = file.write_all(&buf[..n]).await {
             drop(file);
-            tokio::fs::remove_file(local_path).await.ok();
+            tokio::fs::remove_file(&part_path).await.ok();
             return Err(format!("Write error: {e}"));
         }
         downloaded += n as u64;
@@ -831,6 +860,8 @@ pub async fn download_file(
             break;
         }
     }
+    let flushed = file.flush().await;
+    drop(file);
 
     // Close the data channel and read the 226 reply. A dropped (cancelled)
     // stream defers that reply; quit() consumes it.
@@ -843,20 +874,14 @@ pub async fn download_file(
     ftp.quit().await.ok();
 
     if cancelled {
-        tokio::fs::remove_file(local_path).await.ok();
+        tokio::fs::remove_file(&part_path).await.ok();
         return Err("Cancelled".to_string());
     }
-
-    // If the server reported a size and we didn't receive all of it, the stream
-    // ended prematurely (connection drop, timeout, etc.). Remove the incomplete
-    // file so the next retry starts fresh rather than showing it as Done.
-    if size > 0 && downloaded < size {
-        tokio::fs::remove_file(local_path).await.ok();
-        return Err(format!(
-            "Download incomplete: received {} of {} bytes. Will retry automatically.",
-            downloaded, size
-        ));
+    if let Err(e) = flushed {
+        tokio::fs::remove_file(&part_path).await.ok();
+        return Err(format!("Write error: {e}"));
     }
+
     // Without a SIZE reply the server's completion code is the only signal.
     if size == 0 {
         if let Some(e) = finish_err {
@@ -864,7 +889,44 @@ pub async fn download_file(
         }
     }
 
+    // What is on disk must be exactly what the server has. Fewer bytes means
+    // the stream ended early; more means the file was resumed onto data that
+    // wasn't a prefix of it. Either way the file is unusable.
+    let on_disk = tokio::fs::metadata(&part_path)
+        .await
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    if let Some(problem) = size_problem(size, downloaded, on_disk) {
+        tokio::fs::remove_file(&part_path).await.ok();
+        return Err(problem);
+    }
+
+    tokio::fs::rename(&part_path, local_path)
+        .await
+        .map_err(|e| format!("No se pudo guardar el archivo descargado: {e}"))?;
     Ok(())
+}
+
+/// Checks a finished transfer: `expected` is the server's SIZE (0 when the
+/// server didn't say), `received` the bytes counted, `on_disk` the file's
+/// length. Returns the error to show when they don't agree.
+fn size_problem(expected: u64, received: u64, on_disk: u64) -> Option<String> {
+    if expected > 0 && received < expected {
+        return Some(format!(
+            "Descarga incompleta: llegaron {received} de {expected} bytes. Vuelve a intentarlo."
+        ));
+    }
+    if expected > 0 && on_disk != expected {
+        return Some(format!(
+            "El archivo descargado no cuadra con el del servidor ({on_disk} de {expected} bytes). Se ha descartado; vuelve a intentarlo."
+        ));
+    }
+    if expected == 0 && on_disk != received {
+        return Some(format!(
+            "El archivo descargado no cuadra ({on_disk} bytes en disco, {received} recibidos). Se ha descartado; vuelve a intentarlo."
+        ));
+    }
+    None
 }
 
 /// Upload a local file to the FTP server at `remote_dir/filename`.
@@ -1198,6 +1260,17 @@ mod control_char_tests {
     }
 
     #[test]
+    fn finished_download_size_must_match_the_server() {
+        assert_eq!(size_problem(100, 100, 100), None);
+        assert!(size_problem(100, 60, 60).unwrap().contains("60 de 100"));
+        // Resumed onto a leftover that wasn't a prefix: more on disk than the server has.
+        assert!(size_problem(100, 100, 140).unwrap().contains("140 de 100"));
+        // Server gave no SIZE: disk must at least hold what we received.
+        assert_eq!(size_problem(0, 50, 50), None);
+        assert!(size_problem(0, 50, 20).is_some());
+    }
+
+    #[test]
     fn resume_offset_only_for_our_own_prefix() {
         // Previous attempt sent 600 bytes, server kept 512 → resume at 512.
         assert_eq!(resume_offset(512, 600, 1000), 512);
@@ -1269,5 +1342,180 @@ mod control_char_tests {
         let noop: Arc<dyn Fn(String) + Send + Sync> = Arc::new(|_| {});
         let err = list_files(&ep, "/", stale, noop).await.expect_err("must stop");
         assert_eq!(err, FTP_CONFIG_CHANGED_ERROR);
+    }
+}
+
+/// `download_file` against a small in-process FTP server: what ends up on
+/// disk for fresh, repeated, resumed and cut-short downloads.
+#[cfg(test)]
+mod download_file_tests {
+    use super::{download_file, FtpEndpoint};
+    use std::sync::Arc;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+
+    /// Serves one file. `send_only` cuts the data stream short (the server
+    /// still reports success), like a connection that drops mid-transfer.
+    #[derive(Clone)]
+    struct FakeFile {
+        content: Arc<Vec<u8>>,
+        send_only: Option<usize>,
+    }
+
+    async fn serve(file: FakeFile) -> FtpEndpoint {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                tokio::spawn(control_session(socket, file.clone()));
+            }
+        });
+        FtpEndpoint {
+            host: "127.0.0.1".into(),
+            port,
+            user: "user".into(),
+            pass: "pass".into(),
+            tls: false,
+            tls_accept_invalid_certs: false,
+        }
+    }
+
+    async fn control_session(socket: tokio::net::TcpStream, file: FakeFile) {
+        let (read, mut write) = socket.into_split();
+        let mut lines = BufReader::new(read).lines();
+        write.write_all(b"220 fake\r\n").await.ok();
+        let mut data: Option<TcpListener> = None;
+        let mut offset = 0usize;
+        while let Ok(Some(line)) = lines.next_line().await {
+            let (cmd, arg) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+            let reply = match cmd.to_ascii_uppercase().as_str() {
+                "USER" => "331 password\r\n".to_string(),
+                "PASS" => "230 ok\r\n".to_string(),
+                "TYPE" => "200 ok\r\n".to_string(),
+                "SIZE" => format!("213 {}\r\n", file.content.len()),
+                "REST" => {
+                    offset = arg.trim().parse().unwrap_or(0);
+                    "350 restarting\r\n".to_string()
+                }
+                "PASV" => {
+                    let l = TcpListener::bind("127.0.0.1:0").await.expect("data bind");
+                    let p = l.local_addr().unwrap().port();
+                    data = Some(l);
+                    format!("227 Entering Passive Mode (127,0,0,1,{},{})\r\n", p / 256, p % 256)
+                }
+                "RETR" => {
+                    let Some(l) = data.take() else { break };
+                    write.write_all(b"150 sending\r\n").await.ok();
+                    let (mut conn, _) = l.accept().await.expect("data accept");
+                    let end = file.send_only.unwrap_or(file.content.len()).min(file.content.len());
+                    let start = offset.min(end);
+                    conn.write_all(&file.content[start..end]).await.ok();
+                    conn.shutdown().await.ok();
+                    drop(conn);
+                    offset = 0;
+                    "226 done\r\n".to_string()
+                }
+                "QUIT" => {
+                    write.write_all(b"221 bye\r\n").await.ok();
+                    break;
+                }
+                _ => "502 not implemented\r\n".to_string(),
+            };
+            write.write_all(reply.as_bytes()).await.ok();
+        }
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("boxteam-ftp-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn episode() -> Vec<u8> {
+        (0..200_000u32).map(|i| (i % 251) as u8).collect()
+    }
+
+    fn file(content: Vec<u8>) -> FakeFile {
+        FakeFile { content: Arc::new(content), send_only: None }
+    }
+
+    #[tokio::test]
+    async fn fresh_download_is_renamed_only_when_complete() {
+        let dir = scratch("fresh");
+        let local = dir.join("Show S01E01.mkv");
+        let local_s = local.to_string_lossy().to_string();
+        let ep = serve(file(episode())).await;
+        download_file(&ep, "/Show S01E01.mkv", &local_s, false, |_, _| true).await.expect("download");
+        assert_eq!(std::fs::read(&local).unwrap(), episode());
+        assert!(!std::path::Path::new(&format!("{local_s}.part")).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn corrupt_copy_of_the_right_size_is_replaced_only_when_asked() {
+        let dir = scratch("replace");
+        let local = dir.join("Show S01E01.mkv");
+        let local_s = local.to_string_lossy().to_string();
+        let corrupt = vec![0xEEu8; episode().len()];
+        std::fs::write(&local, &corrupt).unwrap();
+        let ep = serve(file(episode())).await;
+
+        // Same size as the server: a normal download can't tell, keeps it.
+        download_file(&ep, "/Show S01E01.mkv", &local_s, false, |_, _| true).await.expect("skip");
+        assert_eq!(std::fs::read(&local).unwrap(), corrupt);
+
+        // "Volver a descargar" fetches it again and replaces it.
+        download_file(&ep, "/Show S01E01.mkv", &local_s, true, |_, _| true).await.expect("replace");
+        assert_eq!(std::fs::read(&local).unwrap(), episode());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn local_copy_with_the_wrong_size_is_downloaded_again() {
+        let dir = scratch("wrongsize");
+        let local = dir.join("Show S01E02.mkv");
+        let local_s = local.to_string_lossy().to_string();
+        std::fs::write(&local, vec![1u8; 1234]).unwrap();
+        let ep = serve(file(episode())).await;
+        download_file(&ep, "/Show S01E02.mkv", &local_s, false, |_, _| true).await.expect("download");
+        assert_eq!(std::fs::read(&local).unwrap(), episode());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn cut_short_transfer_fails_and_keeps_the_old_file() {
+        let dir = scratch("short");
+        let local = dir.join("Show S01E03.mkv");
+        let local_s = local.to_string_lossy().to_string();
+        std::fs::write(&local, b"old copy").unwrap();
+        let ep = serve(FakeFile { content: Arc::new(episode()), send_only: Some(50_000) }).await;
+        let err = download_file(&ep, "/Show S01E03.mkv", &local_s, true, |_, _| true)
+            .await
+            .expect_err("short transfer must fail");
+        assert!(err.contains("50000 de 200000"), "{err}");
+        assert_eq!(std::fs::read(&local).unwrap(), b"old copy", "old file untouched");
+        assert!(!std::path::Path::new(&format!("{local_s}.part")).exists(), "partial discarded");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn leftover_partial_file_is_resumed() {
+        let dir = scratch("resume");
+        let local = dir.join("Show S01E04.mkv");
+        let local_s = local.to_string_lossy().to_string();
+        let content = episode();
+        std::fs::write(format!("{local_s}.part"), &content[..80_000]).unwrap();
+        let ep = serve(file(content.clone())).await;
+        let first_progress = std::sync::Mutex::new(None);
+        download_file(&ep, "/Show S01E04.mkv", &local_s, false, |done, _| {
+            first_progress.lock().unwrap().get_or_insert(done);
+            true
+        })
+        .await
+        .expect("resume");
+        assert_eq!(*first_progress.lock().unwrap(), Some(80_000), "started from the partial file");
+        assert_eq!(std::fs::read(&local).unwrap(), content);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -100,6 +100,9 @@ pub struct QueueDownloadRequest {
     pub ftp_path: String,
     pub filename: String,
     pub media_title: Option<String>,
+    /// Download again even if a complete copy is already on disk.
+    #[serde(default)]
+    pub replace_existing: bool,
 }
 
 #[derive(Debug, Deserialize)]

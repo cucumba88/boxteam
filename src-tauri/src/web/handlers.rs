@@ -443,15 +443,7 @@ pub async fn check_media_badges_handler(
         std::collections::HashMap::new();
 
     for item in body.items {
-        let downloaded = crate::commands::compute_local_path(
-            &config,
-            &item.ftp_path,
-            &item.filename,
-            item.media_type.as_deref(),
-            None,
-        )
-        .map(|path| path.exists())
-        .unwrap_or(false);
+        let (downloaded, size_mismatch) = crate::commands::local_copy_state(&config, &item);
 
         let check = if let Some(cache_key) = crate::commands::plex_badge_cache_key(&item) {
             if let Some(cached) = media_presence_cache.get(&cache_key).cloned() {
@@ -482,6 +474,7 @@ pub async fn check_media_badges_handler(
         results.push(crate::commands::MediaBadgeResult {
             id: item.id,
             downloaded,
+            size_mismatch,
             in_emby: check.hit,
             plex_in_library: Some(check.plex_hit),
             emby_in_library: Some(check.emby_hit),
@@ -745,8 +738,7 @@ pub async fn get_downloads(
     AuthUser(_u): AuthUser,
     State(state): State<AppState>,
 ) -> Json<Vec<crate::downloads::DownloadItem>> {
-    let queue = state.queue.lock().unwrap();
-    Json(queue.items.clone())
+    Json(crate::commands::downloads_snapshot(&state.db, &state.queue))
 }
 
 pub async fn queue_download(
@@ -761,8 +753,9 @@ pub async fn queue_download(
         &config, &body.ftp_path, &body.filename, media_type.as_deref(), tmdb_genres.as_deref(),
     ).map_err(ApiError::from)?;
 
-    // Deduplicate
-    let existing = state.queue.lock().unwrap().find_active_by_ftp_path(&body.ftp_path);
+    // Deduplicate (also another FTP file that saves to the same local file)
+    let local_str = local_path.to_string_lossy().to_string();
+    let existing = state.queue.lock().unwrap().find_active_for(&body.ftp_path, &local_str);
     if let Some(id) = existing { return Ok(Json(id)); }
 
     if let Some(parent) = local_path.parent() {
@@ -774,6 +767,7 @@ pub async fn queue_download(
         let added = queue.add(body.ftp_path.clone(), body.filename.clone(),
             local_path.to_string_lossy().to_string(), body.media_title.clone());
         queue.set_requested_by(added.0, user.id);
+        queue.set_replace_existing(added.0, body.replace_existing);
         added
     };
     { state.db.save_download_state(&state.queue.lock().unwrap().items).ok(); }
