@@ -3,6 +3,8 @@ import type { MediaItem } from "../../hooks/useIndexing";
 /** What `check_media_badges` tells us about one item. */
 export interface MediaBadge {
   downloaded?: boolean;
+  /** A local copy exists but its size differs from the FTP file's. */
+  sizeMismatch?: boolean;
   inEmby?: boolean;
   plexInLibrary?: boolean;
   embyInLibrary?: boolean;
@@ -14,6 +16,7 @@ export interface MediaBadge {
 export interface MediaBadgeResult {
   id: number;
   downloaded: boolean;
+  size_mismatch?: boolean;
   in_emby: boolean;
   plex_in_library?: boolean;
   emby_in_library?: boolean;
@@ -34,12 +37,14 @@ export function toBadgeQuery(item: MediaItem) {
     imdbId: item.imdb_id ?? null,
     tmdbId: item.tmdb_id ?? null,
     mediaType: item.media_type ?? item.tmdb_type ?? null,
+    sizeBytes: item.size_bytes ?? null,
   };
 }
 
 export function fromBadgeResult(result: MediaBadgeResult): MediaBadge {
   return {
     downloaded: result.downloaded,
+    sizeMismatch: result.size_mismatch === true,
     inEmby: result.in_emby,
     plexInLibrary: result.plex_in_library,
     embyInLibrary: result.emby_in_library,

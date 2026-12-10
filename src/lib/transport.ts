@@ -80,6 +80,7 @@ export const WEB_ROUTES: Record<
       ftp_path: a.ftp_path ?? a.ftpPath,
       filename: a.filename,
       media_title: a.media_title ?? a.mediaTitle ?? null,
+      replace_existing: a.replace_existing ?? a.replaceExisting ?? false,
     },
   ],
   cancel_download: (a) => ["POST", `/downloads/${a.id}/cancel`],

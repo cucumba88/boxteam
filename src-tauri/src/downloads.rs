@@ -30,6 +30,39 @@ pub struct DownloadItem {
     /// automatic downloads and items saved by older versions.
     #[serde(default)]
     pub requested_by: Option<i64>,
+    /// Download again even when a complete copy is already on disk. The old
+    /// file stays until the new one has been fully received and checked.
+    #[serde(default)]
+    pub replace_existing: bool,
+}
+
+/// Where a download is written while it is in progress. The file only gets
+/// its real name once it has been received completely, so a half-written
+/// file can never look like a finished one.
+pub fn partial_path(local_path: &str) -> String {
+    format!("{local_path}.part")
+}
+
+/// Bytes already on disk for a download that may resume.
+fn bytes_on_disk(local_path: &str) -> u64 {
+    std::fs::metadata(partial_path(local_path))
+        .map(|meta| meta.len())
+        .unwrap_or(0)
+}
+
+/// Why a finished download no longer counts as finished, if it doesn't.
+/// Checks that the file is still there and still has the size it was
+/// downloaded with.
+pub fn finished_file_problem(item: &DownloadItem) -> Option<String> {
+    match std::fs::metadata(&item.local_path) {
+        Err(_) => Some("El archivo ya no está en la carpeta de descargas.".to_string()),
+        Ok(meta) if item.bytes_total > 0 && meta.len() != item.bytes_total => Some(format!(
+            "El archivo del disco no coincide con el del servidor ({} de {} bytes).",
+            meta.len(),
+            item.bytes_total
+        )),
+        Ok(_) => None,
+    }
 }
 
 pub struct DownloadQueue {
@@ -83,6 +116,7 @@ impl DownloadQueue {
             started_at_ms: None,
             completed_at_ms: None,
             requested_by: None,
+            replace_existing: false,
         });
         (id, self.semaphore.clone(), cancel_flag)
     }
@@ -90,6 +124,12 @@ impl DownloadQueue {
     pub fn set_requested_by(&mut self, id: u64, user_id: i64) {
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
             item.requested_by = Some(user_id);
+        }
+    }
+
+    pub fn set_replace_existing(&mut self, id: u64, replace: bool) {
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+            item.replace_existing = replace;
         }
     }
 
@@ -103,7 +143,7 @@ impl DownloadQueue {
                 item.error = None;
                 item.started_at_ms = None;
                 item.completed_at_ms = None;
-                item.bytes_done = std::fs::metadata(&item.local_path).map(|meta| meta.len()).unwrap_or(0);
+                item.bytes_done = bytes_on_disk(&item.local_path);
             }
             next_id = next_id.max(item.id + 1);
             if matches!(item.status, DownloadStatus::Queued | DownloadStatus::Downloading) {
@@ -117,11 +157,16 @@ impl DownloadQueue {
 
     pub fn retry(&mut self, id: u64) -> Result<(DownloadItem, Arc<tokio::sync::Semaphore>, Arc<std::sync::atomic::AtomicBool>), String> {
         let item = self.items.iter_mut().find(|item| item.id == id).ok_or("Download not found")?;
+        // Retrying a finished download means "download it again": the copy on
+        // disk is replaced once the new one is complete.
+        if item.status == DownloadStatus::Done {
+            item.replace_existing = true;
+        }
         item.status = DownloadStatus::Queued;
         item.error = None;
         item.started_at_ms = None;
         item.completed_at_ms = None;
-        item.bytes_done = std::fs::metadata(&item.local_path).map(|meta| meta.len()).unwrap_or(0);
+        item.bytes_done = bytes_on_disk(&item.local_path);
         let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.cancel_flags.insert(id, cancel_flag.clone());
         Ok((item.clone(), self.semaphore.clone(), cancel_flag))
@@ -186,13 +231,30 @@ impl DownloadQueue {
         self.semaphore = Arc::new(tokio::sync::Semaphore::new(max));
     }
 
-    /// Returns the id of an existing download for the given FTP path if it is
-    /// currently `Queued` or `Downloading`. Used to prevent duplicate entries.
-    pub fn find_active_by_ftp_path(&self, ftp_path: &str) -> Option<u64> {
+    /// Returns the id of a `Queued` or `Downloading` item for this FTP file,
+    /// or for a different FTP file that is saved to the same local file (the
+    /// same name in two FTP folders): two transfers writing one file corrupt
+    /// it. Used to prevent duplicate entries.
+    pub fn find_active_for(&self, ftp_path: &str, local_path: &str) -> Option<u64> {
         self.items.iter().find(|i| {
-            i.ftp_path == ftp_path
+            (i.ftp_path == ftp_path || i.local_path == local_path)
                 && matches!(i.status, DownloadStatus::Queued | DownloadStatus::Downloading)
         }).map(|i| i.id)
+    }
+
+    /// Turns finished downloads whose file was deleted, moved or changed size
+    /// into failed ones, so they can be downloaded again. Returns whether
+    /// anything changed.
+    pub fn flag_broken_finished(&mut self) -> bool {
+        let mut changed = false;
+        for item in self.items.iter_mut().filter(|i| i.status == DownloadStatus::Done) {
+            if let Some(problem) = finished_file_problem(item) {
+                item.status = DownloadStatus::Error;
+                item.error = Some(problem);
+                changed = true;
+            }
+        }
+        changed
     }
 }
 
@@ -276,12 +338,12 @@ mod tests {
     }
 
     #[test]
-    fn find_active_by_ftp_path_ignores_finished_items() {
+    fn find_active_for_ignores_finished_items() {
         let mut q = queue_with(&["a", "b"]);
-        assert_eq!(q.find_active_by_ftp_path("a"), Some(1));
+        assert_eq!(q.find_active_for("a", "/elsewhere/a.mkv"), Some(1));
         q.mark_done(1);
-        assert_eq!(q.find_active_by_ftp_path("a"), None);
-        assert_eq!(q.find_active_by_ftp_path("zzz"), None);
+        assert_eq!(q.find_active_for("a", "/elsewhere/a.mkv"), None);
+        assert_eq!(q.find_active_for("zzz", "/elsewhere/zzz.mkv"), None);
     }
 
     #[test]
@@ -321,5 +383,74 @@ mod tests {
         let item: DownloadItem = serde_json::from_str(json).expect("legacy item");
         assert_eq!(item.status, DownloadStatus::Done);
         assert_eq!(item.requested_by, None);
+    }
+
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("boxteam-dl-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    #[test]
+    fn same_local_file_counts_as_already_queued() {
+        let mut q = DownloadQueue::new(2);
+        q.add("/ftp/A/Show S01E01.mkv".into(), "Show S01E01.mkv".into(), "/dl/Show S01E01.mkv".into(), None);
+        // The same file name in another FTP folder lands on the same local file.
+        assert_eq!(q.find_active_for("/ftp/B/Show S01E01.mkv", "/dl/Show S01E01.mkv"), Some(1));
+        assert_eq!(q.find_active_for("/ftp/B/Show S01E02.mkv", "/dl/Show S01E02.mkv"), None);
+        q.mark_done(1);
+        assert_eq!(q.find_active_for("/ftp/B/Show S01E01.mkv", "/dl/Show S01E01.mkv"), None);
+    }
+
+    #[test]
+    fn retrying_a_finished_download_replaces_the_file() {
+        let mut q = queue_with(&["a", "b"]);
+        q.mark_done(1);
+        q.mark_error(2, "boom".into());
+        let (again, _, _) = q.retry(1).expect("retry done");
+        assert!(again.replace_existing, "a finished download is fetched again");
+        let (failed, _, _) = q.retry(2).expect("retry error");
+        assert!(!failed.replace_existing, "a failed one just resumes");
+    }
+
+    #[test]
+    fn finished_downloads_whose_file_is_gone_or_wrong_become_failed() {
+        let dir = scratch_dir("audit");
+        let good = dir.join("good.mkv");
+        let short = dir.join("short.mkv");
+        std::fs::write(&good, vec![0u8; 10]).unwrap();
+        std::fs::write(&short, vec![0u8; 4]).unwrap();
+        let gone = dir.join("gone.mkv");
+
+        let mut q = DownloadQueue::new(2);
+        for path in [&good, &short, &gone] {
+            let (id, _, _) = q.add(format!("/ftp/{}", path.display()), "x".into(), path.to_string_lossy().into(), None);
+            q.items.iter_mut().find(|i| i.id == id).unwrap().bytes_total = 10;
+            q.mark_done(id);
+        }
+
+        assert!(q.flag_broken_finished());
+        assert_eq!(status(&q, 1), DownloadStatus::Done);
+        assert_eq!(status(&q, 2), DownloadStatus::Error);
+        assert!(q.items[1].error.as_deref().unwrap().contains("4 de 10"));
+        assert_eq!(status(&q, 3), DownloadStatus::Error);
+        assert!(q.items[2].error.as_deref().unwrap().contains("ya no está"));
+        assert!(!q.flag_broken_finished(), "nothing left to flag");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn restore_counts_bytes_of_the_partial_file() {
+        let dir = scratch_dir("restore");
+        let local = dir.join("ep.mkv");
+        std::fs::write(partial_path(&local.to_string_lossy()), vec![0u8; 7]).unwrap();
+        let mut old = DownloadQueue::new(2);
+        old.add("/ftp/ep.mkv".into(), "ep.mkv".into(), local.to_string_lossy().into(), None);
+        old.mark_started(1);
+        let mut q = DownloadQueue::new(2);
+        q.restore(old.items.clone());
+        assert_eq!(q.items[0].bytes_done, 7);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

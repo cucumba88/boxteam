@@ -6,6 +6,7 @@ import {
   Folder,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
@@ -88,6 +89,19 @@ function DownloadRow({
           {canRetry && (
             <Button size="sm" variant="secondary" icon={RefreshCw} onClick={onRetry}>
               {t(language, "downloads.retry")}
+            </Button>
+          )}
+          {isDone && (
+            // Fetches the file again; the copy on disk is replaced only once
+            // the new one is complete and has the server's size.
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={RotateCcw}
+              onClick={onRetry}
+              title={t(language, "detail.redownloadHint")}
+            >
+              {t(language, "downloads.redownload")}
             </Button>
           )}
           {canOpenFolder && (

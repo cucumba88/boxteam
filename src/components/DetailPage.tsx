@@ -1,6 +1,7 @@
 import { audioLabel, hdrLabel, isPremiumAudio, videoFormatLabel } from "../utils/techTags";
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Clock,
@@ -16,6 +17,8 @@ import { useIsMobile } from "../hooks/useIsMobile";
 import { PlexIcon, EmbyIcon } from "./ServerIcons";
 import type { DownloadItem } from "../hooks/useDownloads";
 import type { MediaItem } from "../hooks/useIndexing";
+import { localCopyOf, type DownloadOptions } from "../features/downloads/localCopy";
+import type { MediaBadge } from "../features/mediaServers/presence";
 import { useOverview } from "../hooks/useOverview";
 import FixMatchModal from "./FixMatchModal";
 import {
@@ -68,19 +71,9 @@ interface Props {
   onUpdated?: (id: number, patch: Partial<MediaItem>) => void;
   downloadItem?: DownloadItem;
   downloadMap: Map<string, DownloadItem>;
-  downloadedBadgeMap: Record<
-    number,
-    {
-      downloaded?: boolean;
-      inEmby?: boolean;
-      plexInLibrary?: boolean;
-      embyInLibrary?: boolean;
-      cache?: string;
-      debug?: string;
-    }
-  >;
+  downloadedBadgeMap: Record<number, MediaBadge>;
   isDownloaded?: boolean;
-  onDownload: (item: MediaItem) => Promise<number>;
+  onDownload: (item: MediaItem, options?: DownloadOptions) => Promise<number>;
   isDownloadPending: (ftpPath: string) => boolean;
   onRetry?: (id: number) => void;
   watchlistedTmdbIds?: Set<number>;
@@ -196,18 +189,21 @@ export default function DetailPage({
   };
 
   // ─── Download button state for the primary CTA ───────────────────────
-  const itemIsPending = isDownloadPending(item.ftp_path);
-  const itemIsActive =
-    itemIsPending ||
-    downloadItem?.status === "queued" ||
-    downloadItem?.status === "downloading";
-  const itemIsDone =
-    isDownloaded || downloadItem?.status === "done";
-  const downloadError = downloadItem?.status === "error";
+  const itemCopy = localCopyOf(
+    downloadItem,
+    { ...downloadedBadgeMap[item.id], downloaded: isDownloaded || undefined },
+    isDownloadPending(item.ftp_path),
+  );
+  const itemIsActive = itemCopy === "active";
+  const itemIsDone = itemCopy === "complete";
+  const itemIsBroken = itemCopy === "broken";
+  const downloadError = downloadItem?.status === "error" && !itemIsBroken;
 
   const downloadLabel = itemIsDone
     ? t(language, "detail.alreadyDownloaded")
-    : downloadError
+    : itemIsBroken
+      ? t(language, "detail.brokenCopy")
+      : downloadError
       ? t(language, "downloads.retry" as never) || "Retry"
       : downloadItem?.status === "downloading"
         ? t(language, "downloads.downloading")
@@ -215,15 +211,15 @@ export default function DetailPage({
           ? t(language, "downloads.queued")
           : t(language, "detail.download");
 
-  const downloadButtonDisabled =
-    (itemIsActive && !downloadError) || itemIsDone;
+  const downloadButtonDisabled = itemIsActive && !downloadError;
 
   const handlePrimaryDownload = () => {
     if (downloadError && downloadItem && onRetry) {
       onRetry(downloadItem.id);
       return;
     }
-    void onDownload(item);
+    // A complete copy is downloaded again only after confirming.
+    void onDownload(item, itemIsDone ? { replace: true } : undefined);
   };
 
   // ─── Library presence indicators ─────────────────────────────────────
@@ -691,6 +687,13 @@ export default function DetailPage({
                 type="button"
                 onClick={handlePrimaryDownload}
                 disabled={downloadButtonDisabled}
+                title={
+                  itemIsDone
+                    ? t(language, "detail.redownloadHint")
+                    : itemIsBroken
+                      ? t(language, "detail.brokenCopyHint")
+                      : undefined
+                }
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -700,7 +703,7 @@ export default function DetailPage({
                   border: "none",
                   background: itemIsDone
                     ? "color-mix(in srgb, var(--color-success) 22%, var(--color-surface) 78%)"
-                    : downloadError
+                    : downloadError || itemIsBroken
                       ? "var(--color-warning)"
                       : "var(--color-primary)",
                   color: itemIsDone
@@ -719,6 +722,8 @@ export default function DetailPage({
               >
                 {itemIsDone ? (
                   <Check size={16} strokeWidth={2.4} aria-hidden="true" />
+                ) : itemIsBroken ? (
+                  <AlertTriangle size={16} strokeWidth={2.4} aria-hidden="true" />
                 ) : downloadError ? (
                   <RefreshCw size={16} strokeWidth={2.4} aria-hidden="true" />
                 ) : (
@@ -1186,16 +1191,17 @@ function VersionRow({
   downloadMap: Map<string, DownloadItem>;
   downloadedBadgeMap: Props["downloadedBadgeMap"];
   isDownloadPending: (ftpPath: string) => boolean;
-  onDownload: (item: MediaItem) => Promise<number>;
+  onDownload: (item: MediaItem, options?: DownloadOptions) => Promise<number>;
   onOpenItem?: (item: MediaItem) => void;
 }) {
-  const dl = downloadMap.get(version.ftp_path);
-  const isPending = isDownloadPending(version.ftp_path);
-  const isActive =
-    isPending || dl?.status === "queued" || dl?.status === "downloading";
-  const isDone =
-    dl?.status === "done" ||
-    downloadedBadgeMap[version.id]?.downloaded === true;
+  const copy = localCopyOf(
+    downloadMap.get(version.ftp_path),
+    downloadedBadgeMap[version.id],
+    isDownloadPending(version.ftp_path),
+  );
+  const isActive = copy === "active";
+  const isDone = copy === "complete";
+  const isBroken = copy === "broken";
 
   const qualityPills: string[] = [];
   if (version.resolution) qualityPills.push(version.resolution);
@@ -1370,28 +1376,37 @@ function VersionRow({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            void onDownload(version);
+            void onDownload(version, isDone ? { replace: true } : undefined);
           }}
-          disabled={isActive || isDone}
+          disabled={isActive}
+          title={
+            isDone
+              ? t(language, "detail.redownloadHint")
+              : isBroken
+                ? t(language, "detail.brokenCopyHint")
+                : undefined
+          }
           style={{
             ...chipBtnGhost,
             ...(stacked ? stackedBtn : null),
             background: isDone
               ? "color-mix(in srgb, var(--color-success) 18%, transparent)"
-              : isActive
+              : isActive || isBroken
                 ? "color-mix(in srgb, var(--color-warning) 22%, transparent)"
                 : "color-mix(in srgb, var(--color-primary) 18%, transparent)",
             color: isDone
               ? "var(--color-success)"
-              : isActive
+              : isActive || isBroken
                 ? "var(--color-warning)"
                 : "var(--color-primary)",
             border: "none",
-            cursor: isActive || isDone ? "default" : "pointer",
+            cursor: isActive ? "default" : "pointer",
           }}
         >
           {isDone ? (
             <Check size={12} strokeWidth={2.4} aria-hidden="true" />
+          ) : isBroken ? (
+            <AlertTriangle size={12} strokeWidth={2.4} aria-hidden="true" />
           ) : (
             <Download size={12} strokeWidth={2.2} aria-hidden="true" />
           )}
@@ -1399,7 +1414,9 @@ function VersionRow({
             ? t(language, "detail.alreadyDownloaded")
             : isActive
               ? t(language, "downloads.queued")
-              : t(language, "detail.download")}
+              : isBroken
+                ? t(language, "detail.brokenCopy")
+                : t(language, "detail.download")}
         </button>
       </div>
     </div>

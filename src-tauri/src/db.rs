@@ -3375,12 +3375,14 @@ impl Db {
         &self,
         tmdb_id: i64,
     ) -> Result<Vec<WatchlistCoverageItem>, String> {
-        // Build a set of ftp_paths that were explicitly downloaded via the queue (status = Done).
+        // Build a set of ftp_paths that were explicitly downloaded via the queue
+        // (status = Done) and whose file is still on disk, complete.
         let done_paths: std::collections::HashSet<String> = {
             let downloaded_items = self.load_download_state().unwrap_or_default();
             downloaded_items
                 .into_iter()
                 .filter(|d| matches!(d.status, crate::downloads::DownloadStatus::Done))
+                .filter(|d| crate::downloads::finished_file_problem(d).is_none())
                 .map(|d| d.ftp_path)
                 .collect()
         };

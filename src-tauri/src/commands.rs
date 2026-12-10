@@ -238,11 +238,16 @@ pub(crate) fn spawn_download_job_pub(
         let cancel_flag_clone = cancel_flag.clone();
         let queue_for_progress = queue_state.clone();
         let window_for_progress = window.clone();
+        let replace_existing = {
+            let queue = queue_state.lock().unwrap();
+            queue.items.iter().find(|i| i.id == id).map(|i| i.replace_existing).unwrap_or(false)
+        };
 
         let result = crate::ftp::download_file(
             &crate::ftp::FtpEndpoint::from_config(&config),
             &ftp_path,
             &local_path,
+            replace_existing,
             move |done, total| {
                 {
                     let mut queue = queue_for_progress.lock().unwrap();
@@ -272,6 +277,11 @@ pub(crate) fn spawn_download_job_pub(
                 let finished = {
                     let mut q = queue_state.lock().unwrap();
                     q.mark_done(id);
+                    // The replacement is in place; a later retry of a failed
+                    // attempt must resume, not throw progress away.
+                    if let Some(item) = q.items.iter_mut().find(|i| i.id == id) {
+                        item.replace_existing = false;
+                    }
                     q.items.iter().find(|i| i.id == id).cloned()
                 };
                 persist_download_state(&db, &queue_state);
@@ -350,7 +360,9 @@ pub async fn resume_pending_downloads(
             let (_, semaphore, cancel_flag) = queue.retry(item.id)?;
             (semaphore, cancel_flag)
         };
-        let resumed_bytes = std::fs::metadata(&item.local_path).map(|meta| meta.len()).unwrap_or(0);
+        let resumed_bytes = std::fs::metadata(crate::downloads::partial_path(&item.local_path))
+            .map(|meta| meta.len())
+            .unwrap_or(0);
         if let Some(ref w) = window {
             w.emit("download:update", serde_json::json!({
                 "id": item.id,
@@ -381,6 +393,10 @@ pub struct MediaBadgeQuery {
     pub id: i64,
     pub ftp_path: String,
     pub filename: String,
+    /// Size of the file on the FTP, from the index. Lets the check tell a
+    /// complete local copy from a broken one.
+    #[serde(default)]
+    pub size_bytes: Option<i64>,
     pub title: Option<String>,
     pub title_en: Option<String>,
     pub year: Option<i64>,
@@ -392,7 +408,11 @@ pub struct MediaBadgeQuery {
 #[derive(Debug, serde::Serialize)]
 pub struct MediaBadgeResult {
     pub id: i64,
+    /// A local copy with the FTP file's size is in the download folder.
     pub downloaded: bool,
+    /// A local copy is there but its size differs from the FTP file's:
+    /// it is incomplete or corrupt and should be downloaded again.
+    pub size_mismatch: bool,
     pub in_emby: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plex_in_library: Option<bool>,
@@ -402,6 +422,27 @@ pub struct MediaBadgeResult {
     pub cache: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debug: Option<String>,
+}
+
+/// Whether the download folder holds `query`'s file: `(complete, mismatch)`.
+/// Without a known FTP size any local file counts as complete.
+pub(crate) fn local_copy_state(
+    config: &crate::db::AppConfig,
+    query: &MediaBadgeQuery,
+) -> (bool, bool) {
+    let Ok(path) = compute_local_path(config, &query.ftp_path, &query.filename, query.media_type.as_deref(), None) else {
+        return (false, false);
+    };
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return (false, false);
+    };
+    match query.size_bytes {
+        Some(expected) if expected > 0 => {
+            let complete = meta.len() == expected as u64;
+            (complete, !complete)
+        }
+        _ => (true, false),
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -2689,6 +2730,7 @@ pub async fn queue_download(
     ftp_path: String,
     filename: String,
     media_title: Option<String>,
+    replace_existing: Option<bool>,
 ) -> Result<u64, String> {
     let db = db_state.inner().clone();
     let config = db.load_config()?;
@@ -2696,10 +2738,13 @@ pub async fn queue_download(
     let tmdb_genres: Option<String> = db_state.get_tmdb_genres_by_path(&ftp_path).ok().flatten();
     let local_path = compute_local_path(&config, &ftp_path, &filename, db_media_type.as_deref(), tmdb_genres.as_deref())?;
 
-    // Deduplicate: if this ftp_path is already Queued or Downloading, return the existing id.
+    let local_str = local_path.to_string_lossy().to_string();
+
+    // Deduplicate: if this file (or another FTP file saved to the same local
+    // file) is already Queued or Downloading, return the existing id.
     let existing_id = {
         let queue = queue_state.lock().unwrap();
-        queue.find_active_by_ftp_path(&ftp_path)
+        queue.find_active_for(&ftp_path, &local_str)
     };
     if let Some(id) = existing_id {
         return Ok(id);
@@ -2708,12 +2753,11 @@ pub async fn queue_download(
     std::fs::create_dir_all(local_path.parent().unwrap())
         .map_err(|e| format!("Could not create directory: {e}"))?;
 
-    let local_str = local_path.to_string_lossy().to_string();
-
     let (id, semaphore, cancel_flag) = {
         let mut queue = queue_state.lock().unwrap();
         let added = queue.add(ftp_path.clone(), filename.clone(), local_str.clone(), media_title.clone());
         queue.set_requested_by(added.0, 0);
+        queue.set_replace_existing(added.0, replace_existing.unwrap_or(false));
         added
     };
     persist_download_state(&db, queue_state.inner());
@@ -2744,10 +2788,41 @@ pub async fn queue_download(
 
 #[tauri::command]
 pub async fn get_downloads(
+    db: tauri::State<'_, crate::db::Db>,
     queue: tauri::State<'_, crate::downloads::SharedQueue>,
 ) -> Result<Vec<crate::downloads::DownloadItem>, String> {
-    let queue = queue.lock().unwrap();
-    Ok(queue.items.clone())
+    Ok(downloads_snapshot(db.inner(), queue.inner()))
+}
+
+/// How often finished downloads are checked against the disk. The list is
+/// polled every second or so; the check is a `stat` per finished item.
+const FINISHED_AUDIT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);
+static LAST_FINISHED_AUDIT: LazyLock<Mutex<Option<std::time::Instant>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+/// The download list, after turning finished downloads whose file has gone
+/// or changed size into failed ones (at most every `FINISHED_AUDIT_INTERVAL`).
+pub(crate) fn downloads_snapshot(
+    db: &crate::db::Db,
+    queue_state: &crate::downloads::SharedQueue,
+) -> Vec<crate::downloads::DownloadItem> {
+    let due = {
+        let mut last = LAST_FINISHED_AUDIT.lock().unwrap();
+        let due = last.map_or(true, |at| at.elapsed() >= FINISHED_AUDIT_INTERVAL);
+        if due {
+            *last = Some(std::time::Instant::now());
+        }
+        due
+    };
+    let (items, changed) = {
+        let mut queue = queue_state.lock().unwrap();
+        let changed = due && queue.flag_broken_finished();
+        (queue.items.clone(), changed)
+    };
+    if changed {
+        db.save_download_state(&items).ok();
+    }
+    items
 }
 
 #[tauri::command]
@@ -2803,6 +2878,7 @@ pub async fn delete_download(
     };
     // Delete the file from disk. Ignore errors (file may not exist yet).
     if let Some(path) = local_path {
+        std::fs::remove_file(crate::downloads::partial_path(&path)).ok();
         let path = std::path::PathBuf::from(&path);
         std::fs::remove_file(&path).ok();
         // Clean up the now-empty per-title (and alpha) folders so a deleted
@@ -3371,9 +3447,7 @@ pub async fn check_media_badges(
         std::collections::HashMap::new();
 
     for item in items {
-        let downloaded = compute_local_path(&config, &item.ftp_path, &item.filename, item.media_type.as_deref(), None)
-            .map(|path| path.exists())
-            .unwrap_or(false);
+        let (downloaded, size_mismatch) = local_copy_state(&config, &item);
 
         let check = if let Some(cache_key) = plex_badge_cache_key(&item) {
             if let Some(hit) = plex_badge_cache.get(&cache_key).cloned() {
@@ -3405,6 +3479,7 @@ pub async fn check_media_badges(
         results.push(MediaBadgeResult {
             id: item.id,
             downloaded,
+            size_mismatch,
             in_emby: check.hit,
             plex_in_library: Some(check.plex_hit),
             emby_in_library: Some(check.emby_hit),
@@ -3914,15 +3989,6 @@ pub async fn trigger_watchlist_auto_downloads(
             continue;
         }
 
-        // Skip if already Queued or Downloading
-        {
-            let q = queue.lock().unwrap();
-            if q.find_active_by_ftp_path(&item.ftp_path).is_some() {
-                println!("[watchlist] auto-download: '{}' already in queue, skipping", item.filename);
-                continue;
-            }
-        }
-
         let local_path = match compute_local_path(
             &config,
             &item.ftp_path,
@@ -3949,6 +4015,17 @@ pub async fn trigger_watchlist_auto_downloads(
         }
 
         let local_str = local_path.to_string_lossy().to_string();
+
+        // Skip if already Queued or Downloading (also under another FTP
+        // folder that saves to the same local file).
+        {
+            let q = queue.lock().unwrap();
+            if q.find_active_for(&item.ftp_path, &local_str).is_some() {
+                println!("[watchlist] auto-download: '{}' already in queue, skipping", item.filename);
+                continue;
+            }
+        }
+
         let (id, semaphore, cancel_flag) = {
             let mut q = queue.lock().unwrap();
             q.add(
@@ -6136,7 +6213,35 @@ mod media_server_presence_tests {
             imdb_id: None,
             tmdb_id: tmdb,
             media_type: Some(media_type.to_string()),
+            size_bytes: None,
         }
+    }
+
+    #[test]
+    fn local_copy_counts_only_with_the_ftp_size() {
+        let dir = std::env::temp_dir().join(format!("boxteam-badge-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        let config: crate::db::AppConfig = serde_json::from_value(json!({
+            "ftp_host": "ftp.example.test", "ftp_port": 21, "ftp_user": "u", "ftp_pass": "p",
+            "ftp_root": "/", "tmdb_api_key": "", "default_language": "es",
+            "download_folder": dir.to_string_lossy(), "folder_types": "{}",
+            "max_concurrent_downloads": 2
+        }))
+        .expect("config json");
+        let mut q = query("Show (2022) S01E01.mkv", "Show", Some(2022), None, "tv");
+        assert_eq!(super::local_copy_state(&config, &q), (false, false), "nothing on disk");
+
+        let path = super::compute_local_path(&config, &q.ftp_path, &q.filename, q.media_type.as_deref(), None)
+            .expect("local path");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, vec![0u8; 10]).unwrap();
+
+        assert_eq!(super::local_copy_state(&config, &q), (true, false), "size unknown: trust the file");
+        q.size_bytes = Some(10);
+        assert_eq!(super::local_copy_state(&config, &q), (true, false));
+        q.size_bytes = Some(25);
+        assert_eq!(super::local_copy_state(&config, &q), (false, true), "short copy is broken");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     async fn serve(app: Router) -> String {

@@ -41,7 +41,18 @@ import { useIndexing, MediaItem } from "../hooks/useIndexing";
 import { useDownload } from "../hooks/useDownload";
 import DuplicateDownloadDialog from "../features/mediaServers/DuplicateDownloadDialog";
 import { useDuplicateDownloadGuard } from "../features/mediaServers/useDuplicateDownloadGuard";
-import type { MediaBadge } from "../features/mediaServers/presence";
+import {
+  fromBadgeResult,
+  toBadgeQuery,
+  type MediaBadge,
+  type MediaBadgeResult,
+} from "../features/mediaServers/presence";
+import {
+  localCopyOf,
+  needsDownload,
+  type DownloadOptions,
+} from "../features/downloads/localCopy";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { useDownloads } from "../hooks/useDownloads";
 import FilterBar, { type Filters } from "../components/FilterBar";
 import FilterChipRow from "../components/FilterChipRow";
@@ -667,19 +678,7 @@ export default function Library({
   const ratingsRefresh = useRatingsRefresh();
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [ftpHost, setFtpHost] = useState<string | null>(null);
-  const [badgeMap, setBadgeMap] = useState<
-    Record<
-      number,
-      {
-        downloaded?: boolean;
-        inEmby?: boolean;
-        plexInLibrary?: boolean;
-        embyInLibrary?: boolean;
-        cache?: string;
-        debug?: string;
-      }
-    >
-  >({});
+  const [badgeMap, setBadgeMap] = useState<Record<number, MediaBadge>>({});
   const [badgeRefreshTick, setBadgeRefreshTick] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const hasStartedInitialIndexRef = useRef(false);
@@ -1035,40 +1034,36 @@ export default function Library({
   const { confirmDownload, dialogRequest, chooseDuplicate } =
     useDuplicateDownloadGuard({ badgeMap, onBadges: mergeBadges });
 
-  /** Download one item, asking first if it is already on Plex/Emby. */
-  const guardedDownload = async (item: MediaItem): Promise<number> => {
+  /** A complete copy the user asked to download again, awaiting confirmation. */
+  const [redownloadItem, setRedownloadItem] = useState<MediaItem | null>(null);
+
+  /**
+   * Download one item, asking first if it is already on Plex/Emby. With
+   * `replace` (the file is already downloaded) it asks to confirm instead.
+   */
+  const guardedDownload = async (
+    item: MediaItem,
+    options?: DownloadOptions,
+  ): Promise<number> => {
     if (isDownloadPending(item.ftp_path)) return -1;
+    if (options?.replace) {
+      setRedownloadItem(item);
+      return -1;
+    }
     const [confirmed] = await confirmDownload([item]);
     if (!confirmed) return -1;
     return startDownload(confirmed);
   };
 
+  const copyOf = (ep: MediaItem) =>
+    localCopyOf(downloadMap.get(ep.ftp_path), badgeMap[ep.id], isDownloadPending(ep.ftp_path));
+
   const handleDownloadSeason = async (seasonEpisodes: MediaItem[]) => {
-    const pending = seasonEpisodes.filter((ep) => {
-      const existingDownload = downloadMap.get(ep.ftp_path);
-      return !(
-        isDownloadPending(ep.ftp_path) ||
-        existingDownload?.status === "queued" ||
-        existingDownload?.status === "downloading" ||
-        existingDownload?.status === "done" ||
-        badgeMap[ep.id]?.downloaded === true
-      );
-    });
+    // Complete copies are skipped; broken ones (wrong size) are fetched again.
+    const pending = seasonEpisodes.filter((ep) => needsDownload(copyOf(ep)));
     const episodes = await confirmDownload(pending);
     for (const ep of episodes) {
-      const existingDownload = downloadMap.get(ep.ftp_path);
-      const isActive =
-        isDownloadPending(ep.ftp_path) ||
-        existingDownload?.status === "queued" ||
-        existingDownload?.status === "downloading";
-      const isAlreadyDownloaded =
-        existingDownload?.status === "done" ||
-        badgeMap[ep.id]?.downloaded === true;
-
-      if (isActive || isAlreadyDownloaded) {
-        continue;
-      }
-
+      if (!needsDownload(copyOf(ep))) continue;
       await startDownload(ep);
     }
   };
@@ -1489,17 +1484,7 @@ export default function Library({
   );
   const badgePayload = useMemo(
     () =>
-      visibleItems.map((item) => ({
-        id: item.id,
-        ftpPath: item.ftp_path,
-        filename: item.filename,
-        title: item.tmdb_title ?? item.title ?? null,
-        titleEn: item.tmdb_title_en ?? null,
-        year: item.year ?? null,
-        imdbId: item.imdb_id ?? null,
-        tmdbId: item.tmdb_id ?? null,
-        mediaType: item.media_type ?? item.tmdb_type ?? null,
-      })),
+      visibleItems.map(toBadgeQuery),
     [visibleItems],
   );
   const badgeWindowKey = useMemo(
@@ -1745,15 +1730,7 @@ export default function Library({
     const startedAt = Date.now();
     const requestId = ++badgeRequestIdRef.current;
     const run = async () => {
-      const mergedResults: Array<{
-        id: number;
-        downloaded: boolean;
-        in_emby: boolean;
-        plex_in_library?: boolean;
-        emby_in_library?: boolean;
-        cache?: string;
-        debug?: string;
-      }> = [];
+      const mergedResults: Array<MediaBadgeResult> = [];
 
       let cursor = 0;
       const workers = Math.min(6, badgePayload.length);
@@ -1767,15 +1744,7 @@ export default function Library({
 
           try {
             const single = await call<
-              Array<{
-                id: number;
-                downloaded: boolean;
-                in_emby: boolean;
-                plex_in_library?: boolean;
-                emby_in_library?: boolean;
-                cache?: string;
-                debug?: string;
-              }>
+              Array<MediaBadgeResult>
             >("check_media_badges", {
               items: [badgePayload[index]],
             });
@@ -1787,14 +1756,7 @@ export default function Library({
               // Progressive UI update: paint badge as soon as each item resolves.
               setBadgeMap((prev) => ({
                 ...prev,
-                [result.id]: {
-                  downloaded: result.downloaded,
-                  inEmby: result.in_emby,
-                  plexInLibrary: result.plex_in_library,
-                  embyInLibrary: result.emby_in_library,
-                  cache: result.cache,
-                  debug: result.debug,
-                },
+                [result.id]: fromBadgeResult(result),
               }));
             }
           } catch {
@@ -1860,17 +1822,7 @@ export default function Library({
 
     const requestId = ++badgeRequestIdRef.current;
 
-    const payload = episodes.map((ep) => ({
-      id: ep.id,
-      ftpPath: ep.ftp_path,
-      filename: ep.filename,
-      title: ep.tmdb_title ?? ep.title ?? null,
-      titleEn: ep.tmdb_title_en ?? null,
-      year: ep.year ?? null,
-      imdbId: ep.imdb_id ?? null,
-      tmdbId: ep.tmdb_id ?? null,
-      mediaType: ep.media_type ?? ep.tmdb_type ?? null,
-    }));
+    const payload = episodes.map(toBadgeQuery);
 
     const run = async () => {
       let cursor = 0;
@@ -1885,29 +1837,14 @@ export default function Library({
 
           try {
             const single = await call<
-              Array<{
-                id: number;
-                downloaded: boolean;
-                in_emby: boolean;
-                plex_in_library?: boolean;
-                emby_in_library?: boolean;
-                cache?: string;
-                debug?: string;
-              }>
+              Array<MediaBadgeResult>
             >("check_media_badges", { items: [payload[index]] });
 
             if (single[0] && requestId === badgeRequestIdRef.current) {
               const result = single[0];
               setBadgeMap((prev) => ({
                 ...prev,
-                [result.id]: {
-                  downloaded: result.downloaded,
-                  inEmby: result.in_emby,
-                  plexInLibrary: result.plex_in_library,
-                  embyInLibrary: result.emby_in_library,
-                  cache: result.cache,
-                  debug: result.debug,
-                },
+                [result.id]: fromBadgeResult(result),
               }));
             }
           } catch {
@@ -4010,6 +3947,23 @@ export default function Library({
         request={dialogRequest}
         language={language}
         onChoose={chooseDuplicate}
+      />
+
+      <ConfirmDialog
+        open={redownloadItem !== null}
+        title={t(language, "detail.redownloadTitle")}
+        description={t(language, "detail.redownloadBody", {
+          name: redownloadItem?.filename ?? "",
+        })}
+        confirmLabel={t(language, "detail.redownload")}
+        tone="primary"
+        cancelLabel={t(language, "common.cancel")}
+        onCancel={() => setRedownloadItem(null)}
+        onConfirm={() => {
+          const item = redownloadItem;
+          setRedownloadItem(null);
+          if (item) void startDownload(item, { replace: true }).catch(() => {});
+        }}
       />
 
       {watchlistShowAdd && (

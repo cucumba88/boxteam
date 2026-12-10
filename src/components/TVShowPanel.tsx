@@ -1,17 +1,21 @@
 import { useMemo, useState } from "react";
 import { isTauri } from "../lib/transport";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Download,
   Folder,
   Pencil,
+  RotateCcw,
   Tv2,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { PlexIcon, EmbyIcon } from "./ServerIcons";
 import type { MediaItem } from "../hooks/useIndexing";
+import { localCopyOf, needsDownload, type DownloadOptions } from "../features/downloads/localCopy";
+import type { MediaBadge } from "../features/mediaServers/presence";
 import type { DownloadItem } from "../hooks/useDownloads";
 import WatchlistButton from "../features/watchlist/WatchlistButton";
 import type { AddWatchlistParams } from "../features/watchlist/types";
@@ -318,21 +322,11 @@ function EpisodeRow({
 }: {
   episode: MediaItem;
   language: AppLanguage;
-  onDownload: (item: MediaItem) => void;
+  onDownload: (item: MediaItem, options?: DownloadOptions) => void;
   onFixMatch: (items: MediaItem[]) => void;
   downloadMap: Map<string, DownloadItem>;
   isDownloadPending: (ftpPath: string) => boolean;
-  downloadedBadgeMap: Record<
-    number,
-    {
-      downloaded?: boolean;
-      inEmby?: boolean;
-      plexInLibrary?: boolean;
-      embyInLibrary?: boolean;
-      cache?: string;
-      debug?: string;
-    }
-  >;
+  downloadedBadgeMap: Record<number, MediaBadge>;
   isMobile: boolean;
 }) {
   const episodeData = resolvedEpisodeData(episode);
@@ -350,21 +344,23 @@ function EpisodeRow({
       .map((l) => l.trim())
       .filter(Boolean) ?? [];
 
-  const downloadItem = downloadMap.get(episode.ftp_path);
-  const isDownloading =
-    isDownloadPending(episode.ftp_path) ||
-    downloadItem?.status === "queued" ||
-    downloadItem?.status === "downloading";
-  const isDownloaded =
-    downloadItem?.status === "done" ||
-    downloadedBadgeMap[episode.id]?.downloaded === true;
+  const copy = localCopyOf(
+    downloadMap.get(episode.ftp_path),
+    downloadedBadgeMap[episode.id],
+    isDownloadPending(episode.ftp_path),
+  );
+  const isDownloading = copy === "active";
+  const isDownloaded = copy === "complete";
+  const isBroken = copy === "broken";
   const inPlex = downloadedBadgeMap[episode.id]?.plexInLibrary === true;
   const inEmby = downloadedBadgeMap[episode.id]?.embyInLibrary === true;
   const downloadTooltip = isDownloaded
-    ? t(language, "detail.alreadyDownloadedHint")
+    ? `${t(language, "detail.alreadyDownloaded")}. ${t(language, "detail.redownloadHint")}`
     : isDownloading
       ? t(language, "downloads.downloading")
-      : t(language, "tv.downloadEpisode");
+      : isBroken
+        ? t(language, "detail.brokenCopyHint")
+        : t(language, "tv.downloadEpisode");
 
   return (
     <div
@@ -518,10 +514,10 @@ function EpisodeRow({
         />
         <IconActionButton
           title={downloadTooltip}
-          icon={Download}
+          icon={isDownloaded ? RotateCcw : isBroken ? AlertTriangle : Download}
           tone={isDownloaded ? "muted" : "primary"}
-          onClick={() => onDownload(episode)}
-          disabled={isDownloading || isDownloaded}
+          onClick={() => onDownload(episode, isDownloaded ? { replace: true } : undefined)}
+          disabled={isDownloading}
         />
       </div>
     </div>
@@ -644,22 +640,12 @@ function SeasonGroup({
   season: number | null;
   episodes: MediaItem[];
   language: AppLanguage;
-  onDownload: (item: MediaItem) => void;
+  onDownload: (item: MediaItem, options?: DownloadOptions) => void;
   onDownloadSeason: (episodes: MediaItem[]) => void;
   onFixMatch: (items: MediaItem[]) => void;
   downloadMap: Map<string, DownloadItem>;
   isDownloadPending: (ftpPath: string) => boolean;
-  downloadedBadgeMap: Record<
-    number,
-    {
-      downloaded?: boolean;
-      inEmby?: boolean;
-      plexInLibrary?: boolean;
-      embyInLibrary?: boolean;
-      cache?: string;
-      debug?: string;
-    }
-  >;
+  downloadedBadgeMap: Record<number, MediaBadge>;
   isMobile: boolean;
 }) {
   const [open, setOpen] = useState(true);
@@ -694,17 +680,15 @@ function SeasonGroup({
           season: String(season).padStart(2, "0"),
         })
       : t(language, "tv.unknownSeason");
-  const downloadableEpisodes = episodes.filter((episode) => {
-    const downloadItem = downloadMap.get(episode.ftp_path);
-    const isActive =
-      isDownloadPending(episode.ftp_path) ||
-      downloadItem?.status === "queued" ||
-      downloadItem?.status === "downloading";
-    const isDone =
-      downloadItem?.status === "done" ||
-      downloadedBadgeMap[episode.id]?.downloaded === true;
-    return !isActive && !isDone;
-  });
+  const downloadableEpisodes = episodes.filter((episode) =>
+    needsDownload(
+      localCopyOf(
+        downloadMap.get(episode.ftp_path),
+        downloadedBadgeMap[episode.id],
+        isDownloadPending(episode.ftp_path),
+      ),
+    ),
+  );
 
   return (
     <section
@@ -810,17 +794,15 @@ function SeasonGroup({
             <div key={group.folderName}>
               {grouped.length > 1 &&
                 (() => {
-                  const downloadableGroupEpisodes = eps.filter((episode) => {
-                    const downloadItem = downloadMap.get(episode.ftp_path);
-                    const isActive =
-                      isDownloadPending(episode.ftp_path) ||
-                      downloadItem?.status === "queued" ||
-                      downloadItem?.status === "downloading";
-                    const isDone =
-                      downloadItem?.status === "done" ||
-                      downloadedBadgeMap[episode.id]?.downloaded === true;
-                    return !isActive && !isDone;
-                  });
+                  const downloadableGroupEpisodes = eps.filter((episode) =>
+    needsDownload(
+      localCopyOf(
+        downloadMap.get(episode.ftp_path),
+        downloadedBadgeMap[episode.id],
+        isDownloadPending(episode.ftp_path),
+      ),
+    ),
+  );
 
                   return (
                     <GroupHeader
@@ -882,7 +864,7 @@ export default function TVShowPanel({
   allEpisodes: MediaItem[];
   language: AppLanguage;
   onClose: () => void;
-  onDownload: (item: MediaItem) => void;
+  onDownload: (item: MediaItem, options?: DownloadOptions) => void;
   onDownloadSeason: (episodes: MediaItem[]) => void;
   onFixMatch: (items: MediaItem[]) => void;
   onDevCheckInLibrary?: (item: MediaItem) => Promise<void>;
@@ -891,17 +873,7 @@ export default function TVShowPanel({
   onRemoveFromWatchlist?: (tmdbId: number) => Promise<void>;
   downloadMap: Map<string, DownloadItem>;
   isDownloadPending: (ftpPath: string) => boolean;
-  downloadedBadgeMap: Record<
-    number,
-    {
-      downloaded?: boolean;
-      inEmby?: boolean;
-      plexInLibrary?: boolean;
-      embyInLibrary?: boolean;
-      cache?: string;
-      debug?: string;
-    }
-  >;
+  downloadedBadgeMap: Record<number, MediaBadge>;
 }) {
   const [filterRelease, setFilterRelease] = useState("all");
   const [filterResolution, setFilterResolution] = useState("all");
@@ -1007,17 +979,15 @@ export default function TVShowPanel({
       return false;
     return true;
   });
-  const downloadableFiltered = filtered.filter((episode) => {
-    const downloadItem = downloadMap.get(episode.ftp_path);
-    const isActive =
-      isDownloadPending(episode.ftp_path) ||
-      downloadItem?.status === "queued" ||
-      downloadItem?.status === "downloading";
-    const isDone =
-      downloadItem?.status === "done" ||
-      downloadedBadgeMap[episode.id]?.downloaded === true;
-    return !isActive && !isDone;
-  });
+  const downloadableFiltered = filtered.filter((episode) =>
+    needsDownload(
+      localCopyOf(
+        downloadMap.get(episode.ftp_path),
+        downloadedBadgeMap[episode.id],
+        isDownloadPending(episode.ftp_path),
+      ),
+    ),
+  );
 
   const filteredBySeason = filtered.reduce<Record<string, MediaItem[]>>(
     (acc, ep) => {
