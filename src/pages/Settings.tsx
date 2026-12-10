@@ -10,6 +10,7 @@ import {
   Gauge,
   Globe,
   HardDrive,
+  Inbox,
   Languages,
   MonitorPlay,
   Palette,
@@ -68,6 +69,8 @@ import AppUpdatesSection from "../features/updates/AppUpdatesSection";
 import { TelegramBotGuide } from "../features/uploads/TelegramBotGuide";
 import TelegramSetupWizard from "../features/notifications/TelegramSetupWizard";
 import WebBackupControls from "../features/backups/WebBackupControls";
+import PeticionesSettings from "../features/peticiones/PeticionesSettings";
+import { announcePeticionesAccountChange } from "../features/peticiones/usePeticionesAccount";
 import {
   SETTINGS_GROUPS,
   SettingsNavContext,
@@ -124,6 +127,7 @@ interface Config {
   omdb_api_key: string;
   tvdb_api_key: string;
   rating_source_order: string;
+  peticiones_url: string;
 }
 
 interface GenreDestRule {
@@ -892,7 +896,7 @@ export default function Settings({
   /** FTP write probe passed: shows the Telegram bot setup guide. */
   canUpload?: boolean;
   /** Section to open and scroll to on mount. */
-  focusSection?: "telegram" | null;
+  focusSection?: "telegram" | "peticiones" | null;
   /** Library wiped from the danger zone: clear the grid and re-index. */
   onLibraryReset?: () => void;
 }) {
@@ -929,7 +933,12 @@ export default function Settings({
   // Settings menu: which block is shown, and the search text (which, when
   // set, shows matching sections from every block instead).
   const [activeGroup, setActiveGroupState] = useState<SettingsGroupId>(
-    () => (focusSection === "telegram" ? "notifications" : readStoredGroup()) ?? "general",
+    () =>
+      (focusSection === "telegram"
+        ? "notifications"
+        : focusSection === "peticiones"
+          ? "connection"
+          : readStoredGroup()) ?? "general",
   );
   const [settingsQuery, setSettingsQuery] = useState("");
   const setActiveGroup = (group: SettingsGroupId) => {
@@ -1142,11 +1151,11 @@ export default function Settings({
   const focusedRef = useRef(false);
   const formReady = form !== null;
   useEffect(() => {
-    if (focusSection !== "telegram" || !formReady || focusedRef.current) return;
+    if (!focusSection || !formReady || focusedRef.current) return;
     focusedRef.current = true;
-    if (canWrite) setNotifTab("bot");
+    if (focusSection === "telegram" && canWrite) setNotifTab("bot");
     const id = panelRef.current?.querySelector<HTMLElement>(
-      '[data-settings-anchor="telegram"]',
+      `[data-settings-anchor="${focusSection}"]`,
     )?.id;
     if (id) jumpToSection(id);
     // One-shot (ref): jumpToSection is recreated on every render.
@@ -1459,6 +1468,8 @@ export default function Settings({
     setSaving(true);
     try {
       await call("save_config", { config: form });
+      // The Peticiones tab shows or hides with the server URL.
+      announcePeticionesAccountChange();
       await call("set_max_concurrent", {
         max: form.max_concurrent_downloads ?? 2,
       });
@@ -3298,6 +3309,30 @@ export default function Settings({
                   </div>
                 </div>
               </div>
+            </SectionCard>
+            <SectionCard
+              group="connection"
+              anchor="peticiones"
+              keywords="peticiones requests pedir votar servidor bot telegram"
+              icon={Inbox}
+              title={language === "es" ? "Peticiones" : "Requests"}
+              description={
+                language === "es"
+                  ? "Conecta con el servidor de peticiones del grupo para pedir títulos y votar desde BoxTeam."
+                  : "Connect to the group's request server to ask for titles and vote from BoxTeam."
+              }
+              defaultOpen={focusSection === "peticiones"}
+            >
+              <PeticionesSettings
+                language={language}
+                url={form.peticiones_url ?? ""}
+                onUrlChange={(value) =>
+                  setForm((f) => (f ? { ...f, peticiones_url: value } : f))
+                }
+                savedUrl={savedForm?.peticiones_url ?? ""}
+                canWrite={canWrite}
+                canTest={canConfigureChannel}
+              />
             </SectionCard>
             {isTauri() && (
               <SectionCard

@@ -1,0 +1,389 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, Search, X } from "lucide-react";
+import Button from "../../components/ui/Button";
+import { useIsMobile } from "../../hooks/useIsMobile";
+import { formInputStandard, formSelectStandard } from "../../lib/formStyles";
+import type { AppLanguage } from "../../utils/mediaLanguage";
+import type { TmdbSeason } from "../watchlist/types";
+import { errorMessage, type AskResult } from "./types";
+import type { TmdbSearchResult } from "./usePeticiones";
+
+const TMDB_IMG = "https://image.tmdb.org/t/p/w154";
+
+interface PeticionAskModalProps {
+  language: AppLanguage;
+  search: (query: string, mediaType: "movie" | "tv") => Promise<TmdbSearchResult[]>;
+  seasons: (tmdbId: number) => Promise<TmdbSeason[]>;
+  onAsk: (mediaType: "movie" | "tv", tmdbId: number, season: number | null) => Promise<AskResult>;
+  onDone: (result: AskResult) => void;
+  onClose: () => void;
+}
+
+/** Search TMDB, pick a title (and a season for series), ask for it. When
+ *  someone already asked for it the server adds the user's vote instead. */
+export default function PeticionAskModal({
+  language,
+  search,
+  seasons,
+  onAsk,
+  onDone,
+  onClose,
+}: PeticionAskModalProps) {
+  const es = language === "es";
+  const isMobile = useIsMobile();
+  const [mediaType, setMediaType] = useState<"movie" | "tv">("movie");
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<TmdbSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [selected, setSelected] = useState<TmdbSearchResult | null>(null);
+  const [seasonList, setSeasonList] = useState<TmdbSeason[] | null>(null);
+  const [season, setSeason] = useState<number>(1);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => inputRef.current?.focus(), 50);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const runSearch = async () => {
+    if (!query.trim()) return;
+    setSearching(true);
+    setError("");
+    setResults([]);
+    try {
+      const found = await search(query.trim(), mediaType);
+      setResults(found);
+      if (found.length === 0) setError(es ? "No hay resultados." : "No results.");
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const pick = async (r: TmdbSearchResult) => {
+    const type = r.media_type ?? mediaType;
+    setMediaType(type);
+    setSelected(r);
+    setError("");
+    setSeasonList(null);
+    if (type === "tv") {
+      try {
+        const list = await seasons(r.id);
+        setSeasonList(list);
+        const last = list[list.length - 1];
+        setSeason(last ? last.season_number : 1);
+      } catch (e) {
+        setError(errorMessage(e));
+        setSeasonList([]);
+      }
+    }
+  };
+
+  const confirm = async () => {
+    if (!selected) return;
+    setSending(true);
+    setError("");
+    try {
+      const result = await onAsk(mediaType, selected.id, mediaType === "tv" ? season : null);
+      onDone(result);
+      onClose();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const titleOf = (r: TmdbSearchResult) => (es ? r.title : (r.title_en ?? r.title));
+  const tvNeedsSeason = mediaType === "tv" && (seasonList === null || seasonList.length === 0);
+
+  const chip = (active: boolean): React.CSSProperties => ({
+    border: "none",
+    borderRadius: "var(--radius-full)",
+    padding: "5px 12px",
+    cursor: "pointer",
+    fontSize: 12.5,
+    fontWeight: 600,
+    background: active ? "var(--color-primary)" : "var(--color-surface-2)",
+    color: active ? "#fff" : "var(--color-text-muted)",
+    transition: "background 0.15s ease",
+  });
+
+  const body = (
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(0,0,0,0.7)",
+        backdropFilter: "blur(4px)",
+        zIndex: 1000,
+        display: "flex",
+        alignItems: isMobile ? "flex-end" : "center",
+        justifyContent: "center",
+        padding: isMobile ? 0 : 16,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={es ? "Pedir un título" : "Request a title"}
+        style={{
+          background: "var(--color-surface)",
+          border: "1px solid var(--color-border)",
+          borderRadius: isMobile ? "var(--radius-lg) var(--radius-lg) 0 0" : "var(--radius-lg)",
+          width: "100%",
+          maxWidth: isMobile ? "100%" : 600,
+          maxHeight: isMobile ? "88vh" : "85vh",
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            padding: "14px 16px",
+            borderBottom: "1px solid var(--color-border)",
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+          }}
+        >
+          {selected && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelected(null);
+                setError("");
+              }}
+              aria-label={es ? "Volver" : "Back"}
+              style={iconBtn}
+            >
+              <ArrowLeft size={17} />
+            </button>
+          )}
+          <h2 style={{ margin: 0, fontSize: 16, fontWeight: 650, color: "var(--color-text)", flex: 1 }}>
+            {es ? "Pedir un título" : "Request a title"}
+          </h2>
+          <button type="button" onClick={onClose} aria-label={es ? "Cerrar" : "Close"} style={iconBtn}>
+            <X size={18} />
+          </button>
+        </div>
+
+        {selected ? (
+          <div style={{ padding: 18, display: "flex", flexDirection: "column", gap: 16, overflowY: "auto" }}>
+            <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
+              {selected.poster_path ? (
+                <img
+                  src={`${TMDB_IMG}${selected.poster_path}`}
+                  alt=""
+                  style={{ width: 76, borderRadius: "var(--radius)", flexShrink: 0 }}
+                />
+              ) : (
+                <div style={{ ...posterStub, width: 76, height: 114 }} />
+              )}
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: "var(--color-text)", overflowWrap: "anywhere" }}>
+                  {titleOf(selected)}
+                </div>
+                <div style={{ fontSize: 13, color: "var(--color-text-muted)", marginTop: 2 }}>
+                  {[selected.release_date?.slice(0, 4), mediaType === "tv" ? (es ? "Serie" : "Series") : es ? "Película" : "Movie"]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              </div>
+            </div>
+
+            {mediaType === "tv" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <label htmlFor="peticion-season" style={labelStyle}>
+                  {es ? "Temporada" : "Season"}
+                </label>
+                {seasonList === null ? (
+                  <span style={muted}>{es ? "Cargando temporadas…" : "Loading seasons…"}</span>
+                ) : seasonList.length === 0 ? (
+                  <span style={muted}>
+                    {es ? "TMDB no tiene temporadas para esta serie." : "TMDB has no seasons for this show."}
+                  </span>
+                ) : (
+                  <select
+                    id="peticion-season"
+                    value={season}
+                    onChange={(e) => setSeason(Number(e.target.value))}
+                    style={formSelectStandard}
+                  >
+                    {seasonList.map((s) => (
+                      <option key={s.season_number} value={s.season_number}>
+                        {s.name || `${es ? "Temporada" : "Season"} ${s.season_number}`}
+                        {s.air_date ? ` (${s.air_date.slice(0, 4)})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            <p style={{ ...muted, margin: 0 }}>
+              {es
+                ? "Si alguien ya lo ha pedido, sumas tu voto a su petición."
+                : "If someone already asked for it, your vote is added to theirs."}
+            </p>
+
+            {error && <div style={{ color: "var(--color-danger)", fontSize: 13 }}>{error}</div>}
+
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <Button variant="ghost" onClick={() => setSelected(null)}>
+                {es ? "Cancelar" : "Cancel"}
+              </Button>
+              <Button variant="primary" disabled={sending || tvNeedsSeason} onClick={() => void confirm()}>
+                {sending ? (es ? "Pidiendo…" : "Sending…") : es ? "Pedir" : "Request"}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div
+              style={{
+                padding: "12px 16px",
+                borderBottom: "1px solid var(--color-border)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+            >
+              <div style={{ display: "flex", gap: 6 }}>
+                <button type="button" style={chip(mediaType === "movie")} onClick={() => setMediaType("movie")}>
+                  {es ? "Película" : "Movie"}
+                </button>
+                <button type="button" style={chip(mediaType === "tv")} onClick={() => setMediaType("tv")}>
+                  {es ? "Serie" : "Series"}
+                </button>
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+                  <Search
+                    size={15}
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      left: 11,
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      color: "var(--color-text-muted)",
+                      pointerEvents: "none",
+                    }}
+                  />
+                  <input
+                    ref={inputRef}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void runSearch();
+                    }}
+                    placeholder={es ? "Título, enlace de TMDB o id de IMDb" : "Title, TMDB link or IMDb id"}
+                    aria-label={es ? "Buscar" : "Search"}
+                    style={{ ...formInputStandard, width: "100%", paddingLeft: 34, boxSizing: "border-box" }}
+                  />
+                </div>
+                <Button variant="primary" disabled={searching || !query.trim()} onClick={() => void runSearch()}>
+                  {searching ? (es ? "Buscando…" : "Searching…") : es ? "Buscar" : "Search"}
+                </Button>
+              </div>
+            </div>
+            {error && <div style={{ padding: "10px 16px", ...muted }}>{error}</div>}
+            <div style={{ overflowY: "auto", flex: 1 }}>
+              {results.map((r) => (
+                <button
+                  key={`${r.media_type ?? mediaType}-${r.id}`}
+                  type="button"
+                  onClick={() => void pick(r)}
+                  style={{
+                    display: "flex",
+                    gap: 12,
+                    alignItems: "center",
+                    width: "100%",
+                    padding: "10px 16px",
+                    background: "transparent",
+                    border: "none",
+                    borderBottom: "1px solid var(--color-border)",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    transition: "background 0.15s ease",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = "var(--color-surface-2)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = "transparent";
+                  }}
+                >
+                  {r.poster_path ? (
+                    <img
+                      loading="lazy"
+                      src={`${TMDB_IMG}${r.poster_path}`}
+                      alt=""
+                      style={{ width: 40, height: 60, objectFit: "cover", borderRadius: 4, flexShrink: 0 }}
+                    />
+                  ) : (
+                    <div style={{ ...posterStub, width: 40, height: 60 }} />
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, color: "var(--color-text)", fontSize: 14, overflowWrap: "anywhere" }}>
+                      {titleOf(r)}
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 2 }}>
+                      {r.release_date?.slice(0, 4)}
+                      {r.vote_average ? ` · ★ ${r.vote_average.toFixed(1)}` : ""}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
+  return createPortal(body, document.body);
+}
+
+const iconBtn: React.CSSProperties = {
+  background: "transparent",
+  border: "none",
+  color: "var(--color-text-muted)",
+  cursor: "pointer",
+  padding: 4,
+  display: "inline-flex",
+  borderRadius: "var(--radius)",
+};
+
+const posterStub: React.CSSProperties = {
+  background: "var(--color-surface-2)",
+  borderRadius: 4,
+  flexShrink: 0,
+};
+
+const labelStyle: React.CSSProperties = {
+  fontSize: 12,
+  fontWeight: 700,
+  letterSpacing: "0.04em",
+  textTransform: "uppercase",
+  color: "var(--color-text-muted)",
+};
+
+const muted: React.CSSProperties = { fontSize: 13, color: "var(--color-text-muted)", lineHeight: 1.5 };

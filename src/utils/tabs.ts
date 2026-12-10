@@ -3,6 +3,7 @@ import {
   Clapperboard,
   Download,
   FileText,
+  Inbox,
   LayoutGrid,
   Tv2,
   Upload,
@@ -17,6 +18,7 @@ export type TabId =
   | "documentary"
   | "downloads"
   | "watchlist"
+  | "peticiones"
   | "uploads";
 
 export type SortableTab = "all" | "movie" | "tv" | "documentary" | "watchlist";
@@ -41,6 +43,7 @@ export const TABS: TabDef[] = [
   { id: "tv", labelKey: "nav.tv", icon: Tv2 },
   { id: "documentary", labelKey: "nav.docs", icon: FileText },
   { id: "watchlist", labelKey: "nav.watchlist", icon: Bookmark },
+  { id: "peticiones", labelKey: "nav.peticiones", icon: Inbox },
   { id: "downloads", labelKey: "nav.downloads", icon: Download },
   ...(isTauri()
     ? [{ id: "uploads" as const, labelKey: "nav.uploads", icon: Upload }]
@@ -54,6 +57,7 @@ export const TAB_SLUGS: Record<TabId, string> = {
   documentary: "/documentales",
   downloads: "/descargas",
   watchlist: "/watchlist",
+  peticiones: "/peticiones",
   uploads: "/subidas",
 };
 

@@ -77,6 +77,8 @@ import type {
   QualityProfile,
 } from "../features/watchlist/types";
 import UploadsTab from "../features/uploads/UploadsTab";
+import PeticionesTab from "../features/peticiones/PeticionesTab";
+import { usePeticionesAccount } from "../features/peticiones/usePeticionesAccount";
 import { useUploads } from "../features/uploads/useUploads";
 import Toaster, { pushToast } from "../components/Toaster";
 import IndexErrorToast from "../components/IndexErrorToast";
@@ -546,7 +548,7 @@ export default function Library({
     () => !isTauri() && typeof window !== "undefined" && window.location.pathname === "/ajustes",
   );
   // Section Settings should open on (e.g. the Uploads tab's Telegram guide).
-  const [settingsFocus, setSettingsFocus] = useState<"telegram" | null>(null);
+  const [settingsFocus, setSettingsFocus] = useState<"telegram" | "peticiones" | null>(null);
   useEffect(() => {
     if (!showSettings) setSettingsFocus(null);
   }, [showSettings]);
@@ -1139,10 +1141,24 @@ export default function Library({
 
   // Memoised so the memos that depend on it (sidebar, command palette)
   // don't rebuild on every Library render.
+  // Peticiones only shows once a request server is set up in Settings.
+  const peticionesAccount = usePeticionesAccount();
+  const peticionesTabVisible = Boolean(peticionesAccount.status?.server_url);
   const visibleTabs = useMemo(
-    () => TABS.filter((tab) => tab.id !== "uploads" || uploadsTabVisible),
-    [uploadsTabVisible],
+    () =>
+      TABS.filter(
+        (tab) =>
+          (tab.id !== "uploads" || uploadsTabVisible) &&
+          (tab.id !== "peticiones" || peticionesTabVisible),
+      ),
+    [uploadsTabVisible, peticionesTabVisible],
   );
+  useEffect(() => {
+    if (activeTab === "peticiones" && !peticionesAccount.loading && !peticionesTabVisible) {
+      switchTab("all");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, peticionesAccount.loading, peticionesTabVisible]);
   const mobileBottomTabs = visibleTabs.filter((tab) =>
     (["all", "movie", "tv", "watchlist", "downloads"] as TabId[]).includes(
       tab.id,
@@ -1403,7 +1419,8 @@ export default function Library({
     filtered.length > 0 &&
     activeTab !== "downloads" &&
     activeTab !== "uploads" &&
-    activeTab !== "watchlist";
+    activeTab !== "watchlist" &&
+    activeTab !== "peticiones";
   const alphaIndex = useMemo(
     () => (showAlphaRail ? buildAlphaIndex(filtered, language) : null),
     [filtered, language, showAlphaRail],
@@ -1545,6 +1562,7 @@ export default function Library({
     downloads: t(language, "nav.downloads"),
     watchlist: t(language, "nav.watchlist"),
     uploads: t(language, "nav.uploads" as never),
+    peticiones: t(language, "nav.peticiones"),
   };
 
   useEffect(() => {
@@ -1691,7 +1709,7 @@ export default function Library({
   ]);
 
   useEffect(() => {
-    if (activeTab === "downloads" || activeTab === "watchlist") return;
+    if (activeTab === "downloads" || activeTab === "watchlist" || activeTab === "peticiones") return;
 
     const triggerRefresh = () => setBadgeRefreshTick((prev) => prev + 1);
     const intervalId = window.setInterval(triggerRefresh, 30000);
@@ -1720,6 +1738,7 @@ export default function Library({
     if (
       activeTab === "downloads" ||
       activeTab === "watchlist" ||
+      activeTab === "peticiones" ||
       badgePayload.length === 0
     )
       return;
@@ -1921,7 +1940,7 @@ export default function Library({
           actions: "Actions",
         };
   const sidebarSections: SidebarSection<TabId>[] = useMemo(() => {
-    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "watchlist"];
+    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "watchlist", "peticiones"];
     const transferIds: TabId[] = ["downloads", "uploads"];
     const toItem = (tab: (typeof TABS)[number]) => ({
       id: tab.id,
@@ -1933,6 +1952,7 @@ export default function Library({
       // before the first load lands, or every section would flash "0".
       showZero:
         libraryIds.includes(tab.id) &&
+        tab.id !== "peticiones" &&
         !(tab.id === "watchlist" ? watchlist.loading : initialLoading),
     });
     return [
@@ -3118,7 +3138,8 @@ export default function Library({
                     <>
                       {sectionTitle[activeTab]}
                       {activeTab !== "downloads" &&
-                        activeTab !== "uploads" && (
+                        activeTab !== "uploads" &&
+                        activeTab !== "peticiones" && (
                         <span
                           style={{
                             fontSize: 13,
@@ -3244,7 +3265,8 @@ export default function Library({
               {/* Filter button — mobile only, opens the filter drawer */}
               {isMobile &&
                 activeTab !== "downloads" &&
-                activeTab !== "watchlist" && (
+                activeTab !== "watchlist" &&
+                activeTab !== "peticiones" && (
                   <button
                     onClick={() => setFilterDrawerOpen(true)}
                     title={t(language, "filter.filters" as never)}
@@ -3441,7 +3463,8 @@ export default function Library({
                   </>
                 )
               ) : activeTab === "downloads" ||
-                activeTab === "uploads" ? null : selecting ? (
+                activeTab === "uploads" ||
+                activeTab === "peticiones" ? null : selecting ? (
                 <>
                   {!isMobile && (
                     <span
@@ -3582,7 +3605,8 @@ export default function Library({
         {!isMobile &&
           activeTab !== "downloads" &&
           activeTab !== "uploads" &&
-          activeTab !== "watchlist" && (
+          activeTab !== "watchlist" &&
+          activeTab !== "peticiones" && (
             <div
               style={{
                 padding: "10px 1.5rem",
@@ -3607,7 +3631,8 @@ export default function Library({
         {isMobile &&
           activeTab !== "downloads" &&
           activeTab !== "uploads" &&
-          activeTab !== "watchlist" && (
+          activeTab !== "watchlist" &&
+          activeTab !== "peticiones" && (
             <div
               style={{
                 display: "flex",
@@ -3751,6 +3776,14 @@ export default function Library({
                 onClearCompleted={clearCompletedUploads}
                 onOpenTelegramSettings={() => {
                   setSettingsFocus("telegram");
+                  setShowSettings(true);
+                }}
+              />
+            ) : activeTab === "peticiones" ? (
+              <PeticionesTab
+                language={language}
+                onOpenSettings={() => {
+                  setSettingsFocus("peticiones");
                   setShowSettings(true);
                 }}
               />
