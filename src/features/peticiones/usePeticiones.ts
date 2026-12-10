@@ -11,6 +11,9 @@ import {
   type PeticionesFilter,
 } from "./types";
 
+
+/** How often an open Peticiones tab reloads the list. */
+const REFRESH_MS = 60_000;
 export interface TmdbSearchResult {
   id: number;
   title: string;
@@ -75,6 +78,26 @@ export function usePeticiones(filter: PeticionesFilter, enabled: boolean): UsePe
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Keep the list current while the tab is open: every minute when the
+  // page is visible, and right away when the window comes back.
+  useEffect(() => {
+    if (!enabled) return;
+    const tick = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    const timer = window.setInterval(tick, REFRESH_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [enabled, refresh]);
 
   const replace = useCallback((updated: Peticion) => {
     setRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
