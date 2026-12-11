@@ -4,6 +4,7 @@ import {
   CircleCheck,
   Clapperboard,
   Clock,
+  Download,
   Inbox,
   Plus,
   RefreshCw,
@@ -32,6 +33,7 @@ import {
 import PeticionAskModal from "./PeticionAskModal";
 import { usePeticiones } from "./usePeticiones";
 import { usePeticionesAccount } from "./usePeticionesAccount";
+import { canAutodl, usePeticionAutodl } from "./autodl";
 import {
   isOpen,
   isStaffRole,
@@ -90,6 +92,25 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
     }
   };
   const pet = usePeticiones(filter, connected, sort);
+  const autodl = usePeticionAutodl(connected);
+  const toggleAutodl = async (r: Peticion) => {
+    try {
+      const on = await autodl.toggle(r);
+      pushToast({
+        kind: "success",
+        title: on
+          ? es ? "Se descargará sola cuando esté en el FTP" : "It will download by itself once it's on the FTP"
+          : es ? "Descarga automática desactivada" : "Auto-download turned off",
+        subject: r.title,
+      });
+    } catch (e) {
+      pushToast({
+        kind: "error",
+        title: es ? "No se pudo cambiar la descarga automática" : "Could not change auto-download",
+        subject: e instanceof Error ? e.message : String(e),
+      });
+    }
+  };
   const [asking, setAsking] = useState(false);
   const [rejecting, setRejecting] = useState<number | null>(null);
   const [reason, setReason] = useState("");
@@ -306,6 +327,9 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
                 es={es}
                 staff={staff}
                 busy={pet.busyId === r.id}
+                autodl={autodl.ids.has(r.id)}
+                autodlBusy={autodl.busyId === r.id}
+                onAutodl={() => void toggleAutodl(r)}
                 rejecting={rejecting === r.id}
                 reason={reason}
                 onReason={setReason}
@@ -353,6 +377,10 @@ interface PeticionCardProps {
   es: boolean;
   staff: boolean;
   busy: boolean;
+  /** Marked to download by itself once it's on the FTP. */
+  autodl: boolean;
+  autodlBusy: boolean;
+  onAutodl: () => void;
   rejecting: boolean;
   reason: string;
   onReason: (v: string) => void;
@@ -400,6 +428,9 @@ function PeticionCard({
   es,
   staff,
   busy,
+  autodl,
+  autodlBusy,
+  onAutodl,
   rejecting,
   reason,
   onReason,
@@ -439,6 +470,13 @@ function PeticionCard({
     if (lastVote) setConfirmWithdraw(true);
     else onVote();
   };
+  const autodlLabel = autodl
+    ? es
+      ? "Se descargará sola cuando esté en el FTP. Pulsa para desactivarlo."
+      : "It will download by itself once it's on the FTP. Click to turn off."
+    : es
+      ? "Descargar automáticamente cuando esté en el FTP"
+      : "Download automatically once it's on the FTP";
   const voteLabel = !open
     ? `${r.votes} ${es ? "votos" : "votes"}`
     : r.voted_by_me
@@ -555,6 +593,39 @@ function PeticionCard({
           />
           {r.votes}
         </button>
+        {(canAutodl(r) || autodl) && (
+          <button
+            type="button"
+            onClick={onAutodl}
+            disabled={autodlBusy}
+            aria-pressed={autodl}
+            aria-label={autodlLabel}
+            title={autodlLabel}
+            style={{
+              ...pill,
+              position: "absolute",
+              right: 8,
+              bottom: 8,
+              minHeight: 32,
+              minWidth: 32,
+              padding: "0 9px",
+              justifyContent: "center",
+              fontFamily: "inherit",
+              cursor: autodlBusy ? "wait" : "pointer",
+              opacity: autodlBusy ? 0.6 : 1,
+              background: autodl
+                ? "color-mix(in srgb, var(--color-success) 85%, black 10%)"
+                : "color-mix(in srgb, black 62%, transparent)",
+              borderColor: autodl
+                ? "color-mix(in srgb, white 30%, transparent)"
+                : "color-mix(in srgb, white 22%, transparent)",
+              transition: "background 0.15s ease",
+            }}
+          >
+            <Download size={15} strokeWidth={2.4} aria-hidden="true" />
+            {autodl && <span style={{ fontSize: 12 }}>Auto</span>}
+          </button>
+        )}
       </div>
 
       <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>

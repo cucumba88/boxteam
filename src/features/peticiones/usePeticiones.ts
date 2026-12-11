@@ -3,6 +3,7 @@ import { call } from "../../lib/transport";
 import type { TmdbSeason } from "../watchlist/types";
 import { announcePeticionesAccountChange } from "./usePeticionesAccount";
 import { pushToast } from "../../components/Toaster";
+import { setPeticionAutodl } from "./autodl";
 import {
   errorMessage,
   type AskResult,
@@ -149,6 +150,8 @@ export function usePeticiones(
         const outcome = await call<string>("unvote_peticion", { id: r.id });
         if (outcome === "request_deleted") {
           setRequests((prev) => prev.filter((x) => x.id !== r.id));
+          // A withdrawn request will never be uploaded: drop its mark too.
+          void setPeticionAutodl(r, false).catch(() => undefined);
           pushToast({ kind: "info", title: "Petición retirada", subject: r.title });
         } else if (filter === "mine") {
           setRequests((prev) => prev.filter((x) => x.id !== r.id));

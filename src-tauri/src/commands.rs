@@ -3939,7 +3939,21 @@ pub async fn trigger_watchlist_auto_downloads(
     println!("[watchlist] auto-download: {} candidate file(s) matched watchlist entries", candidates.len());
     // Honour "Latest season" scope: without this, a show followed with
     // scope=latest auto-downloaded its whole back catalogue.
-    let candidates = crate::db::retain_latest_season_candidates(candidates);
+    let mut candidates = crate::db::retain_latest_season_candidates(candidates);
+    // Requests (Peticiones) marked to download by themselves go through the
+    // same best-release pick and grab history.
+    match db.get_peticion_auto_download_candidates() {
+        Ok(extra) => {
+            if !extra.is_empty() {
+                println!("[peticiones] auto-download: {} candidate file(s) matched requests", extra.len());
+            }
+            candidates.extend(extra);
+        }
+        Err(e) => eprintln!("[peticiones] auto-download: could not get candidates: {e}"),
+    }
+    // A title both followed and requested must not be offered twice.
+    let mut seen = std::collections::HashSet::new();
+    candidates.retain(|c| seen.insert(c.ftp_path.clone()));
 
     // Group candidates by (tmdb_id, season, episode) so we pick the best
     // quality version for each distinct piece of content.
@@ -5791,6 +5805,80 @@ pub async fn set_peticion_status(
     reason: Option<String>,
 ) -> Result<crate::peticiones::Peticion, String> {
     crate::peticiones::set_status(&state, 0, id, &status, reason).await.map_err(String::from)
+}
+
+/// Ids of the requests marked to download by themselves.
+#[tauri::command]
+pub async fn list_peticion_autodl(
+    state: tauri::State<'_, crate::db::Db>,
+) -> Result<Vec<i64>, String> {
+    state.peticion_autodl_ids()
+}
+
+/// Marks or unmarks a request to download by itself once it is on the FTP.
+/// Turning it on looks at what is already indexed right away.
+#[tauri::command]
+pub async fn set_peticion_autodl(
+    state: tauri::State<'_, crate::db::Db>,
+    queue_state: tauri::State<'_, crate::downloads::SharedQueue>,
+    app: tauri::AppHandle,
+    id: i64,
+    media_type: String,
+    tmdb_id: i64,
+    season: Option<i64>,
+    title: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let window = app.get_webview_window("main")
+        .filter(|w| w.is_visible().ok().unwrap_or(false));
+    apply_peticion_autodl(
+        state.inner().clone(),
+        queue_state.inner().clone(),
+        window,
+        id,
+        &media_type,
+        tmdb_id,
+        season,
+        &title,
+        enabled,
+    )
+}
+
+/// Shared by the Tauri command and the web handler.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_peticion_autodl(
+    db: crate::db::Db,
+    queue: crate::downloads::SharedQueue,
+    window: Option<tauri::WebviewWindow>,
+    id: i64,
+    media_type: &str,
+    tmdb_id: i64,
+    season: Option<i64>,
+    title: &str,
+    enabled: bool,
+) -> Result<(), String> {
+    if media_type != "movie" && media_type != "tv" {
+        return Err("Tipo de petición no válido".to_string());
+    }
+    if tmdb_id <= 0 || id <= 0 {
+        return Err("Petición no válida".to_string());
+    }
+    let title: String = title.trim().chars().take(300).collect();
+    let season = if media_type == "tv" { season } else { None };
+    // Same default as a new watchlist entry: the first quality profile.
+    let profile_id = db
+        .get_quality_profiles()
+        .ok()
+        .and_then(|ps| ps.into_iter().next())
+        .map(|p| p.id)
+        .unwrap_or(1);
+    db.set_peticion_autodl(id, tmdb_id, media_type, season, &title, profile_id, enabled)?;
+    if enabled {
+        tokio::spawn(async move {
+            trigger_watchlist_auto_downloads(db, queue, window).await;
+        });
+    }
+    Ok(())
 }
 
 #[tauri::command]

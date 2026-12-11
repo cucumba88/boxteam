@@ -205,6 +205,8 @@ fn build_router(state: AppState) -> Router {
         .route("/peticiones/{id}/vote",                 delete(handlers::unvote_peticion_handler))
         .route("/peticiones/{id}/status",               post(handlers::set_peticion_status_handler))
         .route("/peticiones/{id}/note",                 post(handlers::set_peticion_note_handler))
+        .route("/peticiones/{id}/autodl",               put(handlers::set_peticion_autodl_handler))
+        .route("/peticiones/autodl",                    get(handlers::list_peticion_autodl_handler))
         .route("/peticiones/account",                   get(handlers::get_peticiones_account_handler).post(handlers::connect_peticiones_handler).delete(handlers::disconnect_peticiones_handler))
         .route("/peticiones/test",                      post(handlers::test_peticiones_handler))
         .route("/ws",                                   get(handlers::ws_handler))
