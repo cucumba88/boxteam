@@ -34,6 +34,7 @@ import PeticionAskModal from "./PeticionAskModal";
 import { usePeticiones } from "./usePeticiones";
 import { usePeticionesAccount } from "./usePeticionesAccount";
 import { canAutodl, usePeticionAutodl } from "./autodl";
+import PeticionAutodlDialog from "./PeticionAutodlDialog";
 import {
   isOpen,
   isStaffRole,
@@ -93,13 +94,19 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   };
   const pet = usePeticiones(filter, connected, sort);
   const autodl = usePeticionAutodl(connected);
-  const toggleAutodl = async (r: Peticion) => {
+  const [autodlFor, setAutodlFor] = useState<Peticion | null>(null);
+  const saveAutodl = async (r: Peticion, profileId: number | null) => {
+    const wasOn = autodl.marks.has(r.id);
     try {
-      const on = await autodl.toggle(r);
+      await autodl.save(r, profileId);
+      setAutodlFor(null);
+      const on = profileId != null;
       pushToast({
         kind: "success",
         title: on
-          ? es ? "Se descargará sola cuando esté en el FTP" : "It will download by itself once it's on the FTP"
+          ? wasOn
+            ? es ? "Perfil de la descarga automática cambiado" : "Auto-download profile changed"
+            : es ? "Se descargará sola cuando esté en el FTP" : "It will download by itself once it's on the FTP"
           : es ? "Descarga automática desactivada" : "Auto-download turned off",
         subject: r.title,
       });
@@ -327,9 +334,9 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
                 es={es}
                 staff={staff}
                 busy={pet.busyId === r.id}
-                autodl={autodl.ids.has(r.id)}
+                autodl={autodl.marks.has(r.id)}
                 autodlBusy={autodl.busyId === r.id}
-                onAutodl={() => void toggleAutodl(r)}
+                onAutodl={() => setAutodlFor(r)}
                 rejecting={rejecting === r.id}
                 reason={reason}
                 onReason={setReason}
@@ -356,6 +363,16 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
           </div>
         )}
       </TransferBody>
+      {autodlFor && (
+        <PeticionAutodlDialog
+          language={language}
+          request={autodlFor}
+          currentProfile={autodl.marks.get(autodlFor.id) ?? null}
+          busy={autodl.busyId === autodlFor.id}
+          onSave={(profileId) => void saveAutodl(autodlFor, profileId)}
+          onClose={() => setAutodlFor(null)}
+        />
+      )}
       {asking && (
         <PeticionAskModal
           language={language}
@@ -472,8 +489,8 @@ function PeticionCard({
   };
   const autodlLabel = autodl
     ? es
-      ? "Se descargará sola cuando esté en el FTP. Pulsa para desactivarlo."
-      : "It will download by itself once it's on the FTP. Click to turn off."
+      ? "Se descargará sola cuando esté en el FTP. Pulsa para cambiar el perfil o desactivarlo."
+      : "It will download by itself once it's on the FTP. Click to change the profile or turn it off."
     : es
       ? "Descargar automáticamente cuando esté en el FTP"
       : "Download automatically once it's on the FTP";

@@ -12,6 +12,7 @@ import type { TmdbSeason } from "../watchlist/types";
 import { errorMessage, isOpen, type AskResult, type Peticion, type PeticionStatus } from "./types";
 import type { TmdbSearchResult } from "./usePeticiones";
 import { canAutodl, saveAutodlDefault, savedAutodlDefault, setPeticionAutodl } from "./autodl";
+import AutodlProfileField from "./AutodlProfileField";
 
 const TMDB_IMG = "https://image.tmdb.org/t/p/w154";
 
@@ -62,6 +63,7 @@ export default function PeticionAskModal({
   const [results, setResults] = useState<TmdbSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [autodl, setAutodlState] = useState(savedAutodlDefault);
+  const [autodlProfile, setAutodlProfile] = useState<number | null>(null);
   const setAutodl = (on: boolean) => {
     setAutodlState(on);
     saveAutodlDefault(on);
@@ -161,11 +163,11 @@ export default function PeticionAskModal({
     try {
       const result = await onAsk(mediaType, selected.id, mediaType === "tv" ? season : null);
       onDone(result);
-      if (autodl && canAutodl(result.request)) {
+      if (autodlActive && autodlProfile != null && canAutodl(result.request)) {
         // The request already exists: a failure here only loses the mark,
         // which the card's switch can set again.
         try {
-          await setPeticionAutodl(result.request, true);
+          await setPeticionAutodl(result.request, true, autodlProfile);
         } catch (e) {
           pushToast({
             kind: "error",
@@ -189,6 +191,8 @@ export default function PeticionAskModal({
     : null;
   const alreadyVoted = !!match && isOpen(match.status) && match.voted_by_me;
   const willVote = !!match && isOpen(match.status) && !match.voted_by_me;
+  const offerAutodl = !alreadyVoted && match?.status !== "rejected";
+  const autodlActive = autodl && offerAutodl;
 
   const chip = (active: boolean): React.CSSProperties => ({
     border: "none",
@@ -355,7 +359,7 @@ export default function PeticionAskModal({
               </p>
             )}
 
-            {!alreadyVoted && match?.status !== "rejected" && (
+            {offerAutodl && (
               <div
                 style={{
                   display: "flex",
@@ -373,8 +377,8 @@ export default function PeticionAskModal({
                   </div>
                   <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 2, lineHeight: 1.4 }}>
                     {es
-                      ? "Cuando se suba al FTP, se descarga sola con tu perfil de calidad por defecto."
-                      : "Once it's on the FTP it downloads by itself with your default quality profile."}
+                      ? "Cuando se suba al FTP, se descarga sola con este perfil de calidad. No se añade a Seguimiento."
+                      : "Once it's on the FTP it downloads by itself with this quality profile. It isn't added to Seguimiento."}
                   </div>
                 </div>
                 <Toggle
@@ -383,6 +387,9 @@ export default function PeticionAskModal({
                   onChange={setAutodl}
                 />
               </div>
+            )}
+            {autodlActive && (
+              <AutodlProfileField language={language} value={autodlProfile} onChange={setAutodlProfile} />
             )}
 
             {error && <div style={{ color: "var(--color-danger)", fontSize: 13 }}>{error}</div>}
@@ -393,7 +400,7 @@ export default function PeticionAskModal({
               </Button>
               <Button
                 variant="primary"
-                disabled={sending || tvNeedsSeason || alreadyVoted}
+                disabled={sending || tvNeedsSeason || alreadyVoted || (autodlActive && autodlProfile == null)}
                 onClick={() => void confirm()}
               >
                 {sending

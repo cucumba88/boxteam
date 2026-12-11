@@ -411,6 +411,13 @@ pub struct WatchlistCoverageItem {
     pub downloaded: bool,
 }
 
+/// A request (Peticiones) marked to download by itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeticionAutodl {
+    pub peticion_id: i64,
+    pub profile_id: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WatchlistAutoItem {
     pub ftp_path: String,
@@ -3551,7 +3558,8 @@ impl Db {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(peticion_id) DO UPDATE SET
                     tmdb_id = excluded.tmdb_id, tmdb_type = excluded.tmdb_type,
-                    season = excluded.season, title = excluded.title",
+                    season = excluded.season, title = excluded.title,
+                    profile_id = excluded.profile_id",
                 params![peticion_id, tmdb_id, tmdb_type, season, title, profile_id],
             )
         } else {
@@ -3561,14 +3569,14 @@ impl Db {
         Ok(())
     }
 
-    /// Ids of the requests marked to download by themselves.
-    pub fn peticion_autodl_ids(&self) -> Result<Vec<i64>, String> {
+    /// Requests marked to download by themselves, with their quality profile.
+    pub fn peticion_autodl_list(&self) -> Result<Vec<PeticionAutodl>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
-            .prepare("SELECT peticion_id FROM peticion_autodl ORDER BY peticion_id")
+            .prepare("SELECT peticion_id, profile_id FROM peticion_autodl ORDER BY peticion_id")
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |r| r.get::<_, i64>(0))
+            .query_map([], |r| Ok(PeticionAutodl { peticion_id: r.get(0)?, profile_id: r.get(1)? }))
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
@@ -4909,12 +4917,24 @@ mod tests {
         assert_eq!(db.get_peticion_auto_download_candidates().expect("c").len(), 3);
 
         db.set_peticion_autodl(11, 500, "movie", None, "Foo", 1, true).expect("movie");
-        assert_eq!(db.peticion_autodl_ids().expect("ids"), vec![10, 11]);
+        // Marking again changes the profile in place.
+        db.set_peticion_autodl(11, 500, "movie", None, "Foo", 3, true).expect("movie profile");
+        assert_eq!(
+            db.peticion_autodl_list().expect("list"),
+            vec![
+                PeticionAutodl { peticion_id: 10, profile_id: 1 },
+                PeticionAutodl { peticion_id: 11, profile_id: 3 },
+            ]
+        );
+        assert_eq!(
+            db.get_peticion_auto_download_candidates().expect("c").iter().filter(|c| c.tmdb_id == 500).map(|c| c.profile_id).collect::<Vec<_>>(),
+            vec![3]
+        );
         assert_eq!(db.get_peticion_auto_download_candidates().expect("c").len(), 4);
 
         db.set_peticion_autodl(10, 77, "tv", None, "Show", 1, false).expect("unmark");
         db.set_peticion_autodl(11, 500, "movie", None, "Foo", 1, false).expect("unmark");
-        assert!(db.peticion_autodl_ids().expect("ids").is_empty());
+        assert!(db.peticion_autodl_list().expect("list").is_empty());
         assert!(db.get_peticion_auto_download_candidates().expect("c").is_empty());
     }
 
