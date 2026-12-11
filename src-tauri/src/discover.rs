@@ -102,7 +102,7 @@ impl DiscoverKind {
 pub enum DiscoverMedia {
     Movie,
     Tv,
-    /// Films and series merged by popularity.
+    /// Films and series together, alternating.
     All,
 }
 
@@ -255,12 +255,16 @@ pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today
         (DiscoverKind::Trending, Single::Tv) => {
             format!("/discover/tv?{common}&sort_by=popularity.desc{tv_clean}{prov}")
         }
+        // Films premiering in Spain, in cinemas or digitally. A film only
+        // lists its platform once it's out, so on Todas there's no platform
+        // filter; on a chip, the films already announced for it.
         (DiscoverKind::Upcoming, Single::Movie) => format!(
             "/discover/movie?{common}&region={WATCH_REGION}&with_release_type={}\
-             &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{prov}",
-            "4%7C6",
+             &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{}",
+            if provider.is_some() { "4%7C6" } else { "2%7C3%7C4%7C6" },
             ahead(1),
             ahead(UPCOMING_MOVIE_DAYS),
+            if provider.is_some() { prov.as_str() } else { "" },
         ),
         // Unreleased episodes aren't listed as streamable yet: series are
         // found by network (or by provider for platforms without one).
@@ -477,10 +481,20 @@ async fn fetch_single(
     Ok(items)
 }
 
-/// Films and series of one row in one list: by popularity, upcoming by date.
-fn merge(kind: DiscoverKind, mut films: Vec<DiscoverItem>, shows: Vec<DiscoverItem>) -> Vec<DiscoverItem> {
-    films.extend(shows);
-    films.sort_by(|a, b| b.popularity.total_cmp(&a.popularity));
+/// Films and series of one row in one list, alternating so neither crowds
+/// the other out; upcoming then reads as a calendar, soonest first.
+fn merge(kind: DiscoverKind, films: Vec<DiscoverItem>, shows: Vec<DiscoverItem>) -> Vec<DiscoverItem> {
+    let mut films_it = films.into_iter();
+    let mut shows_it = shows.into_iter();
+    let mut films: Vec<DiscoverItem> = Vec::new();
+    loop {
+        let (f, s) = (films_it.next(), shows_it.next());
+        if f.is_none() && s.is_none() {
+            break;
+        }
+        films.extend(f);
+        films.extend(s);
+    }
     films.truncate(ROW_LEN);
     if kind == DiscoverKind::Upcoming {
         films.sort_by(|a, b| a.event_date.cmp(&b.event_date));
@@ -648,6 +662,10 @@ mod tests {
         assert!(tv.contains("air_date.gte=2026-11-20&air_date.lte=2026-12-11"));
         let soon = list_path(DiscoverKind::Upcoming, Single::Movie, None, today());
         assert!(soon.contains("release_date.gte=2026-12-12&release_date.lte=2027-03-11"));
+        assert!(soon.contains("with_release_type=2%7C3%7C4%7C6"), "cinema and digital premieres");
+        assert!(!soon.contains("with_watch_providers"), "unreleased films list no platform yet");
+        let soon_netflix = list_path(DiscoverKind::Upcoming, Single::Movie, Some(8), today());
+        assert!(soon_netflix.contains("with_release_type=4%7C6") && soon_netflix.contains("with_watch_providers=8%7C1796"));
         let soon_tv = list_path(DiscoverKind::Upcoming, Single::Tv, None, today());
         assert!(soon_tv.contains("air_date.gte=2026-12-12&air_date.lte=2027-02-09"));
         assert!(soon_tv.contains("without_genres=10763"));
@@ -730,13 +748,13 @@ mod tests {
     }
 
     #[test]
-    fn merges_by_popularity_and_upcoming_by_date() {
+    fn merges_films_and_series_alternating_and_upcoming_by_date() {
         let mut a = show(5);
         a.event_date = Some("2027-01-05".into());
         let mut b = show(9);
         b.event_date = Some("2026-12-20".into());
-        let merged = merge(DiscoverKind::Trending, vec![a.clone()], vec![b.clone()]);
-        assert_eq!(merged.iter().map(|i| i.id).collect::<Vec<_>>(), vec![9, 5]);
+        let merged = merge(DiscoverKind::Trending, vec![a.clone(), a.clone()], vec![b.clone()]);
+        assert_eq!(merged.iter().map(|i| i.id).collect::<Vec<_>>(), vec![5, 9, 5]);
         let soon = merge(DiscoverKind::Upcoming, vec![a], vec![b]);
         assert_eq!(soon[0].event_date.as_deref(), Some("2026-12-20"));
     }
