@@ -26,8 +26,56 @@ const ROW_LEN: usize = 20;
 /// How far back "Recién estrenado" looks (films / episodes).
 const RECENT_MOVIE_DAYS: i64 = 45;
 const RECENT_TV_DAYS: i64 = 21;
-/// How far ahead "Próximamente" looks.
-const UPCOMING_DAYS: i64 = 120;
+/// How far ahead "Próximamente" looks: films / series.
+const UPCOMING_MOVIE_DAYS: i64 = 90;
+const UPCOMING_TV_DAYS: i64 = 60;
+/// TV genres that flood "aired recently / soon" with daily programming
+/// rather than series anyone downloads: news, reality, soap, talk.
+const TV_NOISE_GENRES: &str = "10763%7C10764%7C10766%7C10767";
+
+/// A streaming platform of the page: its TMDB watch-provider ids (the first
+/// is the one the app uses; the rest are rebrands and ad tiers, e.g.
+/// "Netflix Standard with Ads") and its TMDB TV network ids. Upcoming
+/// originals carry their network long before JustWatch lists them as
+/// streamable, so "Próximamente" finds series by network.
+struct Platform {
+    ids: &'static [i64],
+    networks: &'static [i64],
+}
+
+const PLATFORMS: &[Platform] = &[
+    Platform { ids: &[8, 1796], networks: &[213] },          // Netflix
+    Platform { ids: &[119, 2100], networks: &[1024] },       // Prime Video
+    Platform { ids: &[1899, 384], networks: &[49, 3186] },   // Max / HBO Max
+    Platform { ids: &[337], networks: &[2739] },             // Disney+
+    Platform { ids: &[350], networks: &[2552] },             // Apple TV+
+    Platform { ids: &[149, 2241], networks: &[] },           // Movistar Plus+
+    Platform { ids: &[1773], networks: &[] },                // SkyShowtime
+    Platform { ids: &[63], networks: &[] },                  // Filmin
+];
+
+fn platform(id: i64) -> Option<&'static Platform> {
+    PLATFORMS.iter().find(|p| p.ids.contains(&id))
+}
+
+fn or_list(ids: impl IntoIterator<Item = i64>) -> String {
+    ids.into_iter().map(|id| id.to_string()).collect::<Vec<_>>().join("%7C")
+}
+
+/// The provider filter, with the platform's other ids (ad tiers, rebrands).
+fn provider_param(provider: i64) -> String {
+    or_list(platform(provider).map(|p| p.ids.to_vec()).unwrap_or_else(|| vec![provider]))
+}
+
+/// Network filter for upcoming series: the platform's networks, or every
+/// known network on "Todas"; None when the platform has none on file.
+fn network_param(provider: Option<i64>) -> Option<String> {
+    let ids: Vec<i64> = match provider {
+        Some(id) => platform(id).map(|p| p.networks.to_vec()).unwrap_or_default(),
+        None => PLATFORMS.iter().flat_map(|p| p.networks.iter().copied()).collect(),
+    };
+    (!ids.is_empty()).then(|| or_list(ids))
+}
 const LANGUAGE: &str = "es-ES";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +102,7 @@ impl DiscoverKind {
 pub enum DiscoverMedia {
     Movie,
     Tv,
-    /// Films and series merged by popularity.
+    /// Films and series together, alternating.
     All,
 }
 
@@ -176,48 +224,65 @@ fn day(d: NaiveDate) -> String {
 pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today: NaiveDate) -> String {
     let m = media.path();
     let common = format!("language={LANGUAGE}&include_adult=false");
-    let prov = provider
-        .map(|id| {
-            format!("&watch_region={WATCH_REGION}&with_watch_providers={id}&with_watch_monetization_types=flatrate")
-        })
-        .unwrap_or_default();
+    // "Todas" is every platform of the page: the rows show what streams
+    // (or will) on them in Spain, not cinema or worldwide charts.
+    let prov = format!(
+        "&watch_region={WATCH_REGION}&with_watch_providers={}&with_watch_monetization_types=flatrate",
+        match provider {
+            Some(id) => provider_param(id),
+            None => or_list(PLATFORMS.iter().flat_map(|p| p.ids.iter().copied())),
+        }
+    );
+    let tv_clean = format!("&without_genres={TV_NOISE_GENRES}");
     let ago = |days: i64| day(today - ChronoDuration::days(days));
     let ahead = |days: i64| day(today + ChronoDuration::days(days));
     match (kind, media) {
-        // Theatrical and digital releases in Spain; on a platform, digital only.
+        // Digital releases in Spain: what reaches the platforms.
         (DiscoverKind::Recent, Single::Movie) => format!(
             "/discover/movie?{common}&region={WATCH_REGION}&with_release_type={}\
              &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{prov}",
-            if provider.is_some() { "4%7C6" } else { "2%7C3%7C4%7C6" },
+            "4%7C6",
             ago(RECENT_MOVIE_DAYS),
             day(today),
         ),
         // Shows with an episode out in the last weeks.
         (DiscoverKind::Recent, Single::Tv) => format!(
-            "/discover/tv?{common}&air_date.gte={}&air_date.lte={}&sort_by=popularity.desc{prov}",
+            "/discover/tv?{common}&air_date.gte={}&air_date.lte={}&sort_by=popularity.desc{tv_clean}{prov}",
             ago(RECENT_TV_DAYS),
             day(today),
         ),
-        (DiscoverKind::Trending, _) if provider.is_none() => format!("/trending/{m}/week?{common}"),
-        (DiscoverKind::Trending, _) => format!("/discover/{m}?{common}&sort_by=popularity.desc{prov}"),
+        (DiscoverKind::Trending, Single::Movie) => format!("/discover/movie?{common}&sort_by=popularity.desc{prov}"),
+        (DiscoverKind::Trending, Single::Tv) => {
+            format!("/discover/tv?{common}&sort_by=popularity.desc{tv_clean}{prov}")
+        }
+        // Films premiering in Spain, in cinemas or digitally. A film only
+        // lists its platform once it's out, so on Todas there's no platform
+        // filter; on a chip, the films already announced for it.
         (DiscoverKind::Upcoming, Single::Movie) => format!(
             "/discover/movie?{common}&region={WATCH_REGION}&with_release_type={}\
-             &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{prov}",
-            if provider.is_some() { "4%7C6" } else { "2%7C3" },
+             &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{}",
+            if provider.is_some() { "4%7C6" } else { "2%7C3%7C4%7C6" },
             ahead(1),
-            ahead(UPCOMING_DAYS),
+            ahead(UPCOMING_MOVIE_DAYS),
+            if provider.is_some() { prov.as_str() } else { "" },
         ),
-        (DiscoverKind::Upcoming, Single::Tv) => format!(
-            "/discover/tv?{common}&air_date.gte={}&air_date.lte={}&sort_by=popularity.desc{prov}",
-            ahead(1),
-            ahead(UPCOMING_DAYS),
-        ),
-        (DiscoverKind::TopRated, _) if provider.is_none() => {
-            format!("/{m}/top_rated?{common}&region={WATCH_REGION}")
+        // Unreleased episodes aren't listed as streamable yet: series are
+        // found by network (or by provider for platforms without one).
+        (DiscoverKind::Upcoming, Single::Tv) => {
+            let filter = match network_param(provider) {
+                Some(networks) => format!("&with_networks={networks}"),
+                None => prov.clone(),
+            };
+            format!(
+                "/discover/tv?{common}&air_date.gte={}&air_date.lte={}&sort_by=popularity.desc{tv_clean}{filter}",
+                ahead(1),
+                ahead(UPCOMING_TV_DAYS),
+            )
         }
         (DiscoverKind::TopRated, _) => format!(
-            "/discover/{m}?{common}&sort_by=vote_average.desc&vote_count.gte={}{prov}",
+            "/discover/{m}?{common}&sort_by=vote_average.desc&vote_count.gte={}{}{prov}",
             if media == Single::Movie { 1000 } else { 300 },
+            if media == Single::Tv { tv_clean.as_str() } else { "" },
         ),
     }
 }
@@ -260,12 +325,18 @@ struct RawTvExtra {
     watch: RawWatch,
 }
 
+/// A title's subscription platforms in `WATCH_REGION`, each once: ad tiers
+/// and rebrands ("Netflix Standard with Ads", "HBO Max") count as the
+/// platform itself.
 fn region_providers(watch: &RawWatch) -> Vec<i64> {
-    watch
-        .results
-        .get(WATCH_REGION)
-        .map(|r| r.flatrate.iter().map(|p| p.provider_id).collect())
-        .unwrap_or_default()
+    let mut out: Vec<i64> = Vec::new();
+    for p in watch.results.get(WATCH_REGION).map(|r| r.flatrate.as_slice()).unwrap_or_default() {
+        let id = platform(p.provider_id).map_or(p.provider_id, |pl| pl.ids[0]);
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 type ExtraMap = HashMap<(Single, i64), (Instant, Extra)>;
@@ -405,14 +476,25 @@ async fn fetch_single(
         .take(ROW_LEN)
         .collect();
     enrich(api_key, &mut items, kind, today).await;
+    eprintln!("[discover] {kind:?} {media:?} provider={provider:?}: {} titles", items.len());
     store(key, &items);
     Ok(items)
 }
 
-/// Films and series of one row in one list: by popularity, upcoming by date.
-fn merge(kind: DiscoverKind, mut films: Vec<DiscoverItem>, shows: Vec<DiscoverItem>) -> Vec<DiscoverItem> {
-    films.extend(shows);
-    films.sort_by(|a, b| b.popularity.total_cmp(&a.popularity));
+/// Films and series of one row in one list, alternating so neither crowds
+/// the other out; upcoming then reads as a calendar, soonest first.
+fn merge(kind: DiscoverKind, films: Vec<DiscoverItem>, shows: Vec<DiscoverItem>) -> Vec<DiscoverItem> {
+    let mut films_it = films.into_iter();
+    let mut shows_it = shows.into_iter();
+    let mut films: Vec<DiscoverItem> = Vec::new();
+    loop {
+        let (f, s) = (films_it.next(), shows_it.next());
+        if f.is_none() && s.is_none() {
+            break;
+        }
+        films.extend(f);
+        films.extend(s);
+    }
     films.truncate(ROW_LEN);
     if kind == DiscoverKind::Upcoming {
         films.sort_by(|a, b| a.event_date.cmp(&b.event_date));
@@ -557,32 +639,49 @@ mod tests {
     }
 
     #[test]
-    fn trending_and_top_rated_switch_to_discover_on_a_platform() {
-        assert_eq!(
-            list_path(DiscoverKind::Trending, Single::Tv, None, today()),
-            "/trending/tv/week?language=es-ES&include_adult=false"
-        );
+    fn every_row_is_limited_to_the_page_platforms() {
+        let all = list_path(DiscoverKind::Trending, Single::Tv, None, today());
+        assert!(all.starts_with("/discover/tv?"));
+        assert!(all.contains("with_watch_providers=8%7C1796%7C119%7C2100%7C1899%7C384%7C337%7C350%7C149%7C2241%7C1773%7C63&"));
         let netflix = list_path(DiscoverKind::Trending, Single::Movie, Some(8), today());
         assert!(netflix.starts_with("/discover/movie?"));
-        assert!(netflix.contains("watch_region=ES&with_watch_providers=8&with_watch_monetization_types=flatrate"));
+        assert!(netflix.contains("watch_region=ES&with_watch_providers=8%7C1796&with_watch_monetization_types=flatrate"));
         let top = list_path(DiscoverKind::TopRated, Single::Tv, Some(337), today());
         assert!(top.contains("sort_by=vote_average.desc&vote_count.gte=300"));
-        assert!(list_path(DiscoverKind::TopRated, Single::Movie, None, today()).starts_with("/movie/top_rated?"));
+        assert!(list_path(DiscoverKind::TopRated, Single::Movie, None, today()).contains("vote_count.gte=1000"));
     }
 
     #[test]
     fn recent_and_upcoming_date_windows() {
         let recent = list_path(DiscoverKind::Recent, Single::Movie, None, today());
         assert!(recent.contains("release_date.gte=2026-10-27&release_date.lte=2026-12-11"));
-        assert!(recent.contains("with_release_type=2%7C3%7C4%7C6"));
+        assert!(recent.contains("with_release_type=4%7C6"), "digital releases: on a platform, not in cinemas");
         let on_platform = list_path(DiscoverKind::Recent, Single::Movie, Some(8), today());
         assert!(on_platform.contains("with_release_type=4%7C6"));
         let tv = list_path(DiscoverKind::Recent, Single::Tv, None, today());
         assert!(tv.contains("air_date.gte=2026-11-20&air_date.lte=2026-12-11"));
         let soon = list_path(DiscoverKind::Upcoming, Single::Movie, None, today());
-        assert!(soon.contains("release_date.gte=2026-12-12&release_date.lte=2027-04-10"));
+        assert!(soon.contains("release_date.gte=2026-12-12&release_date.lte=2027-03-11"));
+        assert!(soon.contains("with_release_type=2%7C3%7C4%7C6"), "cinema and digital premieres");
+        assert!(!soon.contains("with_watch_providers"), "unreleased films list no platform yet");
+        let soon_netflix = list_path(DiscoverKind::Upcoming, Single::Movie, Some(8), today());
+        assert!(soon_netflix.contains("with_release_type=4%7C6") && soon_netflix.contains("with_watch_providers=8%7C1796"));
         let soon_tv = list_path(DiscoverKind::Upcoming, Single::Tv, None, today());
-        assert!(soon_tv.contains("air_date.gte=2026-12-12"));
+        assert!(soon_tv.contains("air_date.gte=2026-12-12&air_date.lte=2027-02-09"));
+        assert!(soon_tv.contains("without_genres=10763"));
+        assert!(soon_tv.contains("with_networks=213%7C1024%7C49%7C3186%7C2739%7C2552"));
+    }
+
+    #[test]
+    fn upcoming_series_go_by_network_where_there_is_one() {
+        let netflix = list_path(DiscoverKind::Upcoming, Single::Tv, Some(8), today());
+        assert!(netflix.contains("with_networks=213"));
+        assert!(!netflix.contains("with_watch_providers"), "unreleased episodes aren't streamable yet");
+        let max = list_path(DiscoverKind::Upcoming, Single::Tv, Some(1899), today());
+        assert!(max.contains("with_networks=49%7C3186"));
+        let filmin = list_path(DiscoverKind::Upcoming, Single::Tv, Some(63), today());
+        assert!(filmin.contains("with_watch_providers=63&"));
+        assert!(!filmin.contains("with_networks"));
     }
 
     #[test]
@@ -617,6 +716,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(region_providers(&raw.watch), vec![8]);
+        let ads: RawWatch = serde_json::from_str(
+            r#"{"results":{"ES":{"flatrate":[{"provider_id":8},{"provider_id":1796},{"provider_id":384},{"provider_id":1899},{"provider_id":64}]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(region_providers(&ads), vec![8, 1899, 64], "ad tiers and rebrands count once");
         assert_eq!(raw.last_episode_to_air, ep(2, 5, "2026-12-08"));
     }
 
@@ -644,13 +748,13 @@ mod tests {
     }
 
     #[test]
-    fn merges_by_popularity_and_upcoming_by_date() {
+    fn merges_films_and_series_alternating_and_upcoming_by_date() {
         let mut a = show(5);
         a.event_date = Some("2027-01-05".into());
         let mut b = show(9);
         b.event_date = Some("2026-12-20".into());
-        let merged = merge(DiscoverKind::Trending, vec![a.clone()], vec![b.clone()]);
-        assert_eq!(merged.iter().map(|i| i.id).collect::<Vec<_>>(), vec![9, 5]);
+        let merged = merge(DiscoverKind::Trending, vec![a.clone(), a.clone()], vec![b.clone()]);
+        assert_eq!(merged.iter().map(|i| i.id).collect::<Vec<_>>(), vec![5, 9, 5]);
         let soon = merge(DiscoverKind::Upcoming, vec![a], vec![b]);
         assert_eq!(soon[0].event_date.as_deref(), Some("2026-12-20"));
     }

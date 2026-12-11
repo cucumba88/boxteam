@@ -54,12 +54,8 @@ export default function PlatformBadge({ providerId, providers, size }: PlatformB
   );
 }
 
-/** Platforms of a title that have a logo to show, in chip order first. */
-export function visibleProviders(ids: number[] | undefined, providers: Map<number, DiscoverProvider>, order: number[]): number[] {
-  const known = (ids ?? []).filter((id) => providers.get(id)?.logo_path || PROVIDER_BY_ID.has(id));
-  const rank = (id: number) => {
-    const i = order.indexOf(id);
-    return i === -1 ? order.length : i;
-  };
-  return known.sort((a, b) => rank(a) - rank(b));
+/** A title's platforms that the page knows (the chips), each once, in
+ *  chip order. Others (rentals, niche services) aren't shown on posters. */
+export function visibleProviders(ids: number[] | undefined, _providers: Map<number, DiscoverProvider>, order: number[]): number[] {
+  return order.filter((id) => ids?.includes(id));
 }

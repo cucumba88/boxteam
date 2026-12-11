@@ -59,7 +59,8 @@ function single(kind, media, provider) {
     const id = base + i;
     const tv = media === "tv";
     const when = kind === "recent" ? addDays(-(i * 2 + 1)) : kind === "upcoming" ? addDays(4 + i * 5) : null;
-    const providers = provider ? [provider] : i % 4 === 3 ? [] : [PLATFORMS[i % 8], ...(i % 3 === 0 ? [PLATFORMS[(i + 1) % 8]] : [])];
+    // 2 = a rental store: not a chip platform, never shown on a poster.
+    const providers = provider ? [provider] : i % 4 === 3 ? [] : [PLATFORMS[i % 8], 2, ...(i % 3 === 0 ? [PLATFORMS[(i + 1) % 8]] : [])];
     const episode =
       tv && kind === "recent" ? [2, i + 2] : tv && kind === "upcoming" ? (i === 0 ? [1, 1] : i === 1 ? [3, 1] : [2, i]) : null;
     return {
@@ -272,6 +273,8 @@ try {
     assert.equal(await logos.count(), 2);
     assert.match(await logos.first().getAttribute("src"), /image\.tmdb\.org\/t\/p\/w92\/logo-8\.jpg$/);
     assert.equal(await card("tv", 5100).locator("[data-card-episode]").textContent(), "T2 · E2");
+    const shown = await page.locator("[data-card-platforms]").evaluateAll((els) => els.map((e) => e.dataset.cardPlatforms));
+    assert.ok(shown.length > 0 && shown.every((ids) => !ids.split(",").includes("2")), "only chip platforms on posters");
     assert.match(await card("movie", 100).getAttribute("aria-label"), /En biblioteca/);
     assert.match(await card("movie", 102).getAttribute("aria-label"), /Pedida/);
     assert.match(await card("movie", 103).getAttribute("aria-label"), /Siguiendo/);
