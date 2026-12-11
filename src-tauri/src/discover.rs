@@ -224,23 +224,24 @@ fn day(d: NaiveDate) -> String {
 pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today: NaiveDate) -> String {
     let m = media.path();
     let common = format!("language={LANGUAGE}&include_adult=false");
-    let prov = provider
-        .map(|id| {
-            format!(
-                "&watch_region={WATCH_REGION}&with_watch_providers={}&with_watch_monetization_types=flatrate",
-                provider_param(id)
-            )
-        })
-        .unwrap_or_default();
+    // "Todas" is every platform of the page: the rows show what streams
+    // (or will) on them in Spain, not cinema or worldwide charts.
+    let prov = format!(
+        "&watch_region={WATCH_REGION}&with_watch_providers={}&with_watch_monetization_types=flatrate",
+        match provider {
+            Some(id) => provider_param(id),
+            None => or_list(PLATFORMS.iter().flat_map(|p| p.ids.iter().copied())),
+        }
+    );
     let tv_clean = format!("&without_genres={TV_NOISE_GENRES}");
     let ago = |days: i64| day(today - ChronoDuration::days(days));
     let ahead = |days: i64| day(today + ChronoDuration::days(days));
     match (kind, media) {
-        // Theatrical and digital releases in Spain; on a platform, digital only.
+        // Digital releases in Spain: what reaches the platforms.
         (DiscoverKind::Recent, Single::Movie) => format!(
             "/discover/movie?{common}&region={WATCH_REGION}&with_release_type={}\
              &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{prov}",
-            if provider.is_some() { "4%7C6" } else { "2%7C3%7C4%7C6" },
+            "4%7C6",
             ago(RECENT_MOVIE_DAYS),
             day(today),
         ),
@@ -250,7 +251,6 @@ pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today
             ago(RECENT_TV_DAYS),
             day(today),
         ),
-        (DiscoverKind::Trending, _) if provider.is_none() => format!("/trending/{m}/week?{common}"),
         (DiscoverKind::Trending, Single::Movie) => format!("/discover/movie?{common}&sort_by=popularity.desc{prov}"),
         (DiscoverKind::Trending, Single::Tv) => {
             format!("/discover/tv?{common}&sort_by=popularity.desc{tv_clean}{prov}")
@@ -258,7 +258,7 @@ pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today
         (DiscoverKind::Upcoming, Single::Movie) => format!(
             "/discover/movie?{common}&region={WATCH_REGION}&with_release_type={}\
              &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{prov}",
-            if provider.is_some() { "4%7C6" } else { "2%7C3" },
+            "4%7C6",
             ahead(1),
             ahead(UPCOMING_MOVIE_DAYS),
         ),
@@ -274,9 +274,6 @@ pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today
                 ahead(1),
                 ahead(UPCOMING_TV_DAYS),
             )
-        }
-        (DiscoverKind::TopRated, _) if provider.is_none() => {
-            format!("/{m}/top_rated?{common}&region={WATCH_REGION}")
         }
         (DiscoverKind::TopRated, _) => format!(
             "/discover/{m}?{common}&sort_by=vote_average.desc&vote_count.gte={}{}{prov}",
@@ -628,24 +625,23 @@ mod tests {
     }
 
     #[test]
-    fn trending_and_top_rated_switch_to_discover_on_a_platform() {
-        assert_eq!(
-            list_path(DiscoverKind::Trending, Single::Tv, None, today()),
-            "/trending/tv/week?language=es-ES&include_adult=false"
-        );
+    fn every_row_is_limited_to_the_page_platforms() {
+        let all = list_path(DiscoverKind::Trending, Single::Tv, None, today());
+        assert!(all.starts_with("/discover/tv?"));
+        assert!(all.contains("with_watch_providers=8%7C1796%7C119%7C2100%7C1899%7C384%7C337%7C350%7C149%7C2241%7C1773%7C63&"));
         let netflix = list_path(DiscoverKind::Trending, Single::Movie, Some(8), today());
         assert!(netflix.starts_with("/discover/movie?"));
         assert!(netflix.contains("watch_region=ES&with_watch_providers=8%7C1796&with_watch_monetization_types=flatrate"));
         let top = list_path(DiscoverKind::TopRated, Single::Tv, Some(337), today());
         assert!(top.contains("sort_by=vote_average.desc&vote_count.gte=300"));
-        assert!(list_path(DiscoverKind::TopRated, Single::Movie, None, today()).starts_with("/movie/top_rated?"));
+        assert!(list_path(DiscoverKind::TopRated, Single::Movie, None, today()).contains("vote_count.gte=1000"));
     }
 
     #[test]
     fn recent_and_upcoming_date_windows() {
         let recent = list_path(DiscoverKind::Recent, Single::Movie, None, today());
         assert!(recent.contains("release_date.gte=2026-10-27&release_date.lte=2026-12-11"));
-        assert!(recent.contains("with_release_type=2%7C3%7C4%7C6"));
+        assert!(recent.contains("with_release_type=4%7C6"), "digital releases: on a platform, not in cinemas");
         let on_platform = list_path(DiscoverKind::Recent, Single::Movie, Some(8), today());
         assert!(on_platform.contains("with_release_type=4%7C6"));
         let tv = list_path(DiscoverKind::Recent, Single::Tv, None, today());
