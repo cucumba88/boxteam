@@ -91,6 +91,7 @@ const STATIC = {
   "/api/settings/has-config": true,
   "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es", peticiones_url: "https://peticiones.example.invalid" },
   "/api/indexing/status": { running: false },
+  "/api/uploads": { paused: false, queue_mode: false, items: [] },
   "/api/peticiones/account": { server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: before ? "user" : "admin" },
 };
 

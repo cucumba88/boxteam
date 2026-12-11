@@ -331,6 +331,19 @@ pub struct PeticionNoteRequest {
     pub note: String,
 }
 
+/// PUT /peticiones/{id}/autodl — the request's title is copied so the
+/// post-indexing trigger can match files without the request server.
+#[derive(Debug, Deserialize)]
+pub struct PeticionAutodlRequest {
+    pub media_type: String,
+    pub tmdb_id: i64,
+    #[serde(default)]
+    pub season: Option<i64>,
+    #[serde(default)]
+    pub title: String,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct DiscoverQuery {
     pub kind: String,

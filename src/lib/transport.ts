@@ -228,6 +228,12 @@ export const WEB_ROUTES: Record<
     { status: a.status, reason: a.reason },
   ],
   set_peticion_note: (a) => ["POST", `/peticiones/${a.id}/note`, { note: a.note }],
+  list_peticion_autodl: ["GET", "/peticiones/autodl"],
+  set_peticion_autodl: (a) => [
+    "PUT",
+    `/peticiones/${a.id}/autodl`,
+    { media_type: a.mediaType, tmdb_id: a.tmdbId, season: a.season ?? null, title: a.title, enabled: a.enabled },
+  ],
   // Announcement channel (Settings → Avisos → Canal de anuncios)
   check_telegram_setup: (a) => [
     "POST",

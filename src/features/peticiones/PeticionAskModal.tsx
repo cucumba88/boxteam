@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Search, ThumbsUp, X } from "lucide-react";
 import Button from "../../components/ui/Button";
+import Toggle from "../../components/Toggle";
+import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { formInputStandard, formSelectStandard } from "../../lib/formStyles";
 import { call } from "../../lib/transport";
@@ -9,6 +11,7 @@ import type { AppLanguage } from "../../utils/mediaLanguage";
 import type { TmdbSeason } from "../watchlist/types";
 import { errorMessage, isOpen, type AskResult, type Peticion, type PeticionStatus } from "./types";
 import type { TmdbSearchResult } from "./usePeticiones";
+import { canAutodl, saveAutodlDefault, savedAutodlDefault, setPeticionAutodl } from "./autodl";
 
 const TMDB_IMG = "https://image.tmdb.org/t/p/w154";
 
@@ -58,6 +61,11 @@ export default function PeticionAskModal({
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TmdbSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
+  const [autodl, setAutodlState] = useState(savedAutodlDefault);
+  const setAutodl = (on: boolean) => {
+    setAutodlState(on);
+    saveAutodlDefault(on);
+  };
   const [selected, setSelected] = useState<TmdbSearchResult | null>(null);
   const [seasonList, setSeasonList] = useState<TmdbSeason[] | null>(null);
   const [season, setSeason] = useState<number>(1);
@@ -153,6 +161,19 @@ export default function PeticionAskModal({
     try {
       const result = await onAsk(mediaType, selected.id, mediaType === "tv" ? season : null);
       onDone(result);
+      if (autodl && canAutodl(result.request)) {
+        // The request already exists: a failure here only loses the mark,
+        // which the card's switch can set again.
+        try {
+          await setPeticionAutodl(result.request, true);
+        } catch (e) {
+          pushToast({
+            kind: "error",
+            title: es ? "No se pudo activar la descarga automática" : "Could not turn on auto-download",
+            subject: errorMessage(e),
+          });
+        }
+      }
       onClose();
     } catch (e) {
       setError(errorMessage(e));
@@ -332,6 +353,36 @@ export default function PeticionAskModal({
                   ? "Si alguien ya lo ha pedido, sumas tu voto a su petición."
                   : "If someone already asked for it, your vote is added to theirs."}
               </p>
+            )}
+
+            {!alreadyVoted && match?.status !== "rejected" && (
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  padding: "10px 12px",
+                  borderRadius: "var(--radius)",
+                  background: "var(--color-surface-2)",
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 14, color: "var(--color-text)", fontWeight: 600 }}>
+                    {es ? "Descargar automáticamente cuando esté" : "Download automatically when it's there"}
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 2, lineHeight: 1.4 }}>
+                    {es
+                      ? "Cuando se suba al FTP, se descarga sola con tu perfil de calidad por defecto."
+                      : "Once it's on the FTP it downloads by itself with your default quality profile."}
+                  </div>
+                </div>
+                <Toggle
+                  label={es ? "Descargar automáticamente cuando esté" : "Download automatically when it's there"}
+                  checked={autodl}
+                  onChange={setAutodl}
+                />
+              </div>
             )}
 
             {error && <div style={{ color: "var(--color-danger)", fontSize: 13 }}>{error}</div>}

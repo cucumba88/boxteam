@@ -21,3 +21,33 @@ describe("peticiones helpers", () => {
     expect(errorMessage(new Error("falló"))).toBe("falló");
   });
 });
+
+describe("peticiones auto-download", () => {
+  it("is offered for every request except rejected ones", async () => {
+    const { canAutodl } = await import("./autodl");
+    expect(canAutodl({ status: "pending" })).toBe(true);
+    expect(canAutodl({ status: "accepted" })).toBe(true);
+    expect(canAutodl({ status: "uploaded" })).toBe(true);
+    expect(canAutodl({ status: "rejected" })).toBe(false);
+  });
+
+  it("remembers the ask modal's last choice as the default", async () => {
+    const store = new Map<string, string>();
+    const fake = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+    const prev = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", { value: fake, configurable: true });
+    try {
+      const { saveAutodlDefault, savedAutodlDefault } = await import("./autodl");
+      expect(savedAutodlDefault()).toBe(false);
+      saveAutodlDefault(true);
+      expect(savedAutodlDefault()).toBe(true);
+      saveAutodlDefault(false);
+      expect(savedAutodlDefault()).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", { value: prev, configurable: true });
+    }
+  });
+});

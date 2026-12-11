@@ -1025,6 +1025,22 @@ impl Db {
              );",
         ).ok();
 
+        // Requests (Peticiones) marked to download by themselves once the
+        // title shows up on the FTP. Keyed on the request server's id; the
+        // TMDB id, type and season are copied so the post-indexing trigger
+        // matches files without asking the request server.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS peticion_autodl (
+                peticion_id INTEGER PRIMARY KEY,
+                tmdb_id     INTEGER NOT NULL,
+                tmdb_type   TEXT    NOT NULL,
+                season      INTEGER,
+                title       TEXT    NOT NULL,
+                profile_id  INTEGER NOT NULL DEFAULT 1,
+                added_at    TEXT    NOT NULL DEFAULT (datetime('now'))
+             );",
+        ).ok();
+
         // One-time backfill: seed grab-history from already-completed downloads
         // so existing installs don't re-grab their whole watchlist the first
         // time this version indexes. Best-effort — never aborts startup.
@@ -2552,6 +2568,7 @@ impl Db {
             "media_items",
             "watchlist",
             "watchlist_grabbed",
+            "peticion_autodl",
             "quality_profiles",
             "telegram_subscriptions",
             "telegram_verify_tokens",
@@ -3513,6 +3530,92 @@ impl Db {
             out.push(row.map_err(|e| e.to_string())?);
         }
         Ok(out)
+    }
+
+    /// Marks (or, with `enabled = false`, unmarks) a request to download by
+    /// itself once its title is on the FTP.
+    pub fn set_peticion_autodl(
+        &self,
+        peticion_id: i64,
+        tmdb_id: i64,
+        tmdb_type: &str,
+        season: Option<i64>,
+        title: &str,
+        profile_id: i64,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        if enabled {
+            conn.execute(
+                "INSERT INTO peticion_autodl (peticion_id, tmdb_id, tmdb_type, season, title, profile_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(peticion_id) DO UPDATE SET
+                    tmdb_id = excluded.tmdb_id, tmdb_type = excluded.tmdb_type,
+                    season = excluded.season, title = excluded.title",
+                params![peticion_id, tmdb_id, tmdb_type, season, title, profile_id],
+            )
+        } else {
+            conn.execute("DELETE FROM peticion_autodl WHERE peticion_id = ?1", params![peticion_id])
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Ids of the requests marked to download by themselves.
+    pub fn peticion_autodl_ids(&self) -> Result<Vec<i64>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT peticion_id FROM peticion_autodl ORDER BY peticion_id")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    /// Indexed files that belong to a request marked to download by itself:
+    /// same TMDB id and type, and for a request of one TV season only that
+    /// season's files. Shaped like the watchlist candidates (scope "all") so
+    /// the same trigger picks the best release and keeps the grab history.
+    pub fn get_peticion_auto_download_candidates(&self) -> Result<Vec<WatchlistAutoItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                &format!("SELECT m.ftp_path, m.filename, m.tmdb_id,
+                        m.media_type, m.tmdb_genres, COALESCE(m.tmdb_title, m.title),
+                        m.resolution, m.release_type, m.hdr, m.codec, m.audio_codec,
+                        m.size_bytes, w.profile_id, m.season, m.episode, m.ftp_relative_path
+                 FROM media_items m
+                 INNER JOIN peticion_autodl w
+                    ON w.tmdb_id = m.tmdb_id AND {WATCHLIST_TYPE_MATCH}
+                   AND (w.tmdb_type <> 'tv' OR w.season IS NULL OR m.season = w.season)"),
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(WatchlistAutoItem {
+                    ftp_path: row.get(0)?,
+                    filename: row.get(1)?,
+                    tmdb_id: row.get(2)?,
+                    media_type: row.get(3)?,
+                    tmdb_genres: row.get(4)?,
+                    media_title: row.get(5)?,
+                    resolution: row.get(6)?,
+                    release_type: row.get(7)?,
+                    hdr: row.get(8)?,
+                    codec: row.get(9)?,
+                    audio_codec: row.get(10)?,
+                    size_bytes: row.get(11)?,
+                    profile_id: row.get(12)?,
+                    season: row.get(13)?,
+                    episode: row.get(14)?,
+                    ftp_relative_path: row.get(15)?,
+                    scope: "all".to_string(),
+                    latest_season: None,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
     /// Records that a watchlist file has been auto-grabbed, keyed on its
@@ -4766,6 +4869,53 @@ mod tests {
         let candidates = db.get_watchlist_auto_download_candidates().expect("candidates");
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].tmdb_id, 4242);
+    }
+
+    #[test]
+    fn peticion_autodl_matches_type_and_requested_season_only() {
+        let db = in_memory_db();
+        {
+            let conn = db.conn.lock().unwrap();
+            for (path, tmdb, ty, season, ep) in [
+                ("/Pelis/foo.mkv", 500, "movie", None, None),
+                ("/Series/Show S01E01.mkv", 77, "tv", Some(1), Some(1)),
+                ("/Series/Show S02E01.mkv", 77, "tv", Some(2), Some(1)),
+                ("/Series/Show S02E02.mkv", 77, "tv", Some(2), Some(2)),
+                // A movie sharing the show's TMDB id (separate namespace).
+                ("/Pelis/other.mkv", 77, "movie", None, None),
+            ] {
+                conn.execute(
+                    "INSERT INTO media_items (ftp_path, filename, tmdb_id, media_type, season, episode)
+                     VALUES (?1, ?1, ?2, ?3, ?4, ?5)",
+                    params![path, tmdb, ty, season, ep],
+                )
+                .expect("insert media");
+            }
+        }
+        assert!(db.get_peticion_auto_download_candidates().expect("c").is_empty());
+
+        db.set_peticion_autodl(10, 77, "tv", Some(2), "Show", 1, true).expect("mark");
+        let mut paths: Vec<String> = db
+            .get_peticion_auto_download_candidates()
+            .expect("c")
+            .into_iter()
+            .map(|c| c.ftp_path)
+            .collect();
+        paths.sort();
+        assert_eq!(paths, vec!["/Series/Show S02E01.mkv", "/Series/Show S02E02.mkv"]);
+
+        // Whole show (no season) takes every season, still not the movie.
+        db.set_peticion_autodl(10, 77, "tv", None, "Show", 1, true).expect("remark");
+        assert_eq!(db.get_peticion_auto_download_candidates().expect("c").len(), 3);
+
+        db.set_peticion_autodl(11, 500, "movie", None, "Foo", 1, true).expect("movie");
+        assert_eq!(db.peticion_autodl_ids().expect("ids"), vec![10, 11]);
+        assert_eq!(db.get_peticion_auto_download_candidates().expect("c").len(), 4);
+
+        db.set_peticion_autodl(10, 77, "tv", None, "Show", 1, false).expect("unmark");
+        db.set_peticion_autodl(11, 500, "movie", None, "Foo", 1, false).expect("unmark");
+        assert!(db.peticion_autodl_ids().expect("ids").is_empty());
+        assert!(db.get_peticion_auto_download_candidates().expect("c").is_empty());
     }
 
     /// End-to-end of the three behaviours requested:

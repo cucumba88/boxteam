@@ -254,6 +254,8 @@ pub fn run() {
             commands::list_peticiones,
             commands::ask_peticion,
             commands::unvote_peticion,
+            commands::list_peticion_autodl,
+            commands::set_peticion_autodl,
             commands::set_peticion_status,
             commands::set_peticion_note,
         ])

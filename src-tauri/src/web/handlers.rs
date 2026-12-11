@@ -1910,6 +1910,40 @@ pub async fn set_peticion_note_handler(
     crate::peticiones::set_note(&state.db, user.id, id, &body.note).await.map(Json).map_err(pet_error)
 }
 
+/// GET /peticiones/autodl — ids of the requests that download by themselves.
+pub async fn list_peticion_autodl_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<i64>>> {
+    // Shared like the watchlist: downloads land on this install's disk.
+    state.db.peticion_autodl_ids().map(Json).map_err(ApiError::from)
+}
+
+/// PUT /peticiones/{id}/autodl — marks or unmarks a request to download by
+/// itself once it is on the FTP.
+pub async fn set_peticion_autodl_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<PeticionAutodlRequest>,
+) -> ApiResult<Json<Value>> {
+    let window = state.app_handle.get_webview_window("main")
+        .filter(|w| w.is_visible().ok().unwrap_or(false));
+    crate::commands::apply_peticion_autodl(
+        state.db.clone(),
+        state.queue.clone(),
+        window,
+        id,
+        &body.media_type,
+        body.tmdb_id,
+        body.season,
+        &body.title,
+        body.enabled,
+    )
+    .map_err(ApiError::bad_request)?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 /// POST /peticiones — asks for a title, or votes for it when it's already asked.
 pub async fn ask_peticion_handler(
     AuthUser(user): AuthUser,
