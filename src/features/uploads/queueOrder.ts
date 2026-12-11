@@ -49,3 +49,36 @@ export function waitingPositions(pending: UploadItem[]): Map<number, number> {
   }
   return out;
 }
+
+/** A run of the queue that moves as one: a show's episodes (queue mode keeps
+ *  them together on the server) or a single upload. */
+export interface QueueBlock {
+  key: string;
+  items: UploadItem[];
+}
+
+/** Split the pending uploads into blocks: consecutive episodes of the same
+ *  show (same `series_key`) form one block, anything else is its own. */
+export function queueBlocks(pending: UploadItem[]): QueueBlock[] {
+  const blocks: QueueBlock[] = [];
+  for (const u of pending) {
+    const key = u.series_key ? `series:${u.series_key}` : `id:${u.id}`;
+    const last = blocks[blocks.length - 1];
+    if (u.series_key && last?.key === key) last.items.push(u);
+    else blocks.push({ key, items: [u] });
+  }
+  return blocks;
+}
+
+/** Ids of every pending upload with block `key` moved to block position
+ *  `to` (clamped). Returns the same order when `key` isn't there. */
+export function moveBlock(blocks: QueueBlock[], key: string, to: number): number[] {
+  const order = [...blocks];
+  const from = order.findIndex((b) => b.key === key);
+  if (from >= 0) {
+    const target = Math.max(0, Math.min(order.length - 1, to));
+    const [block] = order.splice(from, 1);
+    order.splice(target, 0, block);
+  }
+  return order.flatMap((b) => b.items.map((u) => u.id));
+}

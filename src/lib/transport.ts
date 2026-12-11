@@ -99,6 +99,7 @@ export const WEB_ROUTES: Record<
   pause_all_uploads: ["POST", "/uploads/pause-all"],
   resume_all_uploads: ["POST", "/uploads/resume-all"],
   reorder_uploads: (a) => ["PUT", "/uploads/order", { ids: a.ids }],
+  set_upload_queue_mode: (a) => ["PUT", "/uploads/queue-mode", { enabled: a.enabled }],
   retry_group_uploads: (a) => ["POST", "/uploads/retry-group", { group_id: a.groupId }],
   retry_all_failed_uploads: ["POST", "/uploads/retry-failed"],
   clear_completed_uploads: ["POST", "/uploads/clear-completed"],

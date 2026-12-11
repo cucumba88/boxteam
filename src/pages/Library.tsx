@@ -528,6 +528,9 @@ export default function Library({
   const {
     uploads,
     paused: uploadsPaused,
+    queueMode: uploadQueueMode,
+    setQueueMode: setUploadQueueMode,
+    ready: uploadsReady,
     cancelUpload,
     retryUpload,
     retryGroup,
@@ -542,10 +545,11 @@ export default function Library({
   } = useUploads({ enabled: canSeeUploads, watching: activeTab === "uploads" });
   // Keep the tab while there are uploads to show: a server that is briefly
   // unreachable at startup must not hide running or failed uploads. On the
-  // web it only appears when the desktop app hosting it has uploads.
+  // web it only appears in queue mode, when the desktop app hosting it has
+  // uploads (without queue mode the web has no uploads, as before).
   const uploadsTabVisible = isTauri()
     ? ftpWriteState === true || uploads.length > 0
-    : canSeeUploads && uploads.length > 0;
+    : canSeeUploads && uploadQueueMode && uploads.length > 0;
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const isMobile = useIsMobile();
@@ -790,9 +794,9 @@ export default function Library({
     // see the queue (an admin keeps the page, e.g. after clearing it).
     const hide = isTauri()
       ? ftpWriteState !== null && !uploadsTabVisible
-      : !!webUser && !canSeeUploads;
+      : !!webUser && (!canSeeUploads || (uploadsReady && !uploadQueueMode));
     if (hide) switchTab("all");
-  }, [ftpWriteState, uploadsTabVisible, activeTab, webUser, canSeeUploads]);
+  }, [ftpWriteState, uploadsTabVisible, activeTab, webUser, canSeeUploads, uploadsReady, uploadQueueMode]);
 
   // Sync activeTab with browser back/forward in web mode.
   useEffect(() => {
@@ -2950,6 +2954,8 @@ export default function Library({
               language={language}
               canUpload={uploadsTabVisible}
               focusSection={settingsFocus}
+              uploadQueueMode={uploadQueueMode}
+              onUploadQueueModeChange={canSeeUploads ? (on) => void setUploadQueueMode(on) : undefined}
               onClose={() => setShowSettings(false)}
               onLibraryReset={() => {
                 resetItems();
@@ -3729,6 +3735,7 @@ export default function Library({
                 onRetryAllFailed={retryAllFailed}
                 onDelete={deleteUpload}
                 onClearCompleted={clearCompletedUploads}
+                queueMode={uploadQueueMode}
                 queuePaused={uploadsPaused}
                 onPause={pauseUpload}
                 onResume={resumeUpload}

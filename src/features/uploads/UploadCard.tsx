@@ -296,8 +296,8 @@ function queuedNote(
     position == null ? "" : position === 1 ? (es ? " · la siguiente" : " · next up") : ` · nº ${position}`;
   const head = queuePaused
     ? es
-      ? `En cola${place} · la cola está en pausa`
-      : `Queued${place} · the queue is paused`
+      ? `En cola${place} · esperando a «Iniciar cola»`
+      : `Queued${place} · waiting for “Start queue”`
     : es
       ? `En cola${place}`
       : `Queued${place}`;

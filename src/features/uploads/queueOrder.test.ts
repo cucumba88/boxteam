@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   applyOrder,
+  moveBlock,
   moveTo,
   pendingUploads,
+  queueBlocks,
   sameOrder,
   waitingPositions,
 } from "./queueOrder";
@@ -79,5 +81,30 @@ describe("sameOrder", () => {
     expect(sameOrder([1, 2], [1, 2])).toBe(true);
     expect(sameOrder([1, 2], [2, 1])).toBe(false);
     expect(sameOrder([1], [1, 2])).toBe(false);
+  });
+});
+
+describe("queue blocks (queue mode)", () => {
+  const ep = (id: number, show: string): UploadItem => ({ ...up(id, "queued"), series_key: show });
+  const pending = [ep(1, "tmdb:7"), ep(2, "tmdb:7"), up(3, "queued"), ep(4, "tmdb:9"), ep(5, "tmdb:9"), up(6, "queued")];
+
+  it("groups a show's consecutive episodes and leaves the rest alone", () => {
+    const blocks = queueBlocks(pending);
+    expect(blocks.map((b) => b.items.map((u) => u.id))).toEqual([[1, 2], [3], [4, 5], [6]]);
+  });
+
+  it("never merges two separate uploads without a show", () => {
+    expect(queueBlocks([up(1, "queued"), up(2, "queued")])).toHaveLength(2);
+  });
+
+  it("moves a whole show", () => {
+    const blocks = queueBlocks(pending);
+    expect(moveBlock(blocks, "series:tmdb:9", 0)).toEqual([4, 5, 1, 2, 3, 6]);
+    expect(moveBlock(blocks, "series:tmdb:7", 1)).toEqual([3, 1, 2, 4, 5, 6]);
+    expect(moveBlock(blocks, "series:tmdb:7", 99)).toEqual([3, 4, 5, 6, 1, 2]);
+  });
+
+  it("keeps the order for an unknown block", () => {
+    expect(moveBlock(queueBlocks(pending), "id:42", 0)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 });

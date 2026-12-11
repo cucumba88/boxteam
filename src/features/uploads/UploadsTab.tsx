@@ -15,7 +15,14 @@ import {
 import Button from "../../components/ui/Button";
 import { call, isTauri } from "../../lib/transport";
 import QueueRow from "./QueueRow";
-import { moveTo, pendingUploads, sameOrder, waitingPositions } from "./queueOrder";
+import {
+  moveBlock,
+  pendingUploads,
+  queueBlocks,
+  sameOrder,
+  waitingPositions,
+  type QueueBlock,
+} from "./queueOrder";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import StatusBadge from "../../components/ui/StatusBadge";
 import {
@@ -45,6 +52,9 @@ interface UploadsTabProps {
   onRetryAllFailed?: () => Promise<unknown>;
   onDelete: (id: number, deleteRemote?: boolean) => void;
   onClearCompleted: () => void;
+  /** Queue mode (Settings). Off: the plain list, uploads start as they are
+   *  added. On: the queue with its order and pause controls. */
+  queueMode?: boolean;
   /** Whole queue paused (nothing new starts). */
   queuePaused?: boolean;
   onPause?: (id: number) => void;
@@ -67,6 +77,7 @@ export default function UploadsTab({
   onRetryAllFailed,
   onDelete,
   onClearCompleted,
+  queueMode = false,
   queuePaused = false,
   onPause,
   onResume,
@@ -106,6 +117,9 @@ export default function UploadsTab({
   const errors = uploads.filter((u) => u.status === "error").length;
 
   const es = language === "es";
+  // Turning queue mode off resumes everything on the server, so these only
+  // show in queue mode (or for the moment it takes to switch).
+  const showPaused = queueMode || pausedCount > 0;
   type Filter = "all" | "active" | "queued" | "paused" | "done" | "failed";
   const [filter, setFilter] = useState<Filter>("all");
   const filteredActive =
@@ -125,11 +139,12 @@ export default function UploadsTab({
           ? history.filter((u) => u.status === "error")
           : [];
   const uploadBlocked = canAdd && !checkingWrite && writeOk === false;
-  const [dragId, setDragId] = useState<number | null>(null);
-  const canReorder = !!onReorder && active.length > 1;
-  const move = (id: number, to: number) => {
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const blocks = queueBlocks(active);
+  const canReorder = queueMode && !!onReorder && blocks.length > 1;
+  const move = (key: string, to: number) => {
     if (!onReorder) return;
-    const next = moveTo(active, id, to);
+    const next = moveBlock(blocks, key, to);
     if (!sameOrder(next, active.map((u) => u.id))) onReorder(next);
   };
 
@@ -138,36 +153,63 @@ export default function UploadsTab({
       key={item.id}
       item={item}
       language={language}
-      position={positions.get(item.id)}
-      queuePaused={queuePaused}
+      position={queueMode ? positions.get(item.id) : undefined}
+      queuePaused={queueMode && queuePaused}
       onCancel={onCancel}
       onRetry={onRetry}
       onDelete={onDelete}
-      onPause={onPause}
+      onPause={queueMode ? onPause : undefined}
       onResume={onResume}
     />
   );
 
-  const renderQueued = (item: UploadItem) => {
-    const index = active.findIndex((u) => u.id === item.id);
-    if (!canReorder) return renderCard(item);
+  const renderBlock = (block: QueueBlock, index: number) => {
+    const first = block.items[0];
+    const show = !!first.series_key;
+    const title = first.media_title ?? first.filename;
+    const body = show ? (
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0, flex: 1 }}>
+        <div
+          style={{
+            fontSize: 12.5,
+            color: "var(--color-text-muted)",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+          title={title}
+        >
+          <strong style={{ color: "var(--color-text)" }}>{title}</strong>
+          {" · "}
+          {block.items.length === 1
+            ? es ? "1 episodio" : "1 episode"
+            : es ? `${block.items.length} episodios, por orden de capítulo` : `${block.items.length} episodes, in episode order`}
+        </div>
+        {block.items.map(renderCard)}
+      </div>
+    ) : (
+      renderCard(first)
+    );
+    if (!canReorder) {
+      return show ? <div key={block.key}>{body}</div> : body;
+    }
     return (
       <QueueRow
-        key={item.id}
+        key={block.key}
         language={language}
-        label={item.media_title ?? item.filename}
+        label={title}
         index={index}
-        count={active.length}
-        dragging={dragId === item.id}
-        onMove={(to) => move(item.id, to)}
-        onDragStart={() => setDragId(item.id)}
-        onDragEnd={() => setDragId(null)}
+        count={blocks.length}
+        dragging={dragKey === block.key}
+        onMove={(to) => move(block.key, to)}
+        onDragStart={() => setDragKey(block.key)}
+        onDragEnd={() => setDragKey(null)}
         onDropHere={() => {
-          if (dragId != null) move(dragId, index);
-          setDragId(null);
+          if (dragKey != null) move(dragKey, index);
+          setDragKey(null);
         }}
       >
-        {renderCard(item)}
+        {body}
       </QueueRow>
     );
   };
@@ -190,9 +232,9 @@ export default function UploadsTab({
               onChange={setFilter}
               chips={[
                 { id: "all", label: es ? "Todo" : "All", count: uploads.length },
-                { id: "active", label: es ? "Activas" : "Active", count: active.length },
+                { id: "active", label: es ? "Activas" : "Active", count: showPaused ? active.length : uploading + queued },
                 { id: "queued", label: es ? "En cola" : "Queued", count: queued },
-                ...(pausedCount > 0
+                ...(showPaused && pausedCount > 0
                   ? [{ id: "paused" as const, label: es ? "Pausadas" : "Paused", count: pausedCount }]
                   : []),
                 { id: "done", label: es ? "Completadas" : "Done", count: done },
@@ -204,9 +246,9 @@ export default function UploadsTab({
                 {t(language, "uploads.noFtpWrite")}
               </StatusBadge>
             )}
-            {queuePaused && (
+            {queueMode && queuePaused && (
               <StatusBadge tone="warning" icon={Pause}>
-                {es ? "Cola en pausa" : "Queue paused"}
+                {es ? "Cola en espera" : "Queue on hold"}
               </StatusBadge>
             )}
           </>
@@ -252,7 +294,7 @@ export default function UploadsTab({
           stats={[
             { icon: Loader2, label: es ? "Subiendo" : "Uploading", value: uploading, tone: "primary" },
             { icon: Clock, label: es ? "En cola" : "Queued", value: queued, tone: "neutral" },
-            ...(pausedCount > 0
+            ...(showPaused && pausedCount > 0
               ? [{ icon: Pause, label: es ? "Pausadas" : "Paused", value: pausedCount, tone: "warning" as const }]
               : []),
             { icon: Check, label: es ? "Completadas" : "Done", value: done, tone: "success" },
@@ -270,7 +312,7 @@ export default function UploadsTab({
                   ? "Pulsa «Subir archivos» para añadir archivos a la cola."
                   : "Press “Upload files” to add files to the queue."
                 : es
-                  ? "Las subidas se añaden desde la app de escritorio. Aquí puedes ordenarlas, pausarlas y reanudarlas."
+                  ? "Las subidas se añaden desde la app de escritorio. Aquí puedes ordenar la cola, iniciarla y pausarla."
                   : "Uploads are added from the desktop app. Here you can reorder, pause and resume them."
             }
             action={
@@ -290,40 +332,45 @@ export default function UploadsTab({
           <>
             {(filter === "all" || filter === "active" || filter === "queued" || filter === "paused") && (
             <TransferSection
-              title={es ? "Cola" : "Queue"}
+              title={queueMode ? (es ? "Cola" : "Queue") : t(language, "upload.active")}
               count={filteredActive.length}
               action={
-                queuePaused
-                  ? onResumeAll && (
-                      <Button size="sm" variant="primary" icon={Play} onClick={onResumeAll}>
-                        {es ? "Reanudar todo" : "Resume all"}
-                      </Button>
-                    )
-                  : onPauseAll &&
-                    active.length > 0 && (
-                      <Button size="sm" variant="secondary" icon={Pause} onClick={onPauseAll}>
-                        {es ? "Pausar todo" : "Pause all"}
-                      </Button>
-                    )
+                !queueMode
+                  ? undefined
+                  : queuePaused
+                    ? onResumeAll &&
+                      active.length > 0 && (
+                        <Button size="sm" variant="primary" icon={Play} onClick={onResumeAll}>
+                          {es ? "Iniciar cola" : "Start queue"}
+                        </Button>
+                      )
+                    : onPauseAll &&
+                      active.length > 0 && (
+                        <Button size="sm" variant="secondary" icon={Pause} onClick={onPauseAll}>
+                          {es ? "Pausar cola" : "Pause queue"}
+                        </Button>
+                      )
               }
             >
-              {queuePaused && (
+              {queueMode && queuePaused && active.length > 0 && (
                 <TransferEmptySection
                   icon={Pause}
                   text={
                     es
-                      ? "La cola está en pausa: no empieza ninguna subida hasta que pulses «Reanudar todo». Lo que ya se había subido se conserva."
-                      : "The queue is paused: nothing starts until you press “Resume all”. What was already uploaded is kept."
+                      ? "La cola está en espera: no sube nada hasta que pulses «Iniciar cola». Ordénala antes si quieres; luego sube de una en una."
+                      : "The queue is on hold: nothing goes up until you press “Start queue”. Order it first if you like; then it goes up one at a time."
                   }
                 />
               )}
-              {filteredActive.length > 0 ? (
-                filteredActive.map(renderQueued)
-              ) : (
+              {filteredActive.length === 0 ? (
                 <TransferEmptySection
                   icon={Clock}
                   text={es ? "No hay subidas en curso ahora mismo." : "No uploads in progress right now."}
                 />
+              ) : queueMode && (filter === "all" || filter === "active") ? (
+                blocks.map(renderBlock)
+              ) : (
+                filteredActive.map(renderCard)
               )}
             </TransferSection>
             )}

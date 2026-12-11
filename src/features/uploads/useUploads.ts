@@ -23,11 +23,16 @@ const SLOW_MS = 10_000;
 export function useUploads({ enabled = true, watching = false }: { enabled?: boolean; watching?: boolean } = {}) {
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [paused, setPaused] = useState(false);
+  const [queueMode, setQueueModeState] = useState(false);
+  /** The first snapshot arrived (queue mode is known). */
+  const [ready, setReady] = useState(false);
   const tracker = useRef(createSpeedTracker()).current;
   const isActive = (item: UploadItem) => item.status === "uploading";
   const mergeSnapshot = useCallback(
     (fresh: UploadsSnapshot) => {
       setPaused(fresh.paused);
+      setQueueModeState(!!fresh.queue_mode);
+      setReady(true);
       setUploads((current) => tracker.onSnapshot(fresh.items, current, isActive, isTauri()));
     },
     [tracker],
@@ -56,6 +61,9 @@ export function useUploads({ enabled = true, watching = false }: { enabled?: boo
 
     const unAdded = listen<UploadItem>("upload:added", ({ payload }) => {
       setUploads((prev) => addUnique(prev, payload));
+      // In queue mode the new upload may join its show's block and hold the
+      // queue: take the server's order rather than appending.
+      refresh().catch(() => {});
     });
 
     const unUpdate = listen<Partial<UploadItem> & { id: number }>(
@@ -100,7 +108,7 @@ export function useUploads({ enabled = true, watching = false }: { enabled?: boo
       unUpdate.then((f) => f());
       unProgress.then((f) => f());
     };
-  }, [enabled, tracker]);
+  }, [enabled, tracker, refresh]);
 
   /** Run a queue action, then pull the server's view (the action may have
    *  started or stopped uploads, or been refused because another client
@@ -145,6 +153,13 @@ export function useUploads({ enabled = true, watching = false }: { enabled?: boo
     setPaused(false);
     return act(call("resume_all_uploads"));
   };
+  /** Turn queue mode on or off (Settings). On holds the queue until it is
+   *  started; off lets everything go as before. */
+  const setQueueMode = (on: boolean) => {
+    setQueueModeState(on);
+    if (on) setPaused(true);
+    return act(call("set_upload_queue_mode", { enabled: on }));
+  };
   /** New order of the unfinished uploads (see `queueOrder.moveTo`). */
   const reorderUploads = (ids: number[]) => {
     setUploads((prev) => applyOrder(prev, ids));
@@ -170,6 +185,9 @@ export function useUploads({ enabled = true, watching = false }: { enabled?: boo
   return {
     uploads,
     paused,
+    queueMode,
+    setQueueMode,
+    ready,
     cancelUpload,
     retryUpload,
     retryGroup,
