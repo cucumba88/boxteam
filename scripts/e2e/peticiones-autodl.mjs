@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Peticiones auto-download in web mode against a mocked API (same harness
-// as peticiones.mjs): the card switch, the ask modal switch (remembered as
-// the default for the next request) and no switch on rejected requests.
+// as peticiones.mjs): the card dialog (quality profile, change, turn off),
+// the ask modal switch with its profile (remembered as the default for the
+// next request), the create-your-first-profile form when there is none, and
+// no switch on rejected requests.
 //
 // Usage:
 //   npm run build
@@ -72,8 +74,16 @@ let requests = [
   req(2, "tv", "Juego de tronos", 2011, 4, "accepted", "javi", 30, 2, false),
   req(3, "movie", "Oppenheimer", 2023, null, "rejected", "marta", 2, 1, false, { reject_reason: "Ya está en la biblioteca" }),
 ];
-let autodl = before ? [] : [2];
+let autodl = before ? [] : [{ peticion_id: 2, profile_id: 1 }];
 const puts = [];
+const noProfiles = args["no-profiles"] === true;
+let profiles = noProfiles
+  ? []
+  : [
+      { id: 1, name: "Cualquiera", prefer_hdr: false, preferred_codecs: "[]", preferred_audio_codecs: "[]", preferred_release_types: "[]" },
+      { id: 2, name: "4K HDR", preferred_resolution: "2160P", prefer_hdr: true, preferred_codecs: "[]", preferred_audio_codecs: "[]", preferred_release_types: "[]" },
+    ];
+const created = [];
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
   "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
@@ -118,8 +128,17 @@ await page.route(/\/api\//, (route) => {
     const id = Number(m[1]);
     const b = r.postDataJSON();
     puts.push({ id, ...b });
-    autodl = b.enabled ? [...new Set([...autodl, id])] : autodl.filter((x) => x !== id);
+    autodl = autodl.filter((x) => x.peticion_id !== id);
+    if (b.enabled) autodl.push({ peticion_id: id, profile_id: b.profile_id ?? 1 });
     return json({ ok: true });
+  }
+  if (path === "/api/quality-profiles" && r.method() === "GET") return json(profiles);
+  if (path === "/api/quality-profiles" && r.method() === "POST") {
+    const b = r.postDataJSON();
+    const p = { id: 7, prefer_hdr: false, preferred_codecs: "[]", preferred_audio_codecs: "[]", preferred_release_types: "[]", ...b };
+    created.push(b.name);
+    profiles = [...profiles, p];
+    return json(p);
   }
   if (path === "/api/tmdb/search") {
     return json([{ id: 1022789, title: "Del revés 2", release_date: "2024-06-12", poster_path: "/p4.jpg", vote_average: 7.6, media_type: "movie" }]);
@@ -156,6 +175,24 @@ try {
   await page.waitForTimeout(500);
   await shot("01-tarjetas");
 
+  const dialog = page.getByRole("dialog");
+  if (noProfiles) {
+    await check("with no profile, turning it on asks to create one first", async () => {
+      await autoBtn("Dune: Parte dos").click();
+      await dialog.getByText("Crea tu primer perfil de calidad").waitFor();
+      assert.equal(await dialog.getByRole("button", { name: "Activar" }).isDisabled(), true);
+      await shot("05-sin-perfil");
+      await dialog.locator("input").first().fill("Mi perfil");
+      await dialog.getByRole("button", { name: "Crear perfil" }).click();
+      await dialog.getByLabel("Perfil de calidad", { exact: true }).waitFor();
+      assert.deepEqual(created, ["Mi perfil"]);
+      assert.equal(await dialog.getByLabel("Perfil de calidad", { exact: true }).inputValue(), "7");
+      await shot("06-perfil-creado");
+      await dialog.getByRole("button", { name: "Activar" }).click();
+      await dialog.waitFor({ state: "detached" });
+      assert.deepEqual(puts.at(-1), { id: 1, media_type: "movie", tmdb_id: 1001, season: null, title: "Dune: Parte dos", enabled: true, profile_id: 7 });
+    });
+  } else {
   await check("a marked request shows as on", async () => {
     assert.equal(await autoBtn("Juego de tronos").getAttribute("aria-pressed"), "true");
     assert.equal(await autoBtn("Dune: Parte dos").getAttribute("aria-pressed"), "false");
@@ -163,22 +200,28 @@ try {
   await check("rejected requests offer no switch", async () => {
     assert.equal(await autoBtn("Oppenheimer").count(), 0);
   });
-  await check("the card switch marks a movie (no season)", async () => {
+  await check("the card opens the dialog and marks a movie with the chosen profile", async () => {
     await autoBtn("Dune: Parte dos").click();
+    await dialog.getByText("No se añade a Seguimiento", { exact: false }).waitFor();
+    await dialog.getByLabel("Perfil de calidad", { exact: true }).selectOption("2");
+    await shot("02-dialogo-perfil");
+    await dialog.getByRole("button", { name: "Activar" }).click();
     await page.getByText("Se descargará sola cuando esté en el FTP").first().waitFor();
-    assert.deepEqual(puts.at(-1), { id: 1, media_type: "movie", tmdb_id: 1001, season: null, title: "Dune: Parte dos", enabled: true });
+    assert.deepEqual(puts.at(-1), { id: 1, media_type: "movie", tmdb_id: 1001, season: null, title: "Dune: Parte dos", enabled: true, profile_id: 2 });
     assert.equal(await autoBtn("Dune: Parte dos").getAttribute("aria-pressed"), "true");
   });
   await page.waitForTimeout(300);
-  await shot("02-activada");
-  await check("and turns a series season off again", async () => {
+  await shot("03-activada");
+  await check("an active one shows its profile and turns off from the dialog", async () => {
     await autoBtn("Juego de tronos").click();
+    assert.equal(await dialog.getByLabel("Perfil de calidad", { exact: true }).inputValue(), "1");
+    await dialog.getByRole("button", { name: "Desactivar" }).click();
     await page.getByText("Descarga automática desactivada").first().waitFor();
-    assert.deepEqual(puts.at(-1), { id: 2, media_type: "tv", tmdb_id: 1002, season: 4, title: "Juego de tronos", enabled: false });
+    assert.deepEqual(puts.at(-1), { id: 2, media_type: "tv", tmdb_id: 1002, season: 4, title: "Juego de tronos", enabled: false, profile_id: null });
     assert.equal(await autoBtn("Juego de tronos").getAttribute("aria-pressed"), "false");
   });
 
-  await check("asking with the switch on marks the new request and remembers it", async () => {
+  await check("asking with the switch on marks the new request with the remembered profile", async () => {
     await page.getByRole("button", { name: "Pedir", exact: true }).first().click();
     await page.getByPlaceholder("Título, enlace de TMDB o id de IMDb").fill("del reves 2");
     await page.keyboard.press("Enter");
@@ -187,17 +230,18 @@ try {
     assert.equal(await sw.getAttribute("aria-checked"), "false");
     await sw.click();
     assert.equal(await sw.getAttribute("aria-checked"), "true");
+    // Last one chosen (4K HDR from the card) comes preselected.
+    assert.equal(await dialog.getByLabel("Perfil de calidad", { exact: true }).inputValue(), "2");
     await page.waitForTimeout(300);
-    await shot("03-pedir-con-autodescarga");
-    await page.getByRole("dialog").getByRole("button", { name: "Pedir", exact: true }).click();
-    await page.getByRole("dialog").waitFor({ state: "detached" });
+    await shot("04-pedir-con-autodescarga");
+    await dialog.getByRole("button", { name: "Pedir", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
     await page.waitForTimeout(300);
-    assert.deepEqual(puts.at(-1), { id: 4, media_type: "movie", tmdb_id: 1022789, season: null, title: "Del revés 2", enabled: true });
+    assert.deepEqual(puts.at(-1), { id: 4, media_type: "movie", tmdb_id: 1022789, season: null, title: "Del revés 2", enabled: true, profile_id: 2 });
     assert.equal(await autoBtn("Del revés 2").getAttribute("aria-pressed"), "true");
     assert.equal(await page.evaluate(() => localStorage.getItem("boxteam.peticiones.autodl")), "1");
   });
-  await page.waitForTimeout(300);
-  await shot("04-pedida");
+  }
 } catch (e) {
   failed = true;
   console.log(`FAIL ${e.message.split("\n")[0]}`);
