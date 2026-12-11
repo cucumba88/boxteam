@@ -970,3 +970,8 @@ body[data-boxteam-indexing="true"]
     min-height: 0;
   }
 }
+
+/* Descubrir rows scroll sideways with touch, wheel or the arrows: no bar. */
+.discover-row-scroller::-webkit-scrollbar {
+  display: none;
+}

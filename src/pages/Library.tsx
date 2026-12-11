@@ -73,6 +73,7 @@ import {
 // Splitting them out shaves ~30 KB gzipped off the Library hot path.
 const Settings = lazy(() => import("./Settings"));
 const WebUsers = lazy(() => import("./WebUsers"));
+const DiscoverTab = lazy(() => import("../features/discover/DiscoverTab"));
 import ActivityLog from "../components/ActivityLog";
 import DetailPage from "../components/DetailPage";
 import TVShowPage from "../components/TVShowPage";
@@ -89,6 +90,7 @@ import type {
 } from "../features/watchlist/types";
 import UploadsTab from "../features/uploads/UploadsTab";
 import PeticionesTab from "../features/peticiones/PeticionesTab";
+import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
 import { usePeticionesAccount } from "../features/peticiones/usePeticionesAccount";
 import { useUploads } from "../features/uploads/useUploads";
 import { useAuth } from "../lib/AuthContext";
@@ -504,6 +506,8 @@ export default function Library({
     deleteDownload,
   } = useDownloads();
   const watchlist = useWatchlist();
+  // Descubrir marks titles already on the FTP.
+  const discoverLibraryKeys = useMemo(() => buildLibraryKeys(items), [items]);
   // null = not checked yet. One probe per app start / FTP settings save; the
   // Uploads tab reuses this result instead of running its own write test
   // (MKD + STOR + RETR + DELE) every time it is opened.
@@ -1043,6 +1047,17 @@ export default function Library({
     }
   };
 
+  /** Descubrir → the title's page in the library (with the tab's URL). */
+  const handleOpenFromDiscover = (tmdbId: number, mediaType: "movie" | "tv") => {
+    const found = items.find(
+      (item) => item.tmdb_id === tmdbId && (item.tmdb_type === "tv" ? "tv" : "movie") === mediaType,
+    );
+    const targetTab: TabId =
+      found?.media_type === "documentary" ? "documentary" : mediaType === "movie" ? "movie" : "tv";
+    switchTab(targetTab);
+    if (found) handleCardSelect(found);
+  };
+
   const handleNavigateFromWatchlist = (tmdbId: number, mediaType: string) => {
     const targetTab = mediaType === "movie" ? "movie" : "tv";
     setActiveTab(targetTab);
@@ -1437,7 +1452,8 @@ export default function Library({
     activeTab !== "downloads" &&
     activeTab !== "uploads" &&
     activeTab !== "watchlist" &&
-    activeTab !== "peticiones";
+    activeTab !== "peticiones" &&
+    activeTab !== "discover";
   const alphaIndex = useMemo(
     () => (showAlphaRail ? buildAlphaIndex(filtered, language) : null),
     [filtered, language, showAlphaRail],
@@ -1570,6 +1586,7 @@ export default function Library({
     watchlist: t(language, "nav.watchlist"),
     uploads: t(language, "nav.uploads" as never),
     peticiones: t(language, "nav.peticiones"),
+    discover: t(language, "nav.discover"),
   };
 
   useEffect(() => {
@@ -1716,7 +1733,13 @@ export default function Library({
   ]);
 
   useEffect(() => {
-    if (activeTab === "downloads" || activeTab === "watchlist" || activeTab === "peticiones") return;
+    if (
+      activeTab === "downloads" ||
+      activeTab === "watchlist" ||
+      activeTab === "peticiones" ||
+      activeTab === "discover"
+    )
+      return;
 
     const triggerRefresh = () => setBadgeRefreshTick((prev) => prev + 1);
     const intervalId = window.setInterval(triggerRefresh, 30000);
@@ -1746,6 +1769,7 @@ export default function Library({
       activeTab === "downloads" ||
       activeTab === "watchlist" ||
       activeTab === "peticiones" ||
+      activeTab === "discover" ||
       badgePayload.length === 0
     )
       return;
@@ -1899,7 +1923,7 @@ export default function Library({
           actions: "Actions",
         };
   const sidebarSections: SidebarSection<TabId>[] = useMemo(() => {
-    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "watchlist", "peticiones"];
+    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "discover", "watchlist", "peticiones"];
     const transferIds: TabId[] = ["downloads", "uploads"];
     const toItem = (tab: (typeof TABS)[number]) => ({
       id: tab.id,
@@ -1912,6 +1936,7 @@ export default function Library({
       showZero:
         libraryIds.includes(tab.id) &&
         tab.id !== "peticiones" &&
+        tab.id !== "discover" &&
         !(tab.id === "watchlist" ? watchlist.loading : initialLoading),
     });
     return [
@@ -3100,7 +3125,8 @@ export default function Library({
                       {sectionTitle[activeTab]}
                       {activeTab !== "downloads" &&
                         activeTab !== "uploads" &&
-                        activeTab !== "peticiones" && (
+                        activeTab !== "peticiones" &&
+                        activeTab !== "discover" && (
                         <span
                           style={{
                             fontSize: 13,
@@ -3227,7 +3253,8 @@ export default function Library({
               {isMobile &&
                 activeTab !== "downloads" &&
                 activeTab !== "watchlist" &&
-                activeTab !== "peticiones" && (
+                activeTab !== "peticiones" &&
+                activeTab !== "discover" && (
                   <button
                     onClick={() => setFilterDrawerOpen(true)}
                     title={t(language, "filter.filters" as never)}
@@ -3425,7 +3452,8 @@ export default function Library({
                 )
               ) : activeTab === "downloads" ||
                 activeTab === "uploads" ||
-                activeTab === "peticiones" ? null : selecting ? (
+                activeTab === "peticiones" ||
+                activeTab === "discover" ? null : selecting ? (
                 <>
                   {!isMobile && (
                     <span
@@ -3567,7 +3595,8 @@ export default function Library({
           activeTab !== "downloads" &&
           activeTab !== "uploads" &&
           activeTab !== "watchlist" &&
-          activeTab !== "peticiones" && (
+          activeTab !== "peticiones" &&
+          activeTab !== "discover" && (
             <div
               style={{
                 padding: "10px 1.5rem",
@@ -3593,7 +3622,8 @@ export default function Library({
           activeTab !== "downloads" &&
           activeTab !== "uploads" &&
           activeTab !== "watchlist" &&
-          activeTab !== "peticiones" && (
+          activeTab !== "peticiones" &&
+          activeTab !== "discover" && (
             <div
               style={{
                 display: "flex",
@@ -3747,6 +3777,20 @@ export default function Library({
                   setShowSettings(true);
                 }}
               />
+            ) : activeTab === "discover" ? (
+              <Suspense fallback={null}>
+                <DiscoverTab
+                  language={language}
+                  libraryKeys={discoverLibraryKeys}
+                  watchlist={watchlist}
+                  peticionesConnected={Boolean(peticionesAccount.status?.connected)}
+                  onOpenInLibrary={(item) => handleOpenFromDiscover(item.id, item.media_type)}
+                  onOpenPeticionesSettings={() => {
+                    setSettingsFocus("peticiones");
+                    setShowSettings(true);
+                  }}
+                />
+              </Suspense>
             ) : activeTab === "peticiones" ? (
               <PeticionesTab
                 language={language}
