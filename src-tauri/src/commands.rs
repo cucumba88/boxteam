@@ -3874,6 +3874,22 @@ pub async fn get_tv_seasons(
     crate::tmdb::fetch_tv_seasons(&config.tmdb_api_key, tmdb_id).await
 }
 
+/// One row of the Descubrir page (trending, upcoming, a streaming platform).
+#[tauri::command]
+pub async fn get_discover(
+    state: tauri::State<'_, crate::db::Db>,
+    kind: String,
+    media_type: String,
+    provider: Option<i64>,
+) -> Result<Vec<crate::discover::DiscoverItem>, String> {
+    let kind = crate::discover::DiscoverKind::parse(&kind, provider)
+        .ok_or_else(|| "Lista de Descubrir desconocida.".to_string())?;
+    let media = crate::discover::DiscoverMedia::parse(&media_type)
+        .ok_or_else(|| "Tipo de contenido desconocido.".to_string())?;
+    let config = state.load_config()?;
+    crate::discover::fetch_list(&config.tmdb_api_key, &kind, media).await
+}
+
 /// After indexing completes, enqueue FTP files that match a watchlist entry
 /// with `auto_download = 1` and are not already queued or being downloaded.
 pub async fn trigger_watchlist_auto_downloads(

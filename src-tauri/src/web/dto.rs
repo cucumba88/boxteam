@@ -330,3 +330,10 @@ pub struct PeticionNoteRequest {
     #[serde(default)]
     pub note: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct DiscoverQuery {
+    pub kind: String,
+    pub media_type: String,
+    pub provider: Option<i64>,
+}

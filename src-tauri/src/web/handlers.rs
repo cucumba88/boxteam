@@ -1705,6 +1705,23 @@ pub async fn watchlist_seasons_handler(
     Ok(Json(seasons))
 }
 
+/// GET /discover?kind=trending_day|trending_week|upcoming|popular|top_rated|provider&media_type=movie|tv&provider=<id>
+pub async fn discover_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<DiscoverQuery>,
+) -> ApiResult<Json<Vec<crate::discover::DiscoverItem>>> {
+    let kind = crate::discover::DiscoverKind::parse(&q.kind, q.provider)
+        .ok_or_else(|| ApiError::bad_request("Lista de Descubrir desconocida."))?;
+    let media = crate::discover::DiscoverMedia::parse(&q.media_type)
+        .ok_or_else(|| ApiError::bad_request("Tipo de contenido desconocido."))?;
+    let api_key = state.db.load_config().map_err(ApiError::from)?.tmdb_api_key;
+    let items = crate::discover::fetch_list(&api_key, &kind, media)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(items))
+}
+
 // ── WebSocket event stream ────────────────────────────────────────────────────
 
 /// Upgrades a connection to a WebSocket that subscribes to all server-push
