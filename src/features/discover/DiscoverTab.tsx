@@ -12,8 +12,8 @@ import DiscoverDetailSheet from "./DiscoverDetailSheet";
 import DiscoverHero from "./DiscoverHero";
 import DiscoverRow from "./DiscoverRow";
 import { buildIndex, statusOf, yearOf } from "./discoverState";
-import { DISCOVER_PLATFORMS, type DiscoverItem, type DiscoverMediaType } from "./types";
-import { useDiscoverRow } from "./useDiscoverRow";
+import { DISCOVER_PLATFORMS, TMDB_LOGO, type DiscoverItem, type DiscoverMediaType } from "./types";
+import { useDiscoverProviders, useDiscoverRow } from "./useDiscoverRow";
 
 const MEDIA_PREF_KEY = "boxteam.discover.media";
 
@@ -54,6 +54,7 @@ export default function DiscoverTab({
   const [asking, setAsking] = useState<DiscoverItem | null>(null);
   const peticiones = usePeticiones("all", peticionesConnected);
   const hero = useDiscoverRow({ kind: "trending_day", mediaType: media }, true);
+  const tmdbProviders = useDiscoverProviders();
 
   const index = useMemo(
     () => buildIndex(libraryKeys, peticionesConnected ? peticiones.requests : [], watchlist.items),
@@ -245,28 +246,40 @@ export default function DiscoverTab({
       />
 
       {DISCOVER_PLATFORMS.map((id) => {
-        const provider = PROVIDER_BY_ID.get(id);
-        if (!provider) return null;
+        const builtIn = PROVIDER_BY_ID.get(id);
+        const tmdb = tmdbProviders.get(id);
+        const name = tmdb?.provider_name ?? builtIn?.name;
+        if (!name) return null;
         return (
           <DiscoverRow
             key={id}
             title={
               <>
-                <span
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    width: 26,
-                    height: 26,
-                    borderRadius: "var(--radius)",
-                    background: "var(--color-surface-2)",
-                    color: "var(--color-text)",
-                  }}
-                >
-                  <PlatformLogo providerId={id} size={15} />
-                </span>
-                {es ? `En ${provider.name}` : `On ${provider.name}`}
+                {tmdb?.logo_path ? (
+                  <img
+                    src={`${TMDB_LOGO}${tmdb.logo_path}`}
+                    alt=""
+                    width={28}
+                    height={28}
+                    style={{ borderRadius: "var(--radius)", display: "block", flexShrink: 0 }}
+                  />
+                ) : (
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      width: 28,
+                      height: 28,
+                      borderRadius: "var(--radius)",
+                      background: "var(--color-surface-2)",
+                      color: "var(--color-text)",
+                    }}
+                  >
+                    <PlatformLogo providerId={id} size={15} />
+                  </span>
+                )}
+                {es ? `En ${name}` : `On ${name}`}
               </>
             }
             query={{ kind: "provider", mediaType: media, provider: id }}

@@ -144,6 +144,10 @@ async function openPage() {
     if (method !== "GET" || path === "/api/discover") calls.push({ method, path: path + url.search, body: req.postDataJSON?.() ?? null });
     if (path === "/api/auth/me") return json({ id: 1, email: "e2e@example.invalid", role: "admin", disabled: false });
     if (path === "/api/media") return json(media);
+    if (path === "/api/discover/providers") {
+      // Logos are placeholders too; names match the app's list.
+      return json([[8, "Netflix"], [119, "Amazon Prime Video"], [337, "Disney Plus"], [63, "Filmin"]].map(([id, name]) => ({ provider_id: id, provider_name: name, logo_path: `/logo-${id}.jpg` })));
+    }
     if (path === "/api/discover") {
       const kind = url.searchParams.get("kind");
       const mt = url.searchParams.get("media_type");
@@ -233,6 +237,17 @@ try {
     const top = await scroller.evaluate((el) => el.scrollTop);
     assert.ok(top > 300, `scrollTop ${top}`);
     await scroller.evaluate((el) => el.scrollTo(0, 0));
+  });
+
+  await check("platform rows use TMDB's names and logos, with the app's list as fallback", async () => {
+    const netflix = page.getByRole("heading", { name: "En Netflix" });
+    await netflix.waitFor();
+    assert.match(await netflix.locator("img").getAttribute("src"), /image\.tmdb\.org\/t\/p\/w92\/logo-8\.jpg$/);
+    await page.getByRole("heading", { name: "En Amazon Prime Video" }).waitFor();
+    // Not in TMDB's (mocked) list: built-in name, no logo image.
+    const max = page.getByRole("heading", { name: "En Max" });
+    await max.waitFor();
+    assert.equal(await max.locator("img").count(), 0);
   });
 
   await check("marks library, requested and followed titles", async () => {
@@ -336,6 +351,7 @@ if (!mobile) {
       const qs = (o) => Object.entries(o).filter(([, v]) => v != null).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
       const routes = {
         get_discover: (a) => ["GET", `/api/discover?${qs({ kind: a.kind, media_type: a.mediaType, provider: a.provider })}`],
+        get_discover_providers: () => ["GET", "/api/discover/providers"],
         get_watchlist: () => ["GET", "/api/watchlist"],
         get_peticiones_status: () => ["GET", "/api/peticiones/account"],
         list_peticiones: () => ["GET", "/api/peticiones"],

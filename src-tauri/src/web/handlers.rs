@@ -1722,6 +1722,16 @@ pub async fn discover_handler(
     Ok(Json(items))
 }
 
+/// GET /discover/providers — platforms of the watch region with TMDB logos.
+pub async fn discover_providers_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::discover::DiscoverProvider>>> {
+    let api_key = state.db.load_config().map_err(ApiError::from)?.tmdb_api_key;
+    let list = crate::discover::fetch_providers(&api_key).await.map_err(ApiError::from)?;
+    Ok(Json(list))
+}
+
 // ── WebSocket event stream ────────────────────────────────────────────────────
 
 /// Upgrades a connection to a WebSocket that subscribes to all server-push

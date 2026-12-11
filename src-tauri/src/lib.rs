@@ -206,6 +206,7 @@ pub fn run() {
             commands::get_watchlist_coverage,
             commands::get_tv_seasons,
             commands::get_discover,
+            commands::get_discover_providers,
             commands::get_quality_profiles,
             commands::create_quality_profile,
             commands::update_quality_profile,

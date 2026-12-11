@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "../../lib/transport";
 import { errorMessage } from "../peticiones/types";
-import type { DiscoverItem, DiscoverQuery } from "./types";
+import type { DiscoverItem, DiscoverProvider, DiscoverQuery } from "./types";
 
 export interface DiscoverRowState {
   items: DiscoverItem[];
@@ -65,4 +65,22 @@ export function useNearViewport<T extends Element>(margin = "300px"): [React.Ref
     return () => observer.disconnect();
   }, [near, margin]);
   return [ref, near];
+}
+
+/** TMDB's platforms (name + logo) by id. Empty until loaded or if TMDB
+ *  fails: the rows then fall back to the built-in names and glyphs. */
+export function useDiscoverProviders(): Map<number, DiscoverProvider> {
+  const [byId, setById] = useState<Map<number, DiscoverProvider>>(() => new Map());
+  useEffect(() => {
+    let alive = true;
+    call<DiscoverProvider[]>("get_discover_providers")
+      .then((list) => {
+        if (alive) setById(new Map(list.map((p) => [p.provider_id, p])));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return byId;
 }

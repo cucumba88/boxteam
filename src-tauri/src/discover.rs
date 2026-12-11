@@ -212,6 +212,61 @@ pub async fn fetch_list(
     Ok(items)
 }
 
+/// A streaming platform as TMDB lists it for `WATCH_REGION`, with its logo.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiscoverProvider {
+    pub provider_id: i64,
+    pub provider_name: String,
+    pub logo_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawProviders {
+    #[serde(default)]
+    results: Vec<DiscoverProvider>,
+}
+
+static PROVIDERS: LazyLock<Mutex<Option<(Instant, Vec<DiscoverProvider>)>>> =
+    LazyLock::new(|| Mutex::new(None));
+/// Platform names and logos hardly ever change.
+const PROVIDERS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Movie and TV streaming platforms of `WATCH_REGION`, merged by id, for
+/// the row headers (TMDB's own logos). Errors never carry the api key.
+pub async fn fetch_providers(api_key: &str) -> Result<Vec<DiscoverProvider>, String> {
+    if api_key.trim().is_empty() {
+        return Err("Falta la clave de TMDB: añádela en Ajustes.".to_string());
+    }
+    if let Ok(cache) = PROVIDERS.lock() {
+        if let Some((at, list)) = cache.as_ref() {
+            if at.elapsed() < PROVIDERS_TTL {
+                return Ok(list.clone());
+            }
+        }
+    }
+    let mut merged: Vec<DiscoverProvider> = Vec::new();
+    for media in ["movie", "tv"] {
+        let url = format!(
+            "https://api.themoviedb.org/3/watch/providers/{media}?language={LANGUAGE}&watch_region={WATCH_REGION}&api_key={api_key}"
+        );
+        let page: RawProviders = crate::tmdb::fetch_json_with_retry(&url, "watch provider list")
+            .await
+            .map_err(|e| {
+                eprintln!("[discover] {}", e.replace(api_key, "***"));
+                "No se han podido cargar las plataformas de TMDB.".to_string()
+            })?;
+        for p in page.results {
+            if !merged.iter().any(|m| m.provider_id == p.provider_id) {
+                merged.push(p);
+            }
+        }
+    }
+    if let Ok(mut cache) = PROVIDERS.lock() {
+        *cache = Some((Instant::now(), merged.clone()));
+    }
+    Ok(merged)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,5 +331,15 @@ mod tests {
         assert_eq!(show.vote_average, None);
         assert_eq!(show.media_type, "tv");
         assert!(to_item(it.next().unwrap(), DiscoverMedia::Movie).is_none());
+    }
+
+    #[test]
+    fn parses_the_provider_list() {
+        let raw: RawProviders = serde_json::from_str(
+            r#"{"results":[{"provider_id":8,"provider_name":"Netflix","logo_path":"/n.jpg","display_priority":1}]}"#,
+        )
+        .unwrap();
+        assert_eq!(raw.results[0].provider_id, 8);
+        assert_eq!(raw.results[0].logo_path.as_deref(), Some("/n.jpg"));
     }
 }

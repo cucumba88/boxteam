@@ -46,3 +46,12 @@ export const DISCOVER_PLATFORMS: number[] = [8, 119, 337, 1899, 350, 149, 1773, 
 
 export const TMDB_POSTER = "https://image.tmdb.org/t/p/w342";
 export const TMDB_BACKDROP = "https://image.tmdb.org/t/p/w1280";
+
+/** A platform as TMDB lists it for Spain (`get_discover_providers`). */
+export interface DiscoverProvider {
+  provider_id: number;
+  provider_name: string;
+  logo_path?: string | null;
+}
+
+export const TMDB_LOGO = "https://image.tmdb.org/t/p/w92";
