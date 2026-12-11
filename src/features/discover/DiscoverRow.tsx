@@ -73,6 +73,10 @@ export default function DiscoverRow({
 
   const empty = !loading && !error && items.length === 0;
 
+  // Like an empty shelf, an empty row just isn't shown (e.g. upcoming films
+  // on one platform: TMDB only lists a film's platform once it's out).
+  if (empty) return null;
+
   return (
     <section
       ref={sectionRef}
@@ -129,20 +133,6 @@ export default function DiscoverRow({
           <Button size="sm" icon={RotateCw} onClick={retry}>
             {es ? "Reintentar" : "Retry"}
           </Button>
-        </div>
-      ) : empty ? (
-        <div style={{ padding: `4px ${pad}px`, color: "var(--color-text-muted)", fontSize: 13 }}>
-          {query.kind === "upcoming" && query.provider != null && query.mediaType === "movie"
-            ? es
-              ? "TMDB no dice en qué plataforma sale una película hasta que se estrena. En «Todo» o «Series» verás lo que llega a esta plataforma."
-              : "TMDB only lists a film's platform once it's out. Switch to «All» or «Series» to see what's coming to this platform."
-            : query.provider != null
-            ? es
-              ? "Nada en esta lista para esta plataforma ahora mismo."
-              : "Nothing in this list for this platform right now."
-            : es
-              ? "No hay nada en esta lista ahora mismo."
-              : "Nothing in this list right now."}
         </div>
       ) : (
         <div style={{ position: "relative" }}>
