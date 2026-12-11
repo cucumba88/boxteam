@@ -14,6 +14,8 @@ mod upload_notify;
 mod tmdb;
 mod tvdb;
 mod uploads;
+#[cfg(test)]
+mod test_ftp;
 mod watchlist_quality;
 mod web;
 
@@ -218,6 +220,11 @@ pub fn run() {
             commands::queue_upload,
             commands::get_uploads,
             commands::cancel_upload,
+            commands::pause_upload,
+            commands::resume_upload,
+            commands::pause_all_uploads,
+            commands::resume_all_uploads,
+            commands::reorder_uploads,
             commands::retry_upload,
             commands::retry_group_uploads,
             commands::retry_all_failed_uploads,
