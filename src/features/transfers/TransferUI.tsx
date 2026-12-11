@@ -11,6 +11,7 @@ import {
   Check,
   Clock,
   Loader2,
+  Pause,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import type { AppLanguage } from "../../utils/mediaLanguage";
 export type TransferStatus =
   | "queued"
   | "active"
+  | "paused"
   | "done"
   | "error"
   | "cancelled";
@@ -30,6 +32,7 @@ export type TransferStatus =
 export const STATUS_TONE: Record<TransferStatus, BadgeTone> = {
   queued: "neutral",
   active: "primary",
+  paused: "warning",
   done: "success",
   error: "danger",
   cancelled: "neutral",
@@ -38,6 +41,7 @@ export const STATUS_TONE: Record<TransferStatus, BadgeTone> = {
 export const STATUS_ICON: Record<TransferStatus, LucideIcon> = {
   queued: Clock,
   active: Loader2,
+  paused: Pause,
   done: Check,
   error: AlertCircle,
   cancelled: X,
@@ -304,7 +308,7 @@ export function TransferEmptySection({
         fontSize: 13,
       }}
     >
-      <Icon size={18} strokeWidth={2.1} aria-hidden="true" />
+      <Icon size={18} strokeWidth={2.1} aria-hidden="true" style={{ flexShrink: 0 }} />
       <span>{text}</span>
     </div>
   );

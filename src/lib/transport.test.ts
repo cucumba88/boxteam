@@ -15,14 +15,8 @@ const sources = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.ts"
  *  must be gated with `isTauri()` where it is called. Adding a command here
  *  instead of to WEB_ROUTES is a decision: the feature won't work in web mode. */
 const DESKTOP_ONLY = new Set([
-  // uploads (useUploads returns early in web mode)
-  "get_uploads",
-  "cancel_upload",
-  "delete_upload",
-  "retry_upload",
-  "retry_group_uploads",
-  "retry_all_failed_uploads",
-  "clear_completed_uploads",
+  // the upload form runs only in the desktop app (UploadsTab's canAdd)
+  "check_ffprobe",
   // native folder / settings checks gated in Settings and the wizard
   "open_download_folder",
 ]);

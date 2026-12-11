@@ -1,10 +1,11 @@
 import { useState, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
   Check,
   Clock,
   Loader2,
+  Pause,
+  Play,
   RefreshCw,
   Send,
   Trash2,
@@ -12,6 +13,9 @@ import {
   X,
 } from "lucide-react";
 import Button from "../../components/ui/Button";
+import { call, isTauri } from "../../lib/transport";
+import QueueRow from "./QueueRow";
+import { moveTo, pendingUploads, sameOrder, waitingPositions } from "./queueOrder";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import StatusBadge from "../../components/ui/StatusBadge";
 import {
@@ -41,6 +45,14 @@ interface UploadsTabProps {
   onRetryAllFailed?: () => Promise<unknown>;
   onDelete: (id: number, deleteRemote?: boolean) => void;
   onClearCompleted: () => void;
+  /** Whole queue paused (nothing new starts). */
+  queuePaused?: boolean;
+  onPause?: (id: number) => void;
+  onResume?: (id: number) => void;
+  onPauseAll?: () => void;
+  onResumeAll?: () => void;
+  /** New order of the unfinished uploads. */
+  onReorder?: (ids: number[]) => void;
   /** Opens Settings on the Telegram announcement channel. */
   onOpenTelegramSettings?: () => void;
 }
@@ -55,8 +67,17 @@ export default function UploadsTab({
   onRetryAllFailed,
   onDelete,
   onClearCompleted,
+  queuePaused = false,
+  onPause,
+  onResume,
+  onPauseAll,
+  onResumeAll,
+  onReorder,
   onOpenTelegramSettings,
 }: UploadsTabProps) {
+  // Uploads read local files, so new ones are added from the desktop app.
+  // The web GUI it serves can still watch and steer the queue.
+  const canAdd = isTauri();
   const [showModal, setShowModal] = useState(false);
   const [showTelegramGuide, setShowTelegramGuide] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -64,15 +85,15 @@ export default function UploadsTab({
   const checkingWrite = writeOk === null;
 
   useEffect(() => {
-    invoke<string | null>("check_ffprobe")
+    if (!canAdd) return;
+    call<string | null>("check_ffprobe")
       .then((p) => setFfprobeAvailable(p != null))
       .catch(() => setFfprobeAvailable(false));
+  }, [canAdd]);
 
-  }, []);
-
-  const active = uploads.filter(
-    (u) => u.status === "uploading" || u.status === "queued",
-  );
+  // The queue: running, waiting and paused uploads in the order they go up.
+  const active = pendingUploads(uploads);
+  const positions = waitingPositions(active);
   const history = uploads.filter(
     (u) =>
       u.status === "done" || u.status === "error" || u.status === "cancelled",
@@ -80,18 +101,21 @@ export default function UploadsTab({
 
   const uploading = uploads.filter((u) => u.status === "uploading").length;
   const queued = uploads.filter((u) => u.status === "queued").length;
+  const pausedCount = uploads.filter((u) => u.status === "paused").length;
   const done = uploads.filter((u) => u.status === "done").length;
   const errors = uploads.filter((u) => u.status === "error").length;
 
   const es = language === "es";
-  type Filter = "all" | "active" | "queued" | "done" | "failed";
+  type Filter = "all" | "active" | "queued" | "paused" | "done" | "failed";
   const [filter, setFilter] = useState<Filter>("all");
   const filteredActive =
     filter === "all" || filter === "active"
       ? active
       : filter === "queued"
         ? active.filter((u) => u.status === "queued")
-        : [];
+        : filter === "paused"
+          ? active.filter((u) => u.status === "paused")
+          : [];
   const filteredHistory =
     filter === "all"
       ? history
@@ -100,18 +124,53 @@ export default function UploadsTab({
         : filter === "failed"
           ? history.filter((u) => u.status === "error")
           : [];
-  const uploadBlocked = !checkingWrite && writeOk === false;
+  const uploadBlocked = canAdd && !checkingWrite && writeOk === false;
+  const [dragId, setDragId] = useState<number | null>(null);
+  const canReorder = !!onReorder && active.length > 1;
+  const move = (id: number, to: number) => {
+    if (!onReorder) return;
+    const next = moveTo(active, id, to);
+    if (!sameOrder(next, active.map((u) => u.id))) onReorder(next);
+  };
 
   const renderCard = (item: UploadItem) => (
     <UploadCard
       key={item.id}
       item={item}
       language={language}
+      position={positions.get(item.id)}
+      queuePaused={queuePaused}
       onCancel={onCancel}
       onRetry={onRetry}
       onDelete={onDelete}
+      onPause={onPause}
+      onResume={onResume}
     />
   );
+
+  const renderQueued = (item: UploadItem) => {
+    const index = active.findIndex((u) => u.id === item.id);
+    if (!canReorder) return renderCard(item);
+    return (
+      <QueueRow
+        key={item.id}
+        language={language}
+        label={item.media_title ?? item.filename}
+        index={index}
+        count={active.length}
+        dragging={dragId === item.id}
+        onMove={(to) => move(item.id, to)}
+        onDragStart={() => setDragId(item.id)}
+        onDragEnd={() => setDragId(null)}
+        onDropHere={() => {
+          if (dragId != null) move(dragId, index);
+          setDragId(null);
+        }}
+      >
+        {renderCard(item)}
+      </QueueRow>
+    );
+  };
 
   return (
     <div
@@ -131,8 +190,11 @@ export default function UploadsTab({
               onChange={setFilter}
               chips={[
                 { id: "all", label: es ? "Todo" : "All", count: uploads.length },
-                { id: "active", label: es ? "Activas" : "Active", count: uploading + queued },
+                { id: "active", label: es ? "Activas" : "Active", count: active.length },
                 { id: "queued", label: es ? "En cola" : "Queued", count: queued },
+                ...(pausedCount > 0
+                  ? [{ id: "paused" as const, label: es ? "Pausadas" : "Paused", count: pausedCount }]
+                  : []),
                 { id: "done", label: es ? "Completadas" : "Done", count: done },
                 { id: "failed", label: es ? "Con error" : "Failed", count: errors },
               ]}
@@ -140,6 +202,11 @@ export default function UploadsTab({
             {uploadBlocked && (
               <StatusBadge tone="danger" icon={AlertTriangle}>
                 {t(language, "uploads.noFtpWrite")}
+              </StatusBadge>
+            )}
+            {queuePaused && (
+              <StatusBadge tone="warning" icon={Pause}>
+                {es ? "Cola en pausa" : "Queue paused"}
               </StatusBadge>
             )}
           </>
@@ -165,15 +232,17 @@ export default function UploadsTab({
                 {es ? `Reintentar fallidas (${errors})` : `Retry failed (${errors})`}
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="primary"
-              icon={Upload}
-              disabled={uploadBlocked}
-              onClick={() => setShowModal(true)}
-            >
-              {t(language, "uploads.upload")}
-            </Button>
+            {canAdd && (
+              <Button
+                size="sm"
+                variant="primary"
+                icon={Upload}
+                disabled={uploadBlocked}
+                onClick={() => setShowModal(true)}
+              >
+                {t(language, "uploads.upload")}
+              </Button>
+            )}
           </>
         }
       />
@@ -183,6 +252,9 @@ export default function UploadsTab({
           stats={[
             { icon: Loader2, label: es ? "Subiendo" : "Uploading", value: uploading, tone: "primary" },
             { icon: Clock, label: es ? "En cola" : "Queued", value: queued, tone: "neutral" },
+            ...(pausedCount > 0
+              ? [{ icon: Pause, label: es ? "Pausadas" : "Paused", value: pausedCount, tone: "warning" as const }]
+              : []),
             { icon: Check, label: es ? "Completadas" : "Done", value: done, tone: "success" },
             { icon: X, label: es ? "Con error" : "Failed", value: errors, tone: "danger" },
           ]}
@@ -193,30 +265,60 @@ export default function UploadsTab({
             icon={Upload}
             title={t(language, "upload.noUploads")}
             body={
-              es
-                ? "Pulsa «Subir archivos» para añadir archivos a la cola."
-                : "Press “Upload files” to add files to the queue."
+              canAdd
+                ? es
+                  ? "Pulsa «Subir archivos» para añadir archivos a la cola."
+                  : "Press “Upload files” to add files to the queue."
+                : es
+                  ? "Las subidas se añaden desde la app de escritorio. Aquí puedes ordenarlas, pausarlas y reanudarlas."
+                  : "Uploads are added from the desktop app. Here you can reorder, pause and resume them."
             }
             action={
-              <Button
-                variant="primary"
-                icon={Upload}
-                disabled={uploadBlocked}
-                onClick={() => setShowModal(true)}
-              >
-                {t(language, "uploads.upload")}
-              </Button>
+              canAdd ? (
+                <Button
+                  variant="primary"
+                  icon={Upload}
+                  disabled={uploadBlocked}
+                  onClick={() => setShowModal(true)}
+                >
+                  {t(language, "uploads.upload")}
+                </Button>
+              ) : undefined
             }
           />
         ) : (
           <>
-            {(filter === "all" || filter === "active" || filter === "queued") && (
+            {(filter === "all" || filter === "active" || filter === "queued" || filter === "paused") && (
             <TransferSection
-              title={t(language, "upload.active")}
+              title={es ? "Cola" : "Queue"}
               count={filteredActive.length}
+              action={
+                queuePaused
+                  ? onResumeAll && (
+                      <Button size="sm" variant="primary" icon={Play} onClick={onResumeAll}>
+                        {es ? "Reanudar todo" : "Resume all"}
+                      </Button>
+                    )
+                  : onPauseAll &&
+                    active.length > 0 && (
+                      <Button size="sm" variant="secondary" icon={Pause} onClick={onPauseAll}>
+                        {es ? "Pausar todo" : "Pause all"}
+                      </Button>
+                    )
+              }
             >
+              {queuePaused && (
+                <TransferEmptySection
+                  icon={Pause}
+                  text={
+                    es
+                      ? "La cola está en pausa: no empieza ninguna subida hasta que pulses «Reanudar todo». Lo que ya se había subido se conserva."
+                      : "The queue is paused: nothing starts until you press “Resume all”. What was already uploaded is kept."
+                  }
+                />
+              )}
               {filteredActive.length > 0 ? (
-                filteredActive.map(renderCard)
+                filteredActive.map(renderQueued)
               ) : (
                 <TransferEmptySection
                   icon={Clock}
@@ -325,7 +427,7 @@ export default function UploadsTab({
           </>
         )}
 
-        {showModal && (
+        {showModal && canAdd && (
           <UploadPrepareModal
             ffprobeAvailable={ffprobeAvailable}
             onClose={() => setShowModal(false)}
