@@ -301,7 +301,7 @@ async fn throttle_tmdb_request() {
     *last_request = Instant::now();
 }
 
-async fn fetch_json_with_retry<T: DeserializeOwned>(url: &str, context: &str) -> Result<T, String> {
+pub(crate) async fn fetch_json_with_retry<T: DeserializeOwned>(url: &str, context: &str) -> Result<T, String> {
     const MAX_ATTEMPTS: u8 = 3;
     // Shared client per process so TLS sessions + DNS + connection pool are
     // reused across the 1 000s of TMDB calls during a fresh-library indexing

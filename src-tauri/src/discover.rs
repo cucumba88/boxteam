@@ -1,0 +1,667 @@
+//! "Descubrir" page: TMDB rows (recently released, trending, upcoming, top
+//! rated), for films, series or both, optionally on one streaming platform,
+//! trimmed to what a poster row needs.
+//!
+//! Each title is enriched with the platforms it streams on in Spain and, for
+//! series, the episode the row is about (last aired / next to air). Rows are
+//! cached for `CACHE_TTL` and enrichments for `EXTRA_TTL`: the page asks for
+//! several rows at once and the web GUI may serve several people, but TMDB
+//! data only changes a few times a day.
+
+use chrono::{Duration as ChronoDuration, NaiveDate};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::tmdb::WATCH_REGION;
+
+const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+const EXTRA_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+/// Plenty for every row, media type and platform; past it the oldest goes.
+const CACHE_MAX_ENTRIES: usize = 160;
+const EXTRA_MAX_ENTRIES: usize = 4000;
+/// Titles per row.
+const ROW_LEN: usize = 20;
+/// How far back "Recién estrenado" looks (films / episodes).
+const RECENT_MOVIE_DAYS: i64 = 45;
+const RECENT_TV_DAYS: i64 = 21;
+/// How far ahead "Próximamente" looks.
+const UPCOMING_DAYS: i64 = 120;
+const LANGUAGE: &str = "es-ES";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoverKind {
+    Recent,
+    Trending,
+    Upcoming,
+    TopRated,
+}
+
+impl DiscoverKind {
+    pub fn parse(kind: &str) -> Option<Self> {
+        match kind {
+            "recent" => Some(Self::Recent),
+            "trending" => Some(Self::Trending),
+            "upcoming" => Some(Self::Upcoming),
+            "top_rated" => Some(Self::TopRated),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiscoverMedia {
+    Movie,
+    Tv,
+    /// Films and series merged by popularity.
+    All,
+}
+
+impl DiscoverMedia {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "movie" => Some(Self::Movie),
+            "tv" => Some(Self::Tv),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+}
+
+/// One concrete media type (what TMDB endpoints take).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Single {
+    Movie,
+    Tv,
+}
+
+impl Single {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Movie => "movie",
+            Self::Tv => "tv",
+        }
+    }
+}
+
+/// Validates the optional platform filter (a positive TMDB provider id).
+pub fn parse_provider(provider: Option<i64>) -> Result<Option<i64>, ()> {
+    match provider {
+        None => Ok(None),
+        Some(id) if id > 0 => Ok(Some(id)),
+        Some(_) => Err(()),
+    }
+}
+
+/// One title of a row, movie or series alike.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct DiscoverItem {
+    pub id: i64,
+    pub media_type: String,
+    pub title: String,
+    pub original_title: Option<String>,
+    /// Release date (movie) or first air date (series), `YYYY-MM-DD`.
+    pub release_date: Option<String>,
+    /// The date this row is about: release, or the episode's air date.
+    pub event_date: Option<String>,
+    pub poster_path: Option<String>,
+    pub backdrop_path: Option<String>,
+    pub vote_average: Option<f64>,
+    pub overview: Option<String>,
+    pub popularity: f64,
+    /// Subscription platforms in Spain (TMDB provider ids).
+    pub providers: Vec<i64>,
+    /// Series: the episode the row is about (last aired / next to air).
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    /// Series that premieres (S01E01) in the upcoming row.
+    pub new_series: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawItem {
+    id: i64,
+    title: Option<String>,
+    name: Option<String>,
+    original_title: Option<String>,
+    original_name: Option<String>,
+    release_date: Option<String>,
+    first_air_date: Option<String>,
+    poster_path: Option<String>,
+    backdrop_path: Option<String>,
+    vote_average: Option<f64>,
+    overview: Option<String>,
+    popularity: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawPage {
+    #[serde(default)]
+    results: Vec<RawItem>,
+}
+
+fn non_empty(s: Option<String>) -> Option<String> {
+    s.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+fn to_item(raw: RawItem, media: Single) -> Option<DiscoverItem> {
+    let title = non_empty(raw.title.or(raw.name))?;
+    let original = non_empty(raw.original_title.or(raw.original_name)).filter(|o| *o != title);
+    let release = non_empty(raw.release_date.or(raw.first_air_date));
+    Some(DiscoverItem {
+        id: raw.id,
+        media_type: media.path().to_string(),
+        title,
+        original_title: original,
+        event_date: release.clone(),
+        release_date: release,
+        poster_path: non_empty(raw.poster_path),
+        backdrop_path: non_empty(raw.backdrop_path),
+        vote_average: raw.vote_average.filter(|v| *v > 0.0),
+        overview: non_empty(raw.overview),
+        popularity: raw.popularity.unwrap_or(0.0),
+        providers: Vec::new(),
+        season: None,
+        episode: None,
+        new_series: false,
+    })
+}
+
+fn day(d: NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+
+/// The TMDB path and query (without the api key) for one row.
+pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today: NaiveDate) -> String {
+    let m = media.path();
+    let common = format!("language={LANGUAGE}&include_adult=false");
+    let prov = provider
+        .map(|id| {
+            format!("&watch_region={WATCH_REGION}&with_watch_providers={id}&with_watch_monetization_types=flatrate")
+        })
+        .unwrap_or_default();
+    let ago = |days: i64| day(today - ChronoDuration::days(days));
+    let ahead = |days: i64| day(today + ChronoDuration::days(days));
+    match (kind, media) {
+        // Theatrical and digital releases in Spain; on a platform, digital only.
+        (DiscoverKind::Recent, Single::Movie) => format!(
+            "/discover/movie?{common}&region={WATCH_REGION}&with_release_type={}\
+             &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{prov}",
+            if provider.is_some() { "4%7C6" } else { "2%7C3%7C4%7C6" },
+            ago(RECENT_MOVIE_DAYS),
+            day(today),
+        ),
+        // Shows with an episode out in the last weeks.
+        (DiscoverKind::Recent, Single::Tv) => format!(
+            "/discover/tv?{common}&air_date.gte={}&air_date.lte={}&sort_by=popularity.desc{prov}",
+            ago(RECENT_TV_DAYS),
+            day(today),
+        ),
+        (DiscoverKind::Trending, _) if provider.is_none() => format!("/trending/{m}/week?{common}"),
+        (DiscoverKind::Trending, _) => format!("/discover/{m}?{common}&sort_by=popularity.desc{prov}"),
+        (DiscoverKind::Upcoming, Single::Movie) => format!(
+            "/discover/movie?{common}&region={WATCH_REGION}&with_release_type={}\
+             &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{prov}",
+            if provider.is_some() { "4%7C6" } else { "2%7C3" },
+            ahead(1),
+            ahead(UPCOMING_DAYS),
+        ),
+        (DiscoverKind::Upcoming, Single::Tv) => format!(
+            "/discover/tv?{common}&air_date.gte={}&air_date.lte={}&sort_by=popularity.desc{prov}",
+            ahead(1),
+            ahead(UPCOMING_DAYS),
+        ),
+        (DiscoverKind::TopRated, _) if provider.is_none() => {
+            format!("/{m}/top_rated?{common}&region={WATCH_REGION}")
+        }
+        (DiscoverKind::TopRated, _) => format!(
+            "/discover/{m}?{common}&sort_by=vote_average.desc&vote_count.gte={}{prov}",
+            if media == Single::Movie { 1000 } else { 300 },
+        ),
+    }
+}
+
+// ── Per-title extras (platforms, episodes) ─────────────────────────────────
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+struct Episode {
+    season_number: Option<i64>,
+    episode_number: Option<i64>,
+    air_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Extra {
+    providers: Vec<i64>,
+    last_episode: Option<Episode>,
+    next_episode: Option<Episode>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawProviderRef {
+    provider_id: i64,
+}
+#[derive(Debug, Deserialize, Default)]
+struct RawRegion {
+    #[serde(default)]
+    flatrate: Vec<RawProviderRef>,
+}
+#[derive(Debug, Deserialize, Default)]
+struct RawWatch {
+    #[serde(default)]
+    results: HashMap<String, RawRegion>,
+}
+#[derive(Debug, Deserialize)]
+struct RawTvExtra {
+    last_episode_to_air: Option<Episode>,
+    next_episode_to_air: Option<Episode>,
+    #[serde(rename = "watch/providers", default)]
+    watch: RawWatch,
+}
+
+fn region_providers(watch: &RawWatch) -> Vec<i64> {
+    watch
+        .results
+        .get(WATCH_REGION)
+        .map(|r| r.flatrate.iter().map(|p| p.provider_id).collect())
+        .unwrap_or_default()
+}
+
+type ExtraMap = HashMap<(Single, i64), (Instant, Extra)>;
+static EXTRAS: LazyLock<Mutex<ExtraMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+async fn fetch_extra(api_key: &str, media: Single, id: i64) -> Option<Extra> {
+    if let Ok(cache) = EXTRAS.lock() {
+        if let Some((at, extra)) = cache.get(&(media, id)) {
+            if at.elapsed() < EXTRA_TTL {
+                return Some(extra.clone());
+            }
+        }
+    }
+    let extra = match media {
+        Single::Movie => {
+            let url = format!("https://api.themoviedb.org/3/movie/{id}/watch/providers?api_key={api_key}");
+            let watch: RawWatch = crate::tmdb::fetch_json_with_retry(&url, "discover providers").await.ok()?;
+            Extra { providers: region_providers(&watch), ..Extra::default() }
+        }
+        Single::Tv => {
+            let url = format!(
+                "https://api.themoviedb.org/3/tv/{id}?language={LANGUAGE}&append_to_response=watch/providers&api_key={api_key}"
+            );
+            let raw: RawTvExtra = crate::tmdb::fetch_json_with_retry(&url, "discover show").await.ok()?;
+            Extra {
+                providers: region_providers(&raw.watch),
+                last_episode: raw.last_episode_to_air,
+                next_episode: raw.next_episode_to_air,
+            }
+        }
+    };
+    if let Ok(mut cache) = EXTRAS.lock() {
+        if cache.len() >= EXTRA_MAX_ENTRIES {
+            cache.retain(|_, (at, _)| at.elapsed() < EXTRA_TTL);
+            if cache.len() >= EXTRA_MAX_ENTRIES {
+                cache.clear();
+            }
+        }
+        cache.insert((media, id), (Instant::now(), extra.clone()));
+    }
+    Some(extra)
+}
+
+/// Applies a title's extras for the row it is shown in.
+fn apply_extra(item: &mut DiscoverItem, extra: Extra, kind: DiscoverKind, today: NaiveDate) {
+    item.providers = extra.providers;
+    if item.media_type != "tv" {
+        return;
+    }
+    let episode = match kind {
+        DiscoverKind::Recent => extra.last_episode,
+        DiscoverKind::Upcoming => extra.next_episode,
+        _ => None,
+    };
+    let Some(ep) = episode else { return };
+    // An "upcoming" episode must still be ahead; a "recent" one already out.
+    let today_s = day(today);
+    let date = non_empty(ep.air_date.clone());
+    let fits = match (kind, date.as_deref()) {
+        (DiscoverKind::Upcoming, Some(d)) => d > today_s.as_str(),
+        (DiscoverKind::Recent, Some(d)) => d <= today_s.as_str(),
+        _ => false,
+    };
+    if !fits {
+        return;
+    }
+    item.season = ep.season_number;
+    item.episode = ep.episode_number;
+    item.event_date = date;
+    item.new_series = kind == DiscoverKind::Upcoming && ep.season_number == Some(1) && ep.episode_number == Some(1);
+}
+
+async fn enrich(api_key: &str, items: &mut [DiscoverItem], kind: DiscoverKind, today: NaiveDate) {
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, item) in items.iter().enumerate() {
+        let key = api_key.to_string();
+        let media = if item.media_type == "tv" { Single::Tv } else { Single::Movie };
+        let id = item.id;
+        set.spawn(async move { (idx, fetch_extra(&key, media, id).await) });
+    }
+    while let Some(joined) = set.join_next().await {
+        if let Ok((idx, Some(extra))) = joined {
+            if let Some(item) = items.get_mut(idx) {
+                apply_extra(item, extra, kind, today);
+            }
+        }
+    }
+}
+
+// ── Rows ───────────────────────────────────────────────────────────────────
+
+type CacheMap = HashMap<String, (Instant, Vec<DiscoverItem>)>;
+static CACHE: LazyLock<Mutex<CacheMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn cached(key: &str) -> Option<Vec<DiscoverItem>> {
+    let cache = CACHE.lock().ok()?;
+    cache
+        .get(key)
+        .filter(|(at, _)| at.elapsed() < CACHE_TTL)
+        .map(|(_, items)| items.clone())
+}
+
+fn store(key: String, items: &[DiscoverItem]) {
+    let Ok(mut cache) = CACHE.lock() else { return };
+    cache.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
+    if cache.len() >= CACHE_MAX_ENTRIES {
+        if let Some(oldest) = cache.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+            cache.remove(&oldest);
+        }
+    }
+    cache.insert(key, (Instant::now(), items.to_vec()));
+}
+
+async fn fetch_single(
+    api_key: &str,
+    kind: DiscoverKind,
+    media: Single,
+    provider: Option<i64>,
+    today: NaiveDate,
+) -> Result<Vec<DiscoverItem>, String> {
+    let path = list_path(kind, media, provider, today);
+    let key = format!("{kind:?}|{path}");
+    if let Some(items) = cached(&key) {
+        return Ok(items);
+    }
+    let url = format!("https://api.themoviedb.org/3{path}&api_key={api_key}");
+    let page: RawPage = crate::tmdb::fetch_json_with_retry(&url, "discover list")
+        .await
+        .map_err(|e| {
+            eprintln!("[discover] {}", e.replace(api_key, "***"));
+            "No se ha podido cargar esta lista de TMDB.".to_string()
+        })?;
+    let mut items: Vec<DiscoverItem> = page
+        .results
+        .into_iter()
+        .filter_map(|raw| to_item(raw, media))
+        .take(ROW_LEN)
+        .collect();
+    enrich(api_key, &mut items, kind, today).await;
+    store(key, &items);
+    Ok(items)
+}
+
+/// Films and series of one row in one list: by popularity, upcoming by date.
+fn merge(kind: DiscoverKind, mut films: Vec<DiscoverItem>, shows: Vec<DiscoverItem>) -> Vec<DiscoverItem> {
+    films.extend(shows);
+    films.sort_by(|a, b| b.popularity.total_cmp(&a.popularity));
+    films.truncate(ROW_LEN);
+    if kind == DiscoverKind::Upcoming {
+        films.sort_by(|a, b| a.event_date.cmp(&b.event_date));
+    }
+    films
+}
+
+/// One row of the Descubrir page. Errors never carry the api key.
+pub async fn fetch_list(
+    api_key: &str,
+    kind: DiscoverKind,
+    media: DiscoverMedia,
+    provider: Option<i64>,
+) -> Result<Vec<DiscoverItem>, String> {
+    if api_key.trim().is_empty() {
+        return Err("Falta la clave de TMDB: añádela en Ajustes.".to_string());
+    }
+    let today = chrono::Local::now().date_naive();
+    match media {
+        DiscoverMedia::Movie | DiscoverMedia::Tv => {
+            let single = if media == DiscoverMedia::Movie { Single::Movie } else { Single::Tv };
+            let mut items = fetch_single(api_key, kind, single, provider, today).await?;
+            if kind == DiscoverKind::Upcoming {
+                items.sort_by(|a, b| a.event_date.cmp(&b.event_date));
+            }
+            Ok(items)
+        }
+        DiscoverMedia::All => {
+            let (films, shows) = tokio::join!(
+                fetch_single(api_key, kind, Single::Movie, provider, today),
+                fetch_single(api_key, kind, Single::Tv, provider, today),
+            );
+            match (films, shows) {
+                (Err(e), Err(_)) => Err(e),
+                (films, shows) => Ok(merge(kind, films.unwrap_or_default(), shows.unwrap_or_default())),
+            }
+        }
+    }
+}
+
+// ── Platforms ──────────────────────────────────────────────────────────────
+
+/// A streaming platform as TMDB lists it for `WATCH_REGION`, with its logo.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DiscoverProvider {
+    pub provider_id: i64,
+    pub provider_name: String,
+    pub logo_path: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawProviders {
+    #[serde(default)]
+    results: Vec<DiscoverProvider>,
+}
+
+static PROVIDERS: LazyLock<Mutex<Option<(Instant, Vec<DiscoverProvider>)>>> =
+    LazyLock::new(|| Mutex::new(None));
+/// Platform names and logos hardly ever change.
+const PROVIDERS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Movie and TV streaming platforms of `WATCH_REGION`, merged by id, for
+/// the platform chips and card logos (TMDB's own logos). Errors never carry
+/// the api key.
+pub async fn fetch_providers(api_key: &str) -> Result<Vec<DiscoverProvider>, String> {
+    if api_key.trim().is_empty() {
+        return Err("Falta la clave de TMDB: añádela en Ajustes.".to_string());
+    }
+    if let Ok(cache) = PROVIDERS.lock() {
+        if let Some((at, list)) = cache.as_ref() {
+            if at.elapsed() < PROVIDERS_TTL {
+                return Ok(list.clone());
+            }
+        }
+    }
+    let mut merged: Vec<DiscoverProvider> = Vec::new();
+    for media in ["movie", "tv"] {
+        let url = format!(
+            "https://api.themoviedb.org/3/watch/providers/{media}?language={LANGUAGE}&watch_region={WATCH_REGION}&api_key={api_key}"
+        );
+        let page: RawProviders = crate::tmdb::fetch_json_with_retry(&url, "watch provider list")
+            .await
+            .map_err(|e| {
+                eprintln!("[discover] {}", e.replace(api_key, "***"));
+                "No se han podido cargar las plataformas de TMDB.".to_string()
+            })?;
+        for p in page.results {
+            if !merged.iter().any(|m| m.provider_id == p.provider_id) {
+                merged.push(p);
+            }
+        }
+    }
+    if let Ok(mut cache) = PROVIDERS.lock() {
+        *cache = Some((Instant::now(), merged.clone()));
+    }
+    Ok(merged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn today() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, 11).unwrap()
+    }
+
+    fn show(id: i64) -> DiscoverItem {
+        to_item(
+            RawItem {
+                id,
+                title: None,
+                name: Some(format!("Serie {id}")),
+                original_title: None,
+                original_name: None,
+                release_date: None,
+                first_air_date: Some("2020-01-01".into()),
+                poster_path: None,
+                backdrop_path: None,
+                vote_average: None,
+                overview: None,
+                popularity: Some(id as f64),
+            },
+            Single::Tv,
+        )
+        .unwrap()
+    }
+
+    fn ep(season: i64, episode: i64, date: &str) -> Option<Episode> {
+        Some(Episode { season_number: Some(season), episode_number: Some(episode), air_date: Some(date.into()) })
+    }
+
+    #[test]
+    fn parses_only_known_kinds_media_and_providers() {
+        assert_eq!(DiscoverKind::parse("recent"), Some(DiscoverKind::Recent));
+        assert_eq!(DiscoverKind::parse("trending_day"), None);
+        assert_eq!(DiscoverKind::parse("../movie"), None);
+        assert_eq!(DiscoverMedia::parse("all"), Some(DiscoverMedia::All));
+        assert_eq!(DiscoverMedia::parse("person"), None);
+        assert_eq!(parse_provider(None), Ok(None));
+        assert_eq!(parse_provider(Some(8)), Ok(Some(8)));
+        assert_eq!(parse_provider(Some(0)), Err(()));
+    }
+
+    #[test]
+    fn trending_and_top_rated_switch_to_discover_on_a_platform() {
+        assert_eq!(
+            list_path(DiscoverKind::Trending, Single::Tv, None, today()),
+            "/trending/tv/week?language=es-ES&include_adult=false"
+        );
+        let netflix = list_path(DiscoverKind::Trending, Single::Movie, Some(8), today());
+        assert!(netflix.starts_with("/discover/movie?"));
+        assert!(netflix.contains("watch_region=ES&with_watch_providers=8&with_watch_monetization_types=flatrate"));
+        let top = list_path(DiscoverKind::TopRated, Single::Tv, Some(337), today());
+        assert!(top.contains("sort_by=vote_average.desc&vote_count.gte=300"));
+        assert!(list_path(DiscoverKind::TopRated, Single::Movie, None, today()).starts_with("/movie/top_rated?"));
+    }
+
+    #[test]
+    fn recent_and_upcoming_date_windows() {
+        let recent = list_path(DiscoverKind::Recent, Single::Movie, None, today());
+        assert!(recent.contains("release_date.gte=2026-10-27&release_date.lte=2026-12-11"));
+        assert!(recent.contains("with_release_type=2%7C3%7C4%7C6"));
+        let on_platform = list_path(DiscoverKind::Recent, Single::Movie, Some(8), today());
+        assert!(on_platform.contains("with_release_type=4%7C6"));
+        let tv = list_path(DiscoverKind::Recent, Single::Tv, None, today());
+        assert!(tv.contains("air_date.gte=2026-11-20&air_date.lte=2026-12-11"));
+        let soon = list_path(DiscoverKind::Upcoming, Single::Movie, None, today());
+        assert!(soon.contains("release_date.gte=2026-12-12&release_date.lte=2027-04-10"));
+        let soon_tv = list_path(DiscoverKind::Upcoming, Single::Tv, None, today());
+        assert!(soon_tv.contains("air_date.gte=2026-12-12"));
+    }
+
+    #[test]
+    fn maps_movies_and_series_to_one_shape() {
+        let raw: RawPage = serde_json::from_str(
+            r#"{"results":[
+                {"id":1,"title":"Película","original_title":"Movie","release_date":"2026-01-02","poster_path":"/p.jpg","vote_average":7.5,"popularity":12.5},
+                {"id":2,"name":"Serie","original_name":"Serie","first_air_date":"","vote_average":0},
+                {"id":3,"title":"  "}
+            ]}"#,
+        )
+        .unwrap();
+        let mut it = raw.results.into_iter();
+        let movie = to_item(it.next().unwrap(), Single::Movie).unwrap();
+        assert_eq!(movie.title, "Película");
+        assert_eq!(movie.original_title.as_deref(), Some("Movie"));
+        assert_eq!(movie.event_date.as_deref(), Some("2026-01-02"));
+        assert_eq!(movie.popularity, 12.5);
+        let show = to_item(it.next().unwrap(), Single::Tv).unwrap();
+        assert_eq!(show.original_title, None, "same as the title");
+        assert_eq!(show.release_date, None);
+        assert_eq!(show.vote_average, None);
+        assert!(to_item(it.next().unwrap(), Single::Movie).is_none());
+    }
+
+    #[test]
+    fn reads_a_show_with_its_platforms_and_episodes() {
+        let raw: RawTvExtra = serde_json::from_str(
+            r#"{"last_episode_to_air":{"season_number":2,"episode_number":5,"air_date":"2026-12-08"},
+                "next_episode_to_air":null,
+                "watch/providers":{"results":{"ES":{"flatrate":[{"provider_id":8}]},"US":{"flatrate":[{"provider_id":9}]}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(region_providers(&raw.watch), vec![8]);
+        assert_eq!(raw.last_episode_to_air, ep(2, 5, "2026-12-08"));
+    }
+
+    #[test]
+    fn episodes_label_the_row_they_fit() {
+        let extra = Extra { providers: vec![8], last_episode: ep(2, 5, "2026-12-08"), next_episode: ep(3, 1, "2027-01-10") };
+        let mut recent = show(1);
+        apply_extra(&mut recent, extra.clone(), DiscoverKind::Recent, today());
+        assert_eq!((recent.season, recent.episode, recent.event_date.as_deref()), (Some(2), Some(5), Some("2026-12-08")));
+        assert_eq!(recent.providers, vec![8]);
+
+        let mut soon = show(2);
+        apply_extra(&mut soon, extra.clone(), DiscoverKind::Upcoming, today());
+        assert_eq!((soon.season, soon.episode, soon.new_series), (Some(3), Some(1), false));
+
+        let premiere = Extra { next_episode: ep(1, 1, "2026-12-20"), ..Extra::default() };
+        let mut new_show = show(3);
+        apply_extra(&mut new_show, premiere, DiscoverKind::Upcoming, today());
+        assert!(new_show.new_series);
+
+        let mut trending = show(4);
+        apply_extra(&mut trending, extra, DiscoverKind::Trending, today());
+        assert_eq!(trending.season, None, "trending rows show no episode");
+        assert_eq!(trending.event_date.as_deref(), Some("2020-01-01"));
+    }
+
+    #[test]
+    fn merges_by_popularity_and_upcoming_by_date() {
+        let mut a = show(5);
+        a.event_date = Some("2027-01-05".into());
+        let mut b = show(9);
+        b.event_date = Some("2026-12-20".into());
+        let merged = merge(DiscoverKind::Trending, vec![a.clone()], vec![b.clone()]);
+        assert_eq!(merged.iter().map(|i| i.id).collect::<Vec<_>>(), vec![9, 5]);
+        let soon = merge(DiscoverKind::Upcoming, vec![a], vec![b]);
+        assert_eq!(soon[0].event_date.as_deref(), Some("2026-12-20"));
+    }
+
+    #[test]
+    fn parses_the_provider_list() {
+        let raw: RawProviders = serde_json::from_str(
+            r#"{"results":[{"provider_id":8,"provider_name":"Netflix","logo_path":"/n.jpg","display_priority":1}]}"#,
+        )
+        .unwrap();
+        assert_eq!(raw.results[0].provider_id, 8);
+        assert_eq!(raw.results[0].logo_path.as_deref(), Some("/n.jpg"));
+    }
+}

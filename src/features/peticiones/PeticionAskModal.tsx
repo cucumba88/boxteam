@@ -36,6 +36,9 @@ interface PeticionAskModalProps {
   onAsk: (mediaType: "movie" | "tv", tmdbId: number, season: number | null) => Promise<AskResult>;
   onDone: (result: AskResult) => void;
   onClose: () => void;
+  /** Opens straight on this title (Descubrir): no search step, and going
+   *  back closes the modal. */
+  initial?: TmdbSearchResult;
 }
 
 /** Search TMDB, pick a title (and a season for series), ask for it. When
@@ -47,10 +50,11 @@ export default function PeticionAskModal({
   onAsk,
   onDone,
   onClose,
+  initial,
 }: PeticionAskModalProps) {
   const es = language === "es";
   const isMobile = useIsMobile();
-  const [mediaType, setMediaType] = useState<"movie" | "tv">("movie");
+  const [mediaType, setMediaType] = useState<"movie" | "tv">(initial?.media_type ?? "movie");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TmdbSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -124,6 +128,22 @@ export default function PeticionAskModal({
         setSeasonList([]);
       }
     }
+  };
+
+  useEffect(() => {
+    if (initial) void pick(initial);
+    // Only the title the modal opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Back from a title: to the search, or out when there was none. */
+  const back = () => {
+    if (initial) {
+      onClose();
+      return;
+    }
+    setSelected(null);
+    setError("");
   };
 
   const confirm = async () => {
@@ -206,10 +226,7 @@ export default function PeticionAskModal({
           {selected && (
             <button
               type="button"
-              onClick={() => {
-                setSelected(null);
-                setError("");
-              }}
+              onClick={back}
               aria-label={es ? "Volver" : "Back"}
               style={iconBtn}
             >
@@ -320,7 +337,7 @@ export default function PeticionAskModal({
             {error && <div style={{ color: "var(--color-danger)", fontSize: 13 }}>{error}</div>}
 
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-              <Button variant="ghost" onClick={() => setSelected(null)}>
+              <Button variant="ghost" onClick={back}>
                 {es ? "Cancelar" : "Cancel"}
               </Button>
               <Button

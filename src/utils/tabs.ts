@@ -1,6 +1,7 @@
 import {
   Bookmark,
   Clapperboard,
+  Compass,
   Download,
   FileText,
   Inbox,
@@ -15,6 +16,7 @@ export type TabId =
   | "movie"
   | "tv"
   | "documentary"
+  | "discover"
   | "downloads"
   | "watchlist"
   | "peticiones"
@@ -41,6 +43,7 @@ export const TABS: TabDef[] = [
   { id: "movie", labelKey: "nav.movies", icon: Clapperboard },
   { id: "tv", labelKey: "nav.tv", icon: Tv2 },
   { id: "documentary", labelKey: "nav.docs", icon: FileText },
+  { id: "discover", labelKey: "nav.discover", icon: Compass },
   { id: "watchlist", labelKey: "nav.watchlist", icon: Bookmark },
   { id: "peticiones", labelKey: "nav.peticiones", icon: Inbox },
   { id: "downloads", labelKey: "nav.downloads", icon: Download },
@@ -54,6 +57,7 @@ export const TAB_SLUGS: Record<TabId, string> = {
   movie: "/peliculas",
   tv: "/series",
   documentary: "/documentales",
+  discover: "/descubrir",
   downloads: "/descargas",
   watchlist: "/watchlist",
   peticiones: "/peticiones",

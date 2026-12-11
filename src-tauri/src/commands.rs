@@ -3874,6 +3874,34 @@ pub async fn get_tv_seasons(
     crate::tmdb::fetch_tv_seasons(&config.tmdb_api_key, tmdb_id).await
 }
 
+/// One row of the Descubrir page (recent, trending, upcoming, top rated),
+/// for films, series or both, optionally on one streaming platform.
+#[tauri::command]
+pub async fn get_discover(
+    state: tauri::State<'_, crate::db::Db>,
+    kind: String,
+    media_type: String,
+    provider: Option<i64>,
+) -> Result<Vec<crate::discover::DiscoverItem>, String> {
+    let kind = crate::discover::DiscoverKind::parse(&kind)
+        .ok_or_else(|| "Lista de Descubrir desconocida.".to_string())?;
+    let media = crate::discover::DiscoverMedia::parse(&media_type)
+        .ok_or_else(|| "Tipo de contenido desconocido.".to_string())?;
+    let provider = crate::discover::parse_provider(provider)
+        .map_err(|_| "Plataforma desconocida.".to_string())?;
+    let config = state.load_config()?;
+    crate::discover::fetch_list(&config.tmdb_api_key, kind, media, provider).await
+}
+
+/// Streaming platforms of the watch region with TMDB's logos (Descubrir).
+#[tauri::command]
+pub async fn get_discover_providers(
+    state: tauri::State<'_, crate::db::Db>,
+) -> Result<Vec<crate::discover::DiscoverProvider>, String> {
+    let config = state.load_config()?;
+    crate::discover::fetch_providers(&config.tmdb_api_key).await
+}
+
 /// After indexing completes, enqueue FTP files that match a watchlist entry
 /// with `auto_download = 1` and are not already queued or being downloaded.
 pub async fn trigger_watchlist_auto_downloads(

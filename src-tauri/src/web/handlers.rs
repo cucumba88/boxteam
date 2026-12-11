@@ -1705,6 +1705,35 @@ pub async fn watchlist_seasons_handler(
     Ok(Json(seasons))
 }
 
+/// GET /discover?kind=recent|trending|upcoming|top_rated&media_type=movie|tv|all&provider=<id>
+pub async fn discover_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<DiscoverQuery>,
+) -> ApiResult<Json<Vec<crate::discover::DiscoverItem>>> {
+    let kind = crate::discover::DiscoverKind::parse(&q.kind)
+        .ok_or_else(|| ApiError::bad_request("Lista de Descubrir desconocida."))?;
+    let media = crate::discover::DiscoverMedia::parse(&q.media_type)
+        .ok_or_else(|| ApiError::bad_request("Tipo de contenido desconocido."))?;
+    let provider = crate::discover::parse_provider(q.provider)
+        .map_err(|_| ApiError::bad_request("Plataforma desconocida."))?;
+    let api_key = state.db.load_config().map_err(ApiError::from)?.tmdb_api_key;
+    let items = crate::discover::fetch_list(&api_key, kind, media, provider)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(items))
+}
+
+/// GET /discover/providers — platforms of the watch region with TMDB logos.
+pub async fn discover_providers_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::discover::DiscoverProvider>>> {
+    let api_key = state.db.load_config().map_err(ApiError::from)?.tmdb_api_key;
+    let list = crate::discover::fetch_providers(&api_key).await.map_err(ApiError::from)?;
+    Ok(Json(list))
+}
+
 // ── WebSocket event stream ────────────────────────────────────────────────────
 
 /// Upgrades a connection to a WebSocket that subscribes to all server-push
