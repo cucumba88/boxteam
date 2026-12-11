@@ -3556,6 +3556,88 @@ impl Db {
         Ok(found.is_some())
     }
 
+    /// True when an episode of show `tmdb_id` with this season and episode
+    /// was auto-grabbed under any path. Grab history is keyed on the path, and
+    /// a season folder renamed on the server (to its standard name) gives its
+    /// episodes new paths: without this they would be downloaded again.
+    pub fn is_watchlist_episode_grabbed(
+        &self,
+        tmdb_id: i64,
+        season: i64,
+        episode: i64,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT ftp_path, filename FROM watchlist_grabbed WHERE tmdb_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![tmdb_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (path, filename) = row.map_err(|e| e.to_string())?;
+            let name = filename.unwrap_or_else(|| path.rsplit('/').next().unwrap_or("").to_string());
+            let p = crate::parser::parse_media_path(&path, &name);
+            let last = p.episode_end.or(p.episode);
+            if p.season.map(i64::from) == Some(season)
+                && p.episode.zip(last).is_some_and(|(a, b)| (i64::from(a)..=i64::from(b)).contains(&episode))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// A folder on the server was renamed from `old_dir` to `new_dir` (both
+    /// full server paths): move the indexed files and the watchlist grab
+    /// history under it to the new path, keeping their metadata, so the
+    /// library shows them at once and nothing is grabbed again. Returns how
+    /// many indexed files moved.
+    pub fn rename_ftp_dir(&self, old_dir: &str, new_dir: &str, ftp_root: &str) -> Result<usize, String> {
+        let old = format!("{}/", old_dir.trim_end_matches('/'));
+        let new = format!("{}/", new_dir.trim_end_matches('/'));
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let moved: Vec<(i64, String)> = {
+            let mut stmt = tx
+                .prepare("SELECT id, ftp_path FROM media_items WHERE substr(ftp_path, 1, length(?1)) = ?1")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![old], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+        };
+        for (id, path) in &moved {
+            let new_path = format!("{new}{}", &path[old.len()..]);
+            let rel = Self::compute_relative_path(&new_path, ftp_root);
+            tx.execute(
+                "UPDATE media_items SET ftp_path = ?1, ftp_relative_path = ?2 WHERE id = ?3",
+                params![new_path, rel, id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let grabbed: Vec<(String, String)> = {
+            let mut stmt = tx
+                .prepare("SELECT ftp_relative_path, ftp_path FROM watchlist_grabbed WHERE substr(ftp_path, 1, length(?1)) = ?1")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![old], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+        };
+        for (rel, path) in grabbed {
+            let new_path = format!("{new}{}", &path[old.len()..]);
+            let new_rel = Self::compute_relative_path(&new_path, ftp_root);
+            // OR IGNORE: the new path may already be recorded (harmless).
+            tx.execute(
+                "UPDATE OR IGNORE watchlist_grabbed SET ftp_path = ?1, ftp_relative_path = ?2 WHERE ftp_relative_path = ?3",
+                params![new_path, new_rel, rel],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(moved.len())
+    }
+
     // ── Quality Profiles ─────────────────────────────────────────────────────
 
     pub fn get_quality_profiles(&self) -> Result<Vec<QualityProfile>, String> {
@@ -4586,6 +4668,65 @@ mod tests {
         assert!(!db
             .is_watchlist_grabbed("Movies/Bar (2021)/bar.mkv")
             .expect("query"));
+    }
+
+    #[test]
+    fn renamed_season_folder_moves_rows_and_grab_history() {
+        let db = in_memory_db();
+        let old = "/Series/En emision/Show (2023) S03 WEB DL 1080p";
+        let new = "/Series/En emision/Show (2023) S03 WEB-DL 1080p {tmdb-7}";
+        {
+            let conn = db.conn.lock().unwrap();
+            for (path, rel) in [
+                (format!("{old}/Show (2023) S03E01 WEB DL 1080p.mkv"), format!("{}/Show (2023) S03E01 WEB DL 1080p.mkv", &old[1..])),
+                // A folder whose name only starts the same: untouched.
+                ("/Series/En emision/Show (2023) S03 WEB DL 1080p extra/x.mkv".to_string(), String::new()),
+            ] {
+                conn.execute(
+                    "INSERT INTO media_items (ftp_path, filename, tmdb_id, media_type, title, ftp_relative_path)
+                     VALUES (?1, 'f.mkv', 7, 'tv', 'Kept title', ?2)",
+                    params![path, rel],
+                )
+                .expect("insert");
+            }
+        }
+        let ep = format!("{old}/Show (2023) S03E01 WEB DL 1080p.mkv");
+        db.record_watchlist_grab(&ep[1..], &ep, 7, "Show (2023) S03E01 WEB DL 1080p.mkv").expect("grab");
+
+        assert_eq!(db.rename_ftp_dir(old, new, "/").expect("rename"), 1);
+
+        let conn = db.conn.lock().unwrap();
+        let (path, rel, title): (String, String, String) = conn
+            .query_row(
+                "SELECT ftp_path, ftp_relative_path, title FROM media_items WHERE ftp_path LIKE '%E01%'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .expect("row");
+        assert_eq!(path, format!("{new}/Show (2023) S03E01 WEB DL 1080p.mkv"));
+        assert_eq!(rel, path[1..]);
+        assert_eq!(title, "Kept title");
+        let untouched: i64 = conn
+            .query_row("SELECT COUNT(*) FROM media_items WHERE ftp_path LIKE '%extra/x.mkv'", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(untouched, 1);
+        drop(conn);
+        assert!(db.is_watchlist_grabbed(&format!("{}/Show (2023) S03E01 WEB DL 1080p.mkv", &new[1..])).expect("q"));
+    }
+
+    #[test]
+    fn grabbed_episode_is_recognised_under_any_path() {
+        let db = in_memory_db();
+        db.record_watchlist_grab(
+            "Series/Old S03/Show (2023) S03E02 WEB DL 1080p.mkv",
+            "/Series/Old S03/Show (2023) S03E02 WEB DL 1080p.mkv",
+            7,
+            "Show (2023) S03E02 WEB DL 1080p.mkv",
+        )
+        .expect("grab");
+        assert!(db.is_watchlist_episode_grabbed(7, 3, 2).expect("q"));
+        assert!(!db.is_watchlist_episode_grabbed(7, 3, 3).expect("q"));
+        assert!(!db.is_watchlist_episode_grabbed(8, 3, 2).expect("q"));
     }
 
     #[test]

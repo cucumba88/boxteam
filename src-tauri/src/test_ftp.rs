@@ -112,6 +112,7 @@ async fn session(socket: TcpStream, state: Arc<Mutex<State>>) {
     let mut data: Option<TcpListener> = None;
     let mut cwd = "/".to_string();
     let mut rest: usize = 0;
+    let mut rename_from: Option<String> = None;
     while let Ok(Some(line)) = lines.next_line().await {
         let (cmd, arg) = line.split_once(' ').unwrap_or((line.as_str(), ""));
         let cmd = cmd.to_ascii_uppercase();
@@ -175,6 +176,49 @@ async fn session(socket: TcpStream, state: Arc<Mutex<State>>) {
                 state.lock().unwrap().receiving -= 1;
                 reply
             }
+            "LIST" => {
+                let Some(l) = data.take() else { break };
+                let dir = if arg.is_empty() { cwd.clone() } else { resolve(&cwd, &arg) };
+                let prefix = format!("{}/", dir.trim_end_matches('/'));
+                let mut names: Vec<String> = state.lock().unwrap().files.keys()
+                    .filter_map(|k| k.strip_prefix(&prefix))
+                    .filter_map(|rest| rest.split_once('/').map(|(d, _)| d.to_string()))
+                    .collect();
+                names.sort();
+                names.dedup();
+                write.write_all(b"150 listing\r\n").await.ok();
+                if let Ok(Ok((mut conn, _))) = tokio::time::timeout(Duration::from_secs(5), l.accept()).await {
+                    for n in names {
+                        let row = format!("drwxr-xr-x 1 user group 0 Jan 01 00:00 {n}\r\n");
+                        conn.write_all(row.as_bytes()).await.ok();
+                    }
+                    conn.shutdown().await.ok();
+                }
+                "226 done\r\n".into()
+            }
+            "RNFR" => {
+                rename_from = Some(resolve(&cwd, &arg));
+                "350 ready\r\n".into()
+            }
+            "RNTO" => match rename_from.take() {
+                Some(from) => {
+                    let to = resolve(&cwd, &arg);
+                    let mut st = state.lock().unwrap();
+                    let old = format!("{from}/");
+                    let moved: Vec<String> = st.files.keys().filter(|k| k.starts_with(&old)).cloned().collect();
+                    if moved.is_empty() {
+                        "550 no such directory\r\n".into()
+                    } else {
+                        for k in moved {
+                            if let Some(v) = st.files.remove(&k) {
+                                st.files.insert(format!("{to}/{}", &k[old.len()..]), v);
+                            }
+                        }
+                        "250 renamed\r\n".into()
+                    }
+                }
+                None => "503 RNFR first\r\n".into(),
+            },
             "ABOR" => "226 nothing to abort\r\n".into(),
             "QUIT" => {
                 write.write_all(b"221 bye\r\n").await.ok();

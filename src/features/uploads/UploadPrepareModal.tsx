@@ -13,6 +13,7 @@ import {
   Loader2,
 } from "lucide-react";
 import AnalysisRow from "./AnalysisRow";
+import type { SeasonFolderRename } from "./seasonFolder";
 import type {
   AnalysisResult,
   LocalMediaInfo,
@@ -56,6 +57,8 @@ interface FileEntry {
   episodePlan: { localPath: string; filename: string }[] | null;
   /** Quality picked in the form; wins over detection when queueing. */
   quality?: QualityChoice;
+  /** Season folder to rename to its standard name before queueing. */
+  folderRename?: SeasonFolderRename | null;
 }
 
 export default function UploadPrepareModal({
@@ -253,6 +256,15 @@ export default function UploadPrepareModal({
     );
   };
 
+  const handleFolderRenameChange = (
+    path: string,
+    rename: SeasonFolderRename | null,
+  ) => {
+    setFiles((prev) =>
+      prev.map((f) => (f.path === path ? { ...f, folderRename: rename } : f)),
+    );
+  };
+
   const handleEpisodePlanChange = (
     path: string,
     plan: { localPath: string; filename: string }[],
@@ -266,6 +278,22 @@ export default function UploadPrepareModal({
     setQueueing(true);
     setError("");
     try {
+      // Rename the season folders that are already on the server first, so
+      // the episodes go into the standard-named folder. Two rows of the same
+      // season ask for the same rename: do it once.
+      const renamed = new Set<string>();
+      for (const f of files) {
+        const r = f.folderRename;
+        if (!r) continue;
+        const key = `${r.parent}/${r.from}`;
+        if (renamed.has(key)) continue;
+        await invoke("rename_tv_season_folder", {
+          parent: r.parent,
+          from: r.from,
+          to: r.to,
+        });
+        renamed.add(key);
+      }
       for (const f of files) {
         const info = analysisResults.get(f.path)?.info;
         const sug = f.suggestion;
@@ -659,6 +687,7 @@ export default function UploadPrepareModal({
                     onTmdbChange={handleTmdbChange}
                     onQualityChange={handleQualityChange}
                     onEpisodePlanChange={handleEpisodePlanChange}
+                    onFolderRenameChange={handleFolderRenameChange}
                   />
                 );
               })}

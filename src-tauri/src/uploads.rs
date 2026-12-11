@@ -150,6 +150,12 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// `dest` is the folder `dir` or one inside it.
+fn dest_under(dest: &str, dir: &str) -> bool {
+    let d = dest.trim_end_matches('/');
+    d == dir || d.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+}
+
 fn is_finished(s: &UploadStatus) -> bool {
     matches!(s, UploadStatus::Done | UploadStatus::Error | UploadStatus::Cancelled)
 }
@@ -560,6 +566,39 @@ impl UploadQueue {
         self.stop_flags.remove(&id);
     }
 
+    /// Err when an upload is running into `dir` (or a folder under it).
+    pub fn check_no_upload_into(&self, dir: &str) -> Result<(), String> {
+        let dir = dir.trim_end_matches('/');
+        if self
+            .items
+            .iter()
+            .any(|i| i.status == UploadStatus::Uploading && dest_under(&i.ftp_dest_path, dir))
+        {
+            return Err("Hay una subida en curso en esa carpeta: espera a que termine para renombrarla.".into());
+        }
+        Ok(())
+    }
+
+    /// The folder `old_dir` on the server is about to be renamed `new_dir`:
+    /// point the waiting uploads into it (queued, paused, failed) at the new
+    /// name. Refuses while one is uploading into it, since its transfer would
+    /// end up in a folder that no longer exists. Returns how many moved.
+    pub fn rebase_dest(&mut self, old_dir: &str, new_dir: &str) -> Result<usize, String> {
+        let old = old_dir.trim_end_matches('/');
+        let new = new_dir.trim_end_matches('/');
+        self.check_no_upload_into(old)?;
+        let mut moved = 0;
+        for i in self.items.iter_mut() {
+            if is_finished(&i.status) || !dest_under(&i.ftp_dest_path, old) {
+                continue;
+            }
+            let rest = i.ftp_dest_path.trim_end_matches('/')[old.len()..].to_string();
+            i.ftp_dest_path = format!("{new}{rest}");
+            moved += 1;
+        }
+        Ok(moved)
+    }
+
     /// Restore persisted items (and the whole-queue pause) from a previous
     /// session. Uploads that were running go back to `Queued` at their place
     /// and keep their byte count: the next start resumes from what the
@@ -655,6 +694,25 @@ mod tests {
 
     fn item(q: &UploadQueue, id: u64) -> &UploadItem {
         q.items.iter().find(|i| i.id == id).expect("item")
+    }
+
+    #[test]
+    fn rebase_dest_moves_waiting_uploads_and_refuses_while_one_runs() {
+        let mut q = UploadQueue::new(1);
+        let a = add(&mut q, "a", 1, None);
+        let b = add(&mut q, "b", 1, None);
+        let c = add(&mut q, "c", 1, None);
+        for (id, dest) in [(a, "/S/Old S01"), (b, "/S/Old S01/"), (c, "/S/Old S01 extra")] {
+            q.items.iter_mut().find(|i| i.id == id).expect("item").ftp_dest_path = dest.into();
+        }
+        assert_eq!(q.rebase_dest("/S/Old S01", "/S/New S01").expect("rebase"), 2);
+        assert_eq!(item(&q, a).ftp_dest_path, "/S/New S01");
+        assert_eq!(item(&q, b).ftp_dest_path, "/S/New S01");
+        assert_eq!(item(&q, c).ftp_dest_path, "/S/Old S01 extra");
+
+        q.items.iter_mut().find(|i| i.id == a).expect("item").status = UploadStatus::Uploading;
+        assert!(q.rebase_dest("/S/New S01", "/S/Newer S01").is_err());
+        assert_eq!(item(&q, b).ftp_dest_path, "/S/New S01");
     }
 
     fn status(q: &UploadQueue, id: u64) -> UploadStatus {

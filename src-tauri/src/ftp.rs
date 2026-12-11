@@ -482,6 +482,47 @@ pub async fn delete_file(
     Ok(())
 }
 
+/// Rename the folder `parent/from` to `parent/to`. Works from inside
+/// `parent` with bare names, like [`list_raw_sub`], so accented names reach
+/// the server as they are. Refuses when `to` already exists or `from` is gone,
+/// instead of letting RNTO merge into or overwrite another folder. Ok without
+/// doing anything when `from` is gone and `to` is there: already renamed.
+pub async fn rename_dir(
+    ep: &FtpEndpoint,
+    parent: &str,
+    from: &str,
+    to: &str,
+) -> Result<(), String> {
+    reject_control_chars("Ruta remota", parent)?;
+    reject_control_chars("Carpeta", from)?;
+    reject_control_chars("Carpeta", to)?;
+    let mut ftp = connect(ep).await?;
+    ftp.cwd(parent).await.map_err(|e| format!("CWD {parent}: {e}"))?;
+    let names = crate::commands::parse_dir_names(
+        ftp.list(None).await.map_err(|e| e.to_string())?,
+    );
+    let has_from = names.iter().any(|n| n == from);
+    let has_to = names.iter().any(|n| n == to);
+    if !has_from && has_to {
+        // Already renamed (a retry after the first try went through).
+        ftp.quit().await.ok();
+        return Ok(());
+    }
+    if !has_from {
+        ftp.quit().await.ok();
+        return Err(format!("La carpeta «{from}» ya no está en {parent}."));
+    }
+    if has_to {
+        ftp.quit().await.ok();
+        return Err(format!("Ya existe una carpeta «{to}» en {parent}."));
+    }
+    ftp.rename(from, to)
+        .await
+        .map_err(|e| format!("No se pudo renombrar «{from}»: {}", clean_ftp_error(e)))?;
+    ftp.quit().await.ok();
+    Ok(())
+}
+
 pub async fn list_raw(
     ep: &FtpEndpoint,
     path: &str,
@@ -1764,5 +1805,52 @@ mod upload_file_tests {
             .await
             .expect_err("530");
         assert!(!super::is_transient_ftp_error(&err), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod rename_dir_tests {
+    use super::rename_dir;
+    use crate::test_ftp::{Behaviour, FakeFtp};
+
+    const CAT: &str = "/Series HD 1080p/Temporadas en emisión";
+
+    #[tokio::test]
+    async fn renames_the_season_folder_with_its_episodes() {
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        ftp.put(&format!("{CAT}/Show (2023) S03 WEB DL 1080p/Show (2023) S03E01 WEB DL 1080p.mkv"), vec![1]);
+        rename_dir(&ftp.endpoint, CAT, "Show (2023) S03 WEB DL 1080p", "Show (2023) S03 WEB-DL 1080p {tmdb-7}")
+            .await
+            .expect("rename");
+        assert!(ftp.file(&format!("{CAT}/Show (2023) S03 WEB-DL 1080p {{tmdb-7}}/Show (2023) S03E01 WEB DL 1080p.mkv")).is_some());
+        assert!(ftp.file(&format!("{CAT}/Show (2023) S03 WEB DL 1080p/Show (2023) S03E01 WEB DL 1080p.mkv")).is_none());
+        // Bare names from inside the category folder.
+        assert!(ftp.log().iter().any(|l| l == "RNFR Show (2023) S03 WEB DL 1080p"));
+    }
+
+    #[tokio::test]
+    async fn never_renames_onto_an_existing_folder() {
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        ftp.put(&format!("{CAT}/Old S01/a.mkv"), vec![1]);
+        ftp.put(&format!("{CAT}/New S01/b.mkv"), vec![2]);
+        let err = rename_dir(&ftp.endpoint, CAT, "Old S01", "New S01").await.unwrap_err();
+        assert!(err.contains("Ya existe"), "{err}");
+        assert!(!ftp.log().iter().any(|l| l.starts_with("RNFR")));
+        assert!(ftp.file(&format!("{CAT}/Old S01/a.mkv")).is_some());
+    }
+
+    #[tokio::test]
+    async fn renaming_again_is_a_no_op() {
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        ftp.put(&format!("{CAT}/New S01/b.mkv"), vec![2]);
+        rename_dir(&ftp.endpoint, CAT, "Old S01", "New S01").await.expect("already renamed");
+        assert!(!ftp.log().iter().any(|l| l.starts_with("RNFR")));
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_is_gone_is_an_error() {
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        let err = rename_dir(&ftp.endpoint, CAT, "Old S01", "New S01").await.unwrap_err();
+        assert!(err.contains("ya no está"), "{err}");
     }
 }

@@ -328,8 +328,9 @@ export function releaseTagBlock(t: ReleaseTags): string {
 /**
  * The standard name BoxTeam gives an upload (without extension):
  * - movie:   "Title (2024.WEB-DL.2160P.HEVC.X265.10BIT.HDR10.SPA.EAC3 5.1)[Dolby Vision] {tmdb-1}"
- * - episode: "Show (2024) S01E05 (WEB-DL.1080P.HEVC.X265.10BIT.SPA.EAC3 5.1)"
- * Episodes carry no id tag: their season folder has it.
+ * - episode: "Show (2024) S01E05 (WEB-DL.1080P.HEVC.X265.10BIT.SPA.EAC3 5.1) {tmdb-1}"
+ * An episode's tag is the show's id, like its season folder's: the file
+ * keeps it if it is moved out of that folder.
  */
 export function releaseName(opts: {
   title: string;
@@ -353,7 +354,7 @@ export function releaseName(opts: {
     const head = [title, year ? `(${year})` : "", opts.episodeTag]
       .filter(Boolean)
       .join(" ");
-    return block ? `${head} (${block})${dv}` : `${head}${dv}`;
+    return withTmdbIdTag(block ? `${head} (${block})${dv}` : `${head}${dv}`, opts.tmdbId);
   }
   const inner = [year, block].filter(Boolean).join(".");
   const base = title

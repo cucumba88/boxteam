@@ -10,6 +10,7 @@ mod parser;
 #[cfg(test)]
 mod perf_bench;
 mod peticiones;
+mod season_folder;
 mod telegram;
 mod upload_notify;
 mod tmdb;
@@ -219,6 +220,8 @@ pub fn run() {
             commands::get_ftp_permissions,
             commands::suggest_upload_destination,
             commands::ftp_list_dir,
+            commands::find_tv_season_folder,
+            commands::rename_tv_season_folder,
             commands::generate_upload_filename,
             commands::queue_upload,
             commands::get_uploads,

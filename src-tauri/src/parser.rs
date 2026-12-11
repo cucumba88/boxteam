@@ -537,7 +537,7 @@ fn parse_with_context(ftp_path: Option<&str>, filename: &str) -> ParsedMedia {
 }
 
 /// Ids from the "{tmdb-…}" / "{imdb-tt…}" tags in one path segment.
-fn id_tags(segment: &str) -> (Option<i64>, Option<String>) {
+pub(crate) fn id_tags(segment: &str) -> (Option<i64>, Option<String>) {
     let mut tmdb_id = None;
     let mut imdb_id = None;
     for caps in ID_TAG_RE.captures_iter(segment) {
@@ -922,7 +922,7 @@ fn normalize_generic(title: &str) -> String {
 }
 
 /// Lower-case ASCII folding of the Spanish accented vowels / ñ / ü.
-fn fold_accents(s: &str) -> String {
+pub(crate) fn fold_accents(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             'á' | 'à' | 'â' | 'ä' => 'a',
@@ -1215,6 +1215,18 @@ mod tests {
         assert_eq!(p.hdr.as_deref(), Some("DV+HDR10"));
         assert_eq!(p.audio_codec.as_deref(), Some("EAC3"));
         assert_eq!(p.tmdb_id, Some(153312));
+    }
+
+    #[test]
+    fn tagged_episode_name_reads_back_outside_its_folder() {
+        // The episode carries the show's id itself, so it still matches when
+        // it sits in a folder without the tag (or is moved).
+        let file = "Percy Jackson y los dioses del Olimpo (2023) S03E07 (WEB-DL.1080P.AVC.SPA.ENG.EAC3 5.1) {tmdb-103540}.mkv";
+        let p = parse_media_path(&format!("/Series HD 1080p/Otra carpeta/{file}"), file);
+        assert_eq!(p.title, "Percy Jackson y los dioses del Olimpo");
+        assert_eq!(p.year, Some(2023));
+        assert_eq!((p.season, p.episode), (Some(3), Some(7)));
+        assert_eq!(p.tmdb_id, Some(103540));
     }
 
     #[test]
