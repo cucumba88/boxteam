@@ -13,6 +13,7 @@ import {
   HardDrive,
   Inbox,
   Languages,
+  ListOrdered,
   MonitorPlay,
   Palette,
   Server,
@@ -900,9 +901,15 @@ export default function Settings({
   onLibraryReset,
   canUpload = false,
   focusSection = null,
+  uploadQueueMode,
+  onUploadQueueModeChange,
 }: {
   language: AppLanguage;
   onClose: () => void;
+  /** Upload queue mode. Both are left out where uploads can't be steered
+   *  (web users who aren't admins), which hides the switch. */
+  uploadQueueMode?: boolean;
+  onUploadQueueModeChange?: (on: boolean) => void;
   /** FTP write probe passed: shows the Telegram bot setup guide. */
   canUpload?: boolean;
   /** Section to open and scroll to on mount. */
@@ -3344,6 +3351,53 @@ export default function Settings({
                 canTest={canConfigureChannel}
               />
             </SectionCard>
+            {onUploadQueueModeChange && (
+              <SectionCard
+                group="general"
+                anchor="uploads"
+                keywords="subidas cola orden pausa uploads queue order pause temporada episodios"
+                icon={ListOrdered}
+                title={language === "es" ? "Subidas" : "Uploads"}
+                description={
+                  language === "es"
+                    ? "Cómo se suben los archivos que añades en Subidas."
+                    : "How the files you add in Uploads go up."
+                }
+                defaultOpen={false}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 16,
+                  }}
+                >
+                  <div>
+                    <div
+                      style={{
+                        fontSize: 14,
+                        fontWeight: 600,
+                        color: "var(--color-text)",
+                        marginBottom: 2,
+                      }}
+                    >
+                      {language === "es" ? "Modo cola" : "Queue mode"}
+                    </div>
+                    <div style={subtextStyle}>
+                      {language === "es"
+                        ? "Lo que añadas espera en una cola hasta que pulses «Iniciar cola», y luego sube de una en una en el orden que elijas. Los episodios de una serie se ordenan solos por temporada y capítulo y se mueven juntos. Apagado, las subidas empiezan en cuanto las añades, como siempre. Se aplica al momento."
+                        : "What you add waits in a queue until you press “Start queue”, then goes up one at a time in the order you choose. A show's episodes sort themselves by season and episode and move together. Off, uploads start as soon as you add them, as always. Applies right away."}
+                    </div>
+                  </div>
+                  <Toggle
+                    label={language === "es" ? "Modo cola" : "Queue mode"}
+                    checked={!!uploadQueueMode}
+                    onChange={onUploadQueueModeChange}
+                  />
+                </div>
+              </SectionCard>
+            )}
             {isTauri() && (
               <SectionCard
                 group="general"

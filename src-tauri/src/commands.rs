@@ -97,11 +97,12 @@ fn persist_upload_state(
     db: &crate::db::Db,
     queue: &crate::uploads::SharedUploadQueue,
 ) {
-    let snapshot = {
+    let (snapshot, paused) = {
         let queue = queue.lock().unwrap();
-        queue.items.clone()
+        (queue.items.clone(), queue.paused)
     };
     db.save_upload_state(&snapshot).ok();
+    db.save_uploads_paused(paused).ok();
 }
 
 pub fn restore_upload_queue(
@@ -109,12 +110,15 @@ pub fn restore_upload_queue(
     queue_state: crate::uploads::SharedUploadQueue,
 ) {
     let restored = db.load_upload_state().unwrap_or_default();
-    if restored.is_empty() {
+    let paused = db.load_uploads_paused().unwrap_or(false);
+    let queue_mode = db.load_upload_queue_mode().unwrap_or(false);
+    queue_state.lock().unwrap().queue_mode = queue_mode;
+    if restored.is_empty() && !paused {
         return;
     }
     {
         let mut queue = queue_state.lock().unwrap();
-        queue.restore(restored);
+        queue.restore(restored, paused);
     }
     persist_upload_state(&db, &queue_state);
 }
@@ -124,47 +128,7 @@ pub async fn resume_pending_uploads(
     queue_state: crate::uploads::SharedUploadQueue,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    let pending = {
-        let queue = queue_state.lock().unwrap();
-        queue.items
-            .iter()
-            .filter(|i| matches!(i.status, crate::uploads::UploadStatus::Queued))
-            .cloned()
-            .collect::<Vec<_>>()
-    };
-
-    for item in pending {
-        let (semaphore, cancel_flag) = {
-            let mut queue = queue_state.lock().unwrap();
-            let (_, semaphore, cancel_flag) = queue.retry(item.id)?;
-            (semaphore, cancel_flag)
-        };
-        persist_upload_state(&db, &queue_state);
-        spawn_upload_job(
-            db.clone(),
-            queue_state.clone(),
-            app.clone(),
-            item.id,
-            item.local_path,
-            item.ftp_dest_path,
-            item.filename,
-            item.media_title,
-            item.tmdb_id,
-            item.bytes_total,
-            item.resolution,
-            item.hdr,
-            item.languages,
-            item.codec,
-            item.video_bitrate_kbps,
-            item.audio_codec,
-            item.subtitle_langs,
-            item.audio_tracks,
-            item.subtitle_tracks,
-            item.group_id,
-            semaphore,
-            cancel_flag,
-        );
-    }
+    pump_uploads(&db, &queue_state, &upload_events(&app));
     Ok(())
 }
 
@@ -4663,59 +4627,82 @@ pub fn generate_upload_filename(
 
 // ─── Upload queue commands ────────────────────────────────────────────────────
 
+/// Where upload jobs report to: the Tauri event bus in the app, a recorder
+/// in tests. Web clients poll `get_uploads` instead.
+pub type UploadEvents = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
+pub fn upload_events(app: &tauri::AppHandle) -> UploadEvents {
+    let app = app.clone();
+    Arc::new(move |name, payload| {
+        app.emit(name, payload).ok();
+    })
+}
+
+/// Start every upload the queue lets start now (order, free slots, global
+/// pause — see `UploadQueue::claim_next`). Called whenever something may
+/// have freed a slot or made an upload startable.
+pub fn pump_uploads(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    events: &UploadEvents,
+) {
+    let claimed = queue.lock().unwrap().claim_all();
+    if claimed.is_empty() {
+        return;
+    }
+    persist_upload_state(db, queue);
+    for (item, flag) in claimed {
+        events("upload:update", serde_json::json!({
+            "id": item.id,
+            "status": "uploading",
+            "attempt": 0,
+            "bytes_done": item.bytes_done,
+        }));
+        spawn_upload_job(db.clone(), queue.clone(), events.clone(), item, flag);
+    }
+}
+
+fn upload_control(flag: &crate::uploads::StopFlag) -> crate::ftp::UploadControl {
+    match flag.load(std::sync::atomic::Ordering::SeqCst) {
+        crate::uploads::STOP_NONE => crate::ftp::UploadControl::Continue,
+        crate::uploads::STOP_CANCEL => crate::ftp::UploadControl::Cancel,
+        _ => crate::ftp::UploadControl::Pause,
+    }
+}
+
 fn spawn_upload_job(
     db: crate::db::Db,
     upload_queue: crate::uploads::SharedUploadQueue,
-    app: tauri::AppHandle,
-    id: u64,
-    local_path: String,
-    ftp_dest_path: String,
-    filename: String,
-    media_title: Option<String>,
-    tmdb_id: Option<i64>,
-    size_bytes: u64,
-    resolution: Option<String>,
-    hdr: Option<String>,
-    languages: Vec<String>,
-    codec: Option<String>,
-    video_bitrate_kbps: Option<u32>,
-    audio_codec: Option<String>,
-    subtitle_langs: Vec<String>,
-    audio_tracks: Vec<crate::analysis::AudioTrack>,
-    subtitle_tracks: Vec<crate::analysis::SubtitleTrack>,
-    group_id: Option<String>,
-    semaphore: Arc<tokio::sync::Semaphore>,
-    cancel_flag: Arc<std::sync::atomic::AtomicBool>,
+    events: UploadEvents,
+    item: crate::uploads::UploadItem,
+    stop_flag: crate::uploads::StopFlag,
 ) {
     tokio::spawn(async move {
         use std::sync::atomic::Ordering;
 
-        let _permit = match semaphore.acquire().await {
-            Ok(p) => p,
-            Err(_) => return,
-        };
-
-        if cancel_flag.load(Ordering::SeqCst) {
-            {
-                let mut q = upload_queue.lock().unwrap();
-                q.mark_cancelled(id);
-            }
-            persist_upload_state(&db, &upload_queue);
-            return;
-        }
-
-        {
-            let mut q = upload_queue.lock().unwrap();
-            q.mark_started(id);
-            q.mark_attempt(id, 0);
-        }
-        persist_upload_state(&db, &upload_queue);
-
-        app.emit("upload:update", serde_json::json!({
-            "id": id,
-            "status": "uploading",
-            "attempt": 0,
-        })).ok();
+        let crate::uploads::UploadItem {
+            id,
+            local_path,
+            ftp_dest_path,
+            filename,
+            media_title,
+            tmdb_id,
+            bytes_total: size_bytes,
+            bytes_done: start_bytes,
+            resolution,
+            hdr,
+            languages,
+            codec,
+            video_bitrate_kbps,
+            audio_codec,
+            subtitle_langs,
+            audio_tracks,
+            subtitle_tracks,
+            group_id,
+            interrupted,
+            ..
+        } = item;
+        let stopped = || stop_flag.load(Ordering::SeqCst) != crate::uploads::STOP_NONE;
 
         let config = match db.load_config() {
             Ok(c) => c,
@@ -4726,9 +4713,10 @@ fn spawn_upload_job(
                     q.mark_error(id, human.clone());
                 }
                 persist_upload_state(&db, &upload_queue);
-                app.emit("upload:update", serde_json::json!({
+                events("upload:update", serde_json::json!({
                     "id": id, "status": "error", "error": human
-                })).ok();
+                }));
+                pump_uploads(&db, &upload_queue, &events);
                 return;
             }
         };
@@ -4744,13 +4732,14 @@ fn spawn_upload_job(
         let mut last_err: Option<String> = None;
         let mut final_result: Result<(), String> = Err("upload did not start".to_string());
         let mut last_attempt: u8 = 0;
-        // Bytes this job has pushed so far (seeded from a failed earlier run
-        // that the user retried). Lets the next attempt resume with APPE
-        // instead of re-sending a 60 GB remux from byte zero.
-        let sent_bytes = Arc::new(std::sync::atomic::AtomicU64::new({
-            let q = upload_queue.lock().unwrap();
-            q.items.iter().find(|i| i.id == id).map(|i| i.bytes_done).unwrap_or(0)
-        }));
+        // Bytes this job has pushed so far (seeded from an earlier run that
+        // failed or was paused). Lets the next attempt resume with APPE
+        // instead of re-sending a 60 GB remux from byte zero. After the app
+        // quit mid-upload the saved count may lag behind the server, so any
+        // prefix it kept is trusted (u64::MAX).
+        let sent_bytes = Arc::new(std::sync::atomic::AtomicU64::new(
+            if interrupted { u64::MAX } else { start_bytes },
+        ));
 
         for attempt in 0..max_attempts {
             last_attempt = attempt;
@@ -4760,23 +4749,23 @@ fn spawn_upload_job(
                     q.mark_attempt(id, attempt);
                 }
                 persist_upload_state(&db, &upload_queue);
-                app.emit("upload:update", serde_json::json!({
+                events("upload:update", serde_json::json!({
                     "id": id,
                     "status": "uploading",
                     "attempt": attempt,
                     "max_attempts": max_attempts,
                     "error": last_err.clone(),
-                })).ok();
+                }));
             }
 
-            if cancel_flag.load(Ordering::SeqCst) {
+            if stopped() {
                 final_result = Err("Cancelled".to_string());
                 break;
             }
 
-            let app_clone = app.clone();
+            let events_progress = events.clone();
             let upload_id = id;
-            let cancel_flag_progress = cancel_flag.clone();
+            let flag_progress = stop_flag.clone();
             let sent_progress = sent_bytes.clone();
             let queue_progress = upload_queue.clone();
             let result = crate::ftp::upload_file(
@@ -4786,24 +4775,28 @@ fn spawn_upload_job(
                 &local_path,
                 sent_bytes.load(Ordering::SeqCst),
                 move |done, total| {
-                    if cancel_flag_progress.load(Ordering::SeqCst) {
-                        return false;
-                    }
+                    // Record first: when this call stops the upload, these
+                    // bytes are already on their way and the resume point
+                    // must cover them.
                     sent_progress.fetch_max(done, Ordering::SeqCst);
                     if let Ok(mut q) = queue_progress.lock() {
                         q.set_progress(upload_id, done);
+                    }
+                    let control = upload_control(&flag_progress);
+                    if control != crate::ftp::UploadControl::Continue {
+                        return control;
                     }
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .unwrap_or_default()
                         .as_millis() as u64;
-                    app_clone.emit("upload:progress", serde_json::json!({
+                    events_progress("upload:progress", serde_json::json!({
                         "id": upload_id,
                         "bytes_done": done,
                         "bytes_total": total,
                         "timestamp_ms": ts,
-                    })).ok();
-                    true
+                    }));
+                    crate::ftp::UploadControl::Continue
                 },
             )
             .await;
@@ -4813,7 +4806,7 @@ fn spawn_upload_job(
                     final_result = Ok(());
                     break;
                 }
-                Err(e) if e == "Cancelled" => {
+                Err(e) if e == "Cancelled" || e == crate::ftp::UPLOAD_PAUSED => {
                     final_result = Err("Cancelled".to_string());
                     break;
                 }
@@ -4829,12 +4822,12 @@ fn spawn_upload_job(
                     let target = std::time::Instant::now()
                         + std::time::Duration::from_secs(backoff_secs);
                     while std::time::Instant::now() < target {
-                        if cancel_flag.load(Ordering::SeqCst) {
+                        if stopped() {
                             break;
                         }
                         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                     }
-                    if cancel_flag.load(Ordering::SeqCst) {
+                    if stopped() {
                         final_result = Err("Cancelled".to_string());
                         break;
                     }
@@ -4856,19 +4849,29 @@ fn spawn_upload_job(
                     q.mark_done(id);
                 }
                 persist_upload_state(&db, &upload_queue);
-                app.emit("upload:update", serde_json::json!({
+                events("upload:update", serde_json::json!({
                     "id": id, "status": "done",
-                })).ok();
+                }));
             }
             Err(e) if e == "Cancelled" => {
-                {
+                // Stopped on request: cancel, pause, or the whole queue paused.
+                let stop = stop_flag.load(Ordering::SeqCst);
+                let status = {
                     let mut q = upload_queue.lock().unwrap();
-                    q.mark_cancelled(id);
-                }
+                    q.finish_stopped(id, stop);
+                    q.items.iter().find(|i| i.id == id).map(|i| (i.status.clone(), i.bytes_done))
+                };
                 persist_upload_state(&db, &upload_queue);
-                app.emit("upload:update", serde_json::json!({
-                    "id": id, "status": "cancelled",
-                })).ok();
+                if let Some((status, bytes_done)) = status {
+                    events("upload:update", serde_json::json!({
+                        "id": id, "status": status, "bytes_done": bytes_done,
+                    }));
+                }
+                if matches!(stop, crate::uploads::STOP_PAUSE | crate::uploads::STOP_REQUEUE) {
+                    // Not finished: no Telegram notice, the slot goes to the next.
+                    pump_uploads(&db, &upload_queue, &events);
+                    return;
+                }
             }
             Err(e) => {
                 let human = crate::ftp::humanize_ftp_error(e);
@@ -4882,11 +4885,12 @@ fn spawn_upload_job(
                     q.mark_error(id, display.clone());
                 }
                 persist_upload_state(&db, &upload_queue);
-                app.emit("upload:update", serde_json::json!({
+                events("upload:update", serde_json::json!({
                     "id": id, "status": "error", "error": display
-                })).ok();
+                }));
             }
         }
+        pump_uploads(&db, &upload_queue, &events);
 
         // ── Telegram notification ─────────────────────────────────────────
         // Fires regardless of this item's terminal status so partial-failure
@@ -5145,101 +5149,293 @@ pub async fn queue_upload(
     db: tauri::State<'_, crate::db::Db>,
     app: tauri::AppHandle,
 ) -> Result<u64, String> {
-    let (id, semaphore, cancel_flag) = {
+    let item = {
         let mut q = upload_queue.lock().unwrap();
-        let added = q.add(
-            local_path.clone(),
-            ftp_dest_path.clone(),
-            filename.clone(),
-            media_title.clone(),
+        let id = q.add(
+            local_path,
+            ftp_dest_path,
+            filename,
+            media_title,
             tmdb_id,
             size_bytes,
-            resolution.clone(),
-            hdr.clone(),
-            languages.clone(),
-            codec.clone(),
+            resolution,
+            hdr,
+            languages,
+            codec,
             video_bitrate_kbps,
-            audio_codec.clone(),
-            subtitle_langs.clone(),
-            audio_tracks.clone(),
-            subtitle_tracks.clone(),
-            group_id.clone(),
+            audio_codec,
+            subtitle_langs,
+            audio_tracks,
+            subtitle_tracks,
+            group_id,
         );
-        if let Some(item) = q.items.iter_mut().find(|i| i.id == added.0) {
-            item.media_type = media_type
-                .as_deref()
-                .map(|t| if t.eq_ignore_ascii_case("tv") { "tv" } else { "movie" }.to_string());
-            item.video_encoder = video_encoder
-                .map(|e| e.trim().to_ascii_lowercase())
-                .filter(|e| !e.is_empty());
-            item.bit_depth = bit_depth.filter(|&b| (8..=16).contains(&b));
-        }
-        added
+        let item = q.items.iter_mut().find(|i| i.id == id).ok_or("Upload not found")?;
+        item.media_type = media_type
+            .as_deref()
+            .map(|t| if t.eq_ignore_ascii_case("tv") { "tv" } else { "movie" }.to_string());
+        item.video_encoder = video_encoder
+            .map(|e| e.trim().to_ascii_lowercase())
+            .filter(|e| !e.is_empty());
+        item.bit_depth = bit_depth.filter(|&b| (8..=16).contains(&b));
+        q.place_new(id);
+        q.items.iter().find(|i| i.id == id).cloned().ok_or("Upload not found")?
     };
-
-    let item = {
-        let q = upload_queue.lock().unwrap();
-        q.items.iter().find(|i| i.id == id).cloned()
-    };
-
-    if let Some(item) = item {
-        app.emit("upload:added", &item).ok();
-    }
-
+    let events = upload_events(&app);
+    events("upload:added", serde_json::to_value(&item).unwrap_or_default());
     // Persist immediately so new items survive a crash before upload completes
     persist_upload_state(db.inner(), upload_queue.inner());
-
-    let (item_media_title, item_tmdb_id) = {
-        let q = upload_queue.lock().unwrap();
-        q.items.iter().find(|i| i.id == id)
-            .map(|i| (i.media_title.clone(), i.tmdb_id))
-            .unwrap_or((None, None))
-    };
-
-    spawn_upload_job(
-        db.inner().clone(),
-        upload_queue.inner().clone(),
-        app,
-        id,
-        local_path,
-        ftp_dest_path,
-        filename,
-        item_media_title,
-        item_tmdb_id,
-        size_bytes,
-        resolution,
-        hdr,
-        languages,
-        codec,
-        video_bitrate_kbps,
-        audio_codec,
-        subtitle_langs,
-        audio_tracks,
-        subtitle_tracks,
-        group_id,
-        semaphore,
-        cancel_flag,
-    );
-
-    Ok(id)
+    pump_uploads(db.inner(), upload_queue.inner(), &events);
+    Ok(item.id)
 }
+
+// ─── Queue operations shared by the Tauri commands and the web API ──────────
+
+pub fn uploads_snapshot(queue: &crate::uploads::SharedUploadQueue) -> crate::uploads::UploadsSnapshot {
+    queue.lock().unwrap().snapshot()
+}
+
+/// Delete what a stopped upload left on the server, in the background.
+fn delete_partial_upload(db: &crate::db::Db, item: crate::uploads::UploadItem) {
+    let Ok(config) = db.load_config() else { return };
+    tokio::spawn(async move {
+        if let Err(e) = crate::ftp::delete_file(
+            &crate::ftp::FtpEndpoint::from_config(&config),
+            &item.ftp_dest_path,
+            &item.filename,
+        ).await {
+            eprintln!("[upload {}] could not delete the partial file: {e}", item.id);
+        }
+    });
+}
+
+pub fn uploads_cancel(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    events: &UploadEvents,
+    id: u64,
+) {
+    let leftover = queue.lock().unwrap().cancel(id);
+    persist_upload_state(db, queue);
+    events("upload:update", serde_json::json!({ "id": id, "status": "cancelled" }));
+    if let Some(item) = leftover {
+        delete_partial_upload(db, item);
+    }
+    pump_uploads(db, queue, events);
+}
+
+pub fn uploads_pause(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    id: u64,
+) -> Result<(), String> {
+    queue.lock().unwrap().pause(id)?;
+    persist_upload_state(db, queue);
+    Ok(())
+}
+
+pub fn uploads_resume(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    events: &UploadEvents,
+    id: u64,
+) -> Result<(), String> {
+    queue.lock().unwrap().resume(id)?;
+    persist_upload_state(db, queue);
+    pump_uploads(db, queue, events);
+    Ok(())
+}
+
+pub fn uploads_pause_all(db: &crate::db::Db, queue: &crate::uploads::SharedUploadQueue) {
+    queue.lock().unwrap().pause_all();
+    persist_upload_state(db, queue);
+}
+
+pub fn uploads_resume_all(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    events: &UploadEvents,
+) {
+    queue.lock().unwrap().resume_all();
+    persist_upload_state(db, queue);
+    pump_uploads(db, queue, events);
+}
+
+/// Turn queue mode on or off and remember it.
+pub fn uploads_set_queue_mode(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    events: &UploadEvents,
+    on: bool,
+) -> Result<(), String> {
+    db.save_upload_queue_mode(on)?;
+    queue.lock().unwrap().set_queue_mode(on);
+    persist_upload_state(db, queue);
+    pump_uploads(db, queue, events);
+    Ok(())
+}
+
+pub fn uploads_reorder(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    events: &UploadEvents,
+    ids: &[u64],
+) -> Result<(), String> {
+    queue.lock().unwrap().reorder(ids)?;
+    persist_upload_state(db, queue);
+    pump_uploads(db, queue, events);
+    Ok(())
+}
+
+/// Put failed/cancelled uploads back in the queue. `filter` picks which.
+/// Clears the "already announced" mark of their groups so finishing them
+/// sends a fresh Telegram notice. Returns how many were requeued.
+pub fn uploads_retry_where(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    events: &UploadEvents,
+    filter: impl Fn(&crate::uploads::UploadItem) -> bool,
+) -> u32 {
+    let count = {
+        let mut q = queue.lock().unwrap();
+        let ids: Vec<(u64, Option<String>)> = q.items.iter()
+            .filter(|i| filter(i))
+            .map(|i| (i.id, i.group_id.clone()))
+            .collect();
+        let mut count = 0;
+        for (id, group) in ids {
+            if q.retry(id).is_ok() {
+                count += 1;
+                if let Some(g) = group {
+                    q.notified_groups.remove(&g);
+                }
+            }
+        }
+        count
+    };
+    persist_upload_state(db, queue);
+    pump_uploads(db, queue, events);
+    count
+}
+
+pub async fn uploads_delete(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    id: u64,
+    delete_remote: bool,
+) -> Result<(), String> {
+    // Stop a running job first, otherwise it keeps uploading with no entry
+    // left to show or cancel it.
+    let (leftover, item) = {
+        let mut q = queue.lock().unwrap();
+        let leftover = q.cancel(id);
+        (leftover, q.items.iter().find(|i| i.id == id).cloned())
+    };
+    if let Some(item) = &item {
+        // A failed upload that already sent bytes left a truncated file on the
+        // server (kept so a retry can resume), and so does a paused one.
+        // Discarding the entry must not leave it behind for the indexer to
+        // list as a broken release.
+        let partial_left = leftover.is_some()
+            || (item.status == crate::uploads::UploadStatus::Error && item.bytes_done > 0);
+        let finished = item.status == crate::uploads::UploadStatus::Done;
+        if (delete_remote && finished) || partial_left {
+            if let Ok(config) = db.load_config() {
+                if let Err(e) = crate::ftp::delete_file(
+                    &crate::ftp::FtpEndpoint::from_config(&config),
+                    &item.ftp_dest_path,
+                    &item.filename,
+                ).await {
+                    eprintln!("[delete_upload] FTP delete failed (removing from queue anyway): {e}");
+                }
+            }
+        }
+    }
+    queue.lock().unwrap().delete(id);
+    persist_upload_state(db, queue);
+    Ok(())
+}
+
+pub fn uploads_clear_completed(db: &crate::db::Db, queue: &crate::uploads::SharedUploadQueue) {
+    queue.lock().unwrap().clear_completed();
+    persist_upload_state(db, queue);
+}
+
+// ─── Tauri commands ──────────────────────────────────────────────────────────
 
 #[tauri::command]
 pub fn get_uploads(
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
-) -> Vec<crate::uploads::UploadItem> {
-    upload_queue.lock().unwrap().items.clone()
+) -> crate::uploads::UploadsSnapshot {
+    uploads_snapshot(upload_queue.inner())
 }
 
 #[tauri::command]
-pub fn cancel_upload(
+pub async fn cancel_upload(
+    id: u64,
+    upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
+    db: tauri::State<'_, crate::db::Db>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    uploads_cancel(db.inner(), upload_queue.inner(), &upload_events(&app), id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn pause_upload(
     id: u64,
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
     db: tauri::State<'_, crate::db::Db>,
 ) -> Result<(), String> {
-    upload_queue.lock().unwrap().cancel(id);
-    persist_upload_state(db.inner(), upload_queue.inner());
+    uploads_pause(db.inner(), upload_queue.inner(), id)
+}
+
+#[tauri::command]
+pub async fn resume_upload(
+    id: u64,
+    upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
+    db: tauri::State<'_, crate::db::Db>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    uploads_resume(db.inner(), upload_queue.inner(), &upload_events(&app), id)
+}
+
+#[tauri::command]
+pub async fn pause_all_uploads(
+    upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
+    db: tauri::State<'_, crate::db::Db>,
+) -> Result<(), String> {
+    uploads_pause_all(db.inner(), upload_queue.inner());
     Ok(())
+}
+
+#[tauri::command]
+pub async fn resume_all_uploads(
+    upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
+    db: tauri::State<'_, crate::db::Db>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    uploads_resume_all(db.inner(), upload_queue.inner(), &upload_events(&app));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_upload_queue_mode(
+    enabled: bool,
+    upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
+    db: tauri::State<'_, crate::db::Db>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    uploads_set_queue_mode(db.inner(), upload_queue.inner(), &upload_events(&app), enabled)
+}
+
+#[tauri::command]
+pub async fn reorder_uploads(
+    ids: Vec<u64>,
+    upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
+    db: tauri::State<'_, crate::db::Db>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    uploads_reorder(db.inner(), upload_queue.inner(), &upload_events(&app), &ids)
 }
 
 #[tauri::command]
@@ -5249,45 +5445,11 @@ pub async fn retry_upload(
     db: tauri::State<'_, crate::db::Db>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    let (item, semaphore, cancel_flag) = {
-        let mut q = upload_queue.lock().unwrap();
-        // Retrying a queued/running item would start a second job writing to
-        // the same remote file (and orphan the first job's cancel flag).
-        let status = q.items.iter().find(|i| i.id == id).map(|i| i.status.clone());
-        if matches!(
-            status,
-            Some(crate::uploads::UploadStatus::Queued | crate::uploads::UploadStatus::Uploading)
-        ) {
-            return Err("La subida ya está en curso".to_string());
-        }
-        q.retry(id)?
-    };
-
-    spawn_upload_job(
-        db.inner().clone(),
-        upload_queue.inner().clone(),
-        app,
-        id,
-        item.local_path,
-        item.ftp_dest_path,
-        item.filename,
-        item.media_title,
-        item.tmdb_id,
-        item.bytes_total,
-        item.resolution,
-        item.hdr,
-        item.languages,
-        item.codec,
-        item.video_bitrate_kbps,
-        item.audio_codec,
-        item.subtitle_langs,
-        item.audio_tracks,
-        item.subtitle_tracks,
-        item.group_id,
-        semaphore,
-        cancel_flag,
-    );
+    // Retrying a queued/running item would start a second job writing to
+    // the same remote file; `retry` refuses anything not failed/cancelled.
+    upload_queue.lock().unwrap().retry(id)?;
     persist_upload_state(db.inner(), upload_queue.inner());
+    pump_uploads(db.inner(), upload_queue.inner(), &upload_events(&app));
     Ok(())
 }
 
@@ -5300,38 +5462,7 @@ pub async fn delete_upload(
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
     db: tauri::State<'_, crate::db::Db>,
 ) -> Result<(), String> {
-    // Grab the item details before removing from queue. Stop a running job
-    // first, otherwise it keeps uploading with no entry left to show or
-    // cancel it.
-    let item = {
-        let mut q = upload_queue.lock().unwrap();
-        q.cancel(id);
-        q.items.iter().find(|i| i.id == id).cloned()
-    };
-
-    // Delete the remote file when the upload completed successfully.
-    if let Some(item) = &item {
-        // A failed upload that already sent bytes left a truncated file on the
-        // server (kept so a retry can resume). Discarding the entry must not
-        // leave it behind for the indexer to list as a broken release.
-        let partial_left = item.status == crate::uploads::UploadStatus::Error && item.bytes_done > 0;
-        let finished = item.status == crate::uploads::UploadStatus::Done;
-        if (delete_remote.unwrap_or(true) && finished) || partial_left {
-            if let Ok(config) = db.load_config() {
-                if let Err(e) = crate::ftp::delete_file(
-                    &crate::ftp::FtpEndpoint::from_config(&config),
-                    &item.ftp_dest_path,
-                    &item.filename,
-                ).await {
-                    eprintln!("[delete_upload] FTP delete failed (removing from queue anyway): {e}");
-                }
-            }
-        }
-    }
-
-    upload_queue.lock().unwrap().delete(id);
-    persist_upload_state(db.inner(), upload_queue.inner());
-    Ok(())
+    uploads_delete(db.inner(), upload_queue.inner(), id, delete_remote.unwrap_or(true)).await
 }
 
 /// Stat each path locally and return its byte size (0 on error). Used by the
@@ -5344,7 +5475,7 @@ pub fn stat_local_files(paths: Vec<String>) -> Vec<u64> {
         .collect()
 }
 
-/// Re-spawn all `Error`/`Cancelled` items in the same group_id. Returns the
+/// Requeue all `Error`/`Cancelled` items in the same group_id. Returns the
 /// number of items that were requeued.
 #[tauri::command]
 pub async fn retry_group_uploads(
@@ -5353,62 +5484,13 @@ pub async fn retry_group_uploads(
     db: tauri::State<'_, crate::db::Db>,
     app: tauri::AppHandle,
 ) -> Result<u32, String> {
-    let ids_to_retry: Vec<u64> = {
-        let q = upload_queue.lock().unwrap();
-        q.items.iter()
-            .filter(|i| i.group_id.as_deref() == Some(group_id.as_str())
-                && matches!(i.status, crate::uploads::UploadStatus::Error | crate::uploads::UploadStatus::Cancelled))
-            .map(|i| i.id)
-            .collect()
-    };
-
-    // Clear any prior "this group has been notified" flag so a retry can
-    // re-fire the Telegram notification on completion.
-    {
-        let mut q = upload_queue.lock().unwrap();
-        q.notified_groups.remove(&group_id);
-    }
-
-    let mut count: u32 = 0;
-    for id in ids_to_retry {
-        let (item, semaphore, cancel_flag) = {
-            let mut q = upload_queue.lock().unwrap();
-            match q.retry(id) {
-                Ok(t) => t,
-                Err(_) => continue,
-            }
-        };
-        spawn_upload_job(
-            db.inner().clone(),
-            upload_queue.inner().clone(),
-            app.clone(),
-            id,
-            item.local_path,
-            item.ftp_dest_path,
-            item.filename,
-            item.media_title,
-            item.tmdb_id,
-            item.bytes_total,
-            item.resolution,
-            item.hdr,
-            item.languages,
-            item.codec,
-            item.video_bitrate_kbps,
-            item.audio_codec,
-            item.subtitle_langs,
-            item.audio_tracks,
-            item.subtitle_tracks,
-            item.group_id,
-            semaphore,
-            cancel_flag,
-        );
-        count += 1;
-    }
-    persist_upload_state(db.inner(), upload_queue.inner());
-    Ok(count)
+    Ok(uploads_retry_where(db.inner(), upload_queue.inner(), &upload_events(&app), |i| {
+        i.group_id.as_deref() == Some(group_id.as_str())
+            && matches!(i.status, crate::uploads::UploadStatus::Error | crate::uploads::UploadStatus::Cancelled)
+    }))
 }
 
-/// Re-spawn every `Error` item across the entire queue (any group, plus
+/// Requeue every `Error` item across the entire queue (any group, plus
 /// ungrouped singletons). Returns the number requeued.
 #[tauri::command]
 pub async fn retry_all_failed_uploads(
@@ -5416,64 +5498,9 @@ pub async fn retry_all_failed_uploads(
     db: tauri::State<'_, crate::db::Db>,
     app: tauri::AppHandle,
 ) -> Result<u32, String> {
-    let ids_to_retry: Vec<u64> = {
-        let q = upload_queue.lock().unwrap();
-        q.items.iter()
-            .filter(|i| matches!(i.status, crate::uploads::UploadStatus::Error))
-            .map(|i| i.id)
-            .collect()
-    };
-
-    // Clear "notified" markers for every affected group so completion fires
-    // a fresh Telegram message.
-    {
-        let mut q = upload_queue.lock().unwrap();
-        let affected_groups: std::collections::HashSet<String> = q.items.iter()
-            .filter(|i| ids_to_retry.contains(&i.id))
-            .filter_map(|i| i.group_id.clone())
-            .collect();
-        for gid in &affected_groups {
-            q.notified_groups.remove(gid);
-        }
-    }
-
-    let mut count: u32 = 0;
-    for id in ids_to_retry {
-        let (item, semaphore, cancel_flag) = {
-            let mut q = upload_queue.lock().unwrap();
-            match q.retry(id) {
-                Ok(t) => t,
-                Err(_) => continue,
-            }
-        };
-        spawn_upload_job(
-            db.inner().clone(),
-            upload_queue.inner().clone(),
-            app.clone(),
-            id,
-            item.local_path,
-            item.ftp_dest_path,
-            item.filename,
-            item.media_title,
-            item.tmdb_id,
-            item.bytes_total,
-            item.resolution,
-            item.hdr,
-            item.languages,
-            item.codec,
-            item.video_bitrate_kbps,
-            item.audio_codec,
-            item.subtitle_langs,
-            item.audio_tracks,
-            item.subtitle_tracks,
-            item.group_id,
-            semaphore,
-            cancel_flag,
-        );
-        count += 1;
-    }
-    persist_upload_state(db.inner(), upload_queue.inner());
-    Ok(count)
+    Ok(uploads_retry_where(db.inner(), upload_queue.inner(), &upload_events(&app), |i| {
+        matches!(i.status, crate::uploads::UploadStatus::Error)
+    }))
 }
 
 #[tauri::command]
@@ -5481,8 +5508,7 @@ pub fn clear_completed_uploads(
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
     db: tauri::State<'_, crate::db::Db>,
 ) -> Result<(), String> {
-    upload_queue.lock().unwrap().clear_completed();
-    persist_upload_state(db.inner(), upload_queue.inner());
+    uploads_clear_completed(db.inner(), upload_queue.inner());
     Ok(())
 }
 
@@ -6380,5 +6406,337 @@ mod media_server_presence_tests {
         assert!(!check(query("Amelie.1990.mkv", "Amelie", Some(1990), None, "movie")).await);
         assert!(check(query("Breaking.Bad.S01E02.mkv", "Breaking Bad", Some(2008), Some(1396), "tv")).await);
         assert!(!check(query("Breaking.Bad.S01E05.mkv", "Breaking Bad", Some(2008), Some(1396), "tv")).await);
+    }
+}
+
+/// The upload queue end to end: scheduler + jobs + persistence against the
+/// in-process FTP server, with real files on disk.
+#[cfg(test)]
+mod upload_queue_tests {
+    use super::*;
+    use crate::test_ftp::{Behaviour, FakeFtp};
+    use crate::uploads::{SharedUploadQueue, UploadQueue, UploadStatus};
+    use std::time::Duration;
+
+    const MB: usize = 1024 * 1024;
+
+    struct Rig {
+        db: crate::db::Db,
+        queue: SharedUploadQueue,
+        ftp: FakeFtp,
+        events: UploadEvents,
+        emitted: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+        dir: std::path::PathBuf,
+    }
+
+    fn content(len: usize, seed: u8) -> Vec<u8> {
+        (0..len).map(|i| ((i % 251) as u8) ^ seed).collect()
+    }
+
+    async fn rig(name: &str, behaviour: Behaviour, max: usize) -> Rig {
+        let ftp = FakeFtp::start(behaviour).await;
+        let db = crate::db::Db::in_memory_for_tests();
+        for (k, v) in [
+            ("ftp_host", ftp.endpoint.host.clone()),
+            ("ftp_port", ftp.endpoint.port.to_string()),
+            ("ftp_user", "user".to_string()),
+            ("ftp_pass", "pass".to_string()),
+            ("tmdb_api_key", String::new()),
+        ] {
+            db.set_config_for_tests(k, &v);
+        }
+        let emitted: Arc<Mutex<Vec<(String, serde_json::Value)>>> = Arc::default();
+        let rec = emitted.clone();
+        let events: UploadEvents = Arc::new(move |name, payload| {
+            rec.lock().unwrap().push((name.to_string(), payload));
+        });
+        let dir = std::env::temp_dir().join(format!("boxteam-queue-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        Rig { db, queue: Arc::new(Mutex::new(UploadQueue::new(max))), ftp, events, emitted, dir }
+    }
+
+    impl Rig {
+        fn add(&self, name: &str, data: &[u8]) -> u64 {
+            let local = self.dir.join(name);
+            std::fs::write(&local, data).unwrap();
+            let id = self.queue.lock().unwrap().add(
+                local.to_string_lossy().to_string(),
+                "/Peliculas".into(),
+                name.into(),
+                None, None, data.len() as u64, None, None, vec![], None, None, None,
+                vec![], vec![], vec![], None,
+            );
+            persist_upload_state(&self.db, &self.queue);
+            id
+        }
+        /// Like `queue_upload`: add, then place (queue mode rules).
+        fn add_placed(&self, name: &str, data: &[u8]) -> u64 {
+            let id = self.add(name, data);
+            self.queue.lock().unwrap().place_new(id);
+            persist_upload_state(&self.db, &self.queue);
+            id
+        }
+        fn pump(&self) {
+            pump_uploads(&self.db, &self.queue, &self.events);
+        }
+        fn item(&self, id: u64) -> crate::uploads::UploadItem {
+            self.queue.lock().unwrap().items.iter().find(|i| i.id == id).cloned().expect("item")
+        }
+        fn status(&self, id: u64) -> UploadStatus {
+            self.item(id).status
+        }
+        fn remote(&self, name: &str) -> Option<Vec<u8>> {
+            self.ftp.file(&format!("/Peliculas/{name}"))
+        }
+        async fn wait(&self, what: &str, cond: impl Fn(&Rig) -> bool) {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !cond(self) {
+                assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        fn started(&self) -> Vec<String> {
+            self.ftp.started().into_iter().map(|p| p.trim_start_matches("/Peliculas/").to_string()).collect()
+        }
+    }
+
+    fn slow() -> Behaviour {
+        Behaviour { slow: Some(Duration::from_millis(15)), ..Behaviour::default() }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn untouched_queue_uploads_everything_in_arrival_order() {
+        let r = rig("order", Behaviour::default(), 1).await;
+        let files: Vec<(String, Vec<u8>)> = (0..3u8)
+            .map(|n| (format!("{n}.mkv"), content(3 * MB, n)))
+            .collect();
+        let ids: Vec<u64> = files.iter().map(|(n, d)| r.add(n, d)).collect();
+        r.pump();
+        r.wait("all done", |r| ids.iter().all(|&id| r.status(id) == UploadStatus::Done)).await;
+        assert_eq!(r.started(), vec!["0.mkv", "1.mkv", "2.mkv"]);
+        for (n, d) in &files {
+            assert_eq!(r.remote(n).as_ref(), Some(d), "{n}");
+        }
+        // Saved as finished: a restart wouldn't upload them again.
+        let saved = r.db.load_upload_state().unwrap();
+        assert!(saved.iter().all(|i| i.status == UploadStatus::Done));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn reordering_changes_what_goes_up_next() {
+        let r = rig("reorder", slow(), 1).await;
+        let a = r.add("a.mkv", &content(2 * MB, 1));
+        let b = r.add("b.mkv", &content(MB, 2));
+        let c = r.add("c.mkv", &content(MB, 3));
+        r.pump();
+        r.wait("a running", |r| r.ftp.receiving() == 1).await;
+        uploads_reorder(&r.db, &r.queue, &r.events, &[a, c, b]).expect("reorder");
+        assert_eq!(r.db.load_upload_state().unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), vec![a, c, b], "order saved");
+        r.wait("all done", |r| [a, b, c].iter().all(|&id| r.status(id) == UploadStatus::Done)).await;
+        assert_eq!(r.started(), vec!["a.mkv", "c.mkv", "b.mkv"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn pausing_a_running_upload_frees_the_slot_and_resume_continues_from_the_byte() {
+        let r = rig("pause", slow(), 1).await;
+        let big = content(12 * MB, 7);
+        let a = r.add("a.mkv", &big);
+        let b = r.add("b.mkv", &content(MB, 8));
+        r.pump();
+        r.wait("a halfway", |r| r.item(a).bytes_done >= 4 * MB as u64).await;
+        uploads_pause(&r.db, &r.queue, a).expect("pause");
+        r.wait("a paused", |r| r.status(a) == UploadStatus::Paused).await;
+        let kept = r.remote("a.mkv").expect("partial kept").len() as u64;
+        let saved = r.item(a).bytes_done;
+        assert!(kept > 0 && kept <= saved && kept < big.len() as u64, "kept {kept} saved {saved}");
+        assert_eq!(r.db.load_upload_state().unwrap()[0].status, UploadStatus::Paused, "pause saved");
+        assert!(r.emitted.lock().unwrap().iter().any(|(n, v)| n == "upload:update" && v["status"] == "paused"));
+
+        // The next upload took the free slot; the paused one waits.
+        r.wait("b done", |r| r.status(b) == UploadStatus::Done).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(r.status(a), UploadStatus::Paused);
+
+        uploads_resume(&r.db, &r.queue, &r.events, a).expect("resume");
+        r.wait("a done", |r| r.status(a) == UploadStatus::Done).await;
+        assert!(r.ftp.log().iter().any(|l| l == "APPE a.mkv"), "appended, not restarted");
+        assert_eq!(r.remote("a.mkv").unwrap(), big, "byte-exact");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn pausing_the_whole_queue_stops_everything_until_resumed() {
+        let r = rig("pauseall", slow(), 2).await;
+        let data: Vec<Vec<u8>> = (0..3u8).map(|n| content(6 * MB, n)).collect();
+        let ids: Vec<u64> = data.iter().enumerate().map(|(n, d)| r.add(&format!("{n}.mkv"), d)).collect();
+        r.pump();
+        r.wait("two running", |r| r.ftp.receiving() == 2 && r.item(ids[0]).bytes_done > 0).await;
+        uploads_pause_all(&r.db, &r.queue);
+        r.wait("stopped", |r| r.queue.lock().unwrap().active_count() == 0 && r.ftp.receiving() == 0).await;
+        assert!(r.db.load_uploads_paused().unwrap(), "global pause saved");
+        assert!(ids.iter().all(|&id| r.status(id) == UploadStatus::Queued), "back in line, not cancelled");
+        let started = r.started().len();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(r.started().len(), started, "nothing new starts while paused");
+
+        uploads_resume_all(&r.db, &r.queue, &r.events);
+        r.wait("all done", |r| ids.iter().all(|&id| r.status(id) == UploadStatus::Done)).await;
+        for (n, d) in data.iter().enumerate() {
+            assert_eq!(r.remote(&format!("{n}.mkv")).as_ref(), Some(d));
+        }
+        assert!(!r.db.load_uploads_paused().unwrap());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancelling_deletes_the_partial_file_whether_running_or_paused() {
+        let r = rig("cancel", slow(), 1).await;
+        let a = r.add("a.mkv", &content(8 * MB, 1));
+        let b = r.add("b.mkv", &content(8 * MB, 2));
+        r.pump();
+        r.wait("a running", |r| r.item(a).bytes_done > 0).await;
+        uploads_cancel(&r.db, &r.queue, &r.events, a);
+        r.wait("a gone from server", |r| r.remote("a.mkv").is_none() && r.ftp.receiving() == 1).await;
+        assert_eq!(r.status(a), UploadStatus::Cancelled);
+
+        r.wait("b running", |r| r.item(b).bytes_done > 0).await;
+        uploads_pause(&r.db, &r.queue, b).unwrap();
+        r.wait("b paused", |r| r.status(b) == UploadStatus::Paused).await;
+        assert!(r.remote("b.mkv").is_some());
+        uploads_cancel(&r.db, &r.queue, &r.events, b);
+        assert_eq!(r.status(b), UploadStatus::Cancelled);
+        r.wait("b partial deleted", |r| r.remote("b.mkv").is_none()).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn network_cut_retries_and_resumes_where_the_server_stopped() {
+        let r = rig("cut", Behaviour { cut_after: Some(3 * MB), cuts_left: 1, ..Behaviour::default() }, 1).await;
+        let data = content(7 * MB, 5);
+        let a = r.add("a.mkv", &data);
+        r.pump();
+        r.wait("done", |r| r.status(a) == UploadStatus::Done).await;
+        assert_eq!(r.remote("a.mkv").unwrap(), data);
+        assert!(r.ftp.log().iter().any(|l| l == "APPE a.mkv"), "{:?}", r.ftp.log());
+        assert!(r.emitted.lock().unwrap().iter().any(|(_, v)| v["attempt"] == 1), "second attempt reported");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_permanent_error_fails_fast_and_the_queue_moves_on() {
+        let r = rig("login", Behaviour { refuse_login: true, ..Behaviour::default() }, 1).await;
+        let a = r.add("a.mkv", &content(1024, 1));
+        let b = r.add("b.mkv", &content(1024, 2));
+        r.pump();
+        r.wait("both failed", |r| r.status(a) == UploadStatus::Error && r.status(b) == UploadStatus::Error).await;
+        assert_eq!(r.item(a).attempt, 0, "no retries for a 530");
+        // Retry puts them back in line once the server accepts us.
+        r.ftp.with(|b| b.refuse_login = false);
+        let n = uploads_retry_where(&r.db, &r.queue, &r.events, |i| i.status == UploadStatus::Error);
+        assert_eq!(n, 2);
+        r.wait("both done", |r| r.status(a) == UploadStatus::Done && r.status(b) == UploadStatus::Done).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn restart_resumes_the_saved_queue_in_order_from_where_the_server_stopped() {
+        // First run: c was moved to the front and was uploading when the app
+        // quit; the server got more than the last saved progress. b was paused.
+        let r = rig("restart", Behaviour::default(), 1).await;
+        let da = content(2 * MB, 1);
+        let db_ = content(2 * MB, 2);
+        let dc = content(9 * MB, 3);
+        let a = r.add("a.mkv", &da);
+        let b = r.add("b.mkv", &db_);
+        let c = r.add("c.mkv", &dc);
+        {
+            let mut q = r.queue.lock().unwrap();
+            q.reorder(&[c, a, b]).unwrap();
+            q.pause(b).unwrap();
+            let (first, _) = q.claim_next().unwrap();
+            assert_eq!(first.id, c);
+            q.set_progress(c, MB as u64);
+        }
+        persist_upload_state(&r.db, &r.queue);
+        r.ftp.put("/Peliculas/c.mkv", dc[..5 * MB].to_vec());
+
+        // Second run: same database, fresh queue.
+        let queue: SharedUploadQueue = Arc::new(Mutex::new(UploadQueue::new(1)));
+        restore_upload_queue(r.db.clone(), queue.clone());
+        let r2 = Rig { queue, ..r };
+        assert_eq!(r2.status(c), UploadStatus::Queued);
+        assert_eq!(r2.status(b), UploadStatus::Paused);
+        r2.pump();
+        r2.wait("c and a done", |r| r.status(c) == UploadStatus::Done && r.status(a) == UploadStatus::Done).await;
+        assert_eq!(r2.started(), vec!["c.mkv", "a.mkv"], "saved order kept, paused one skipped");
+        assert!(r2.ftp.log().iter().any(|l| l == "APPE c.mkv"), "resumed from the server's 5 MB");
+        assert_eq!(r2.remote("c.mkv").unwrap(), dc);
+        assert_eq!(r2.remote("a.mkv").unwrap(), da);
+        assert_eq!(r2.status(b), UploadStatus::Paused);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_globally_paused_queue_stays_paused_after_restart() {
+        let r = rig("restartpaused", Behaviour::default(), 1).await;
+        let a = r.add("a.mkv", &content(MB, 1));
+        uploads_pause_all(&r.db, &r.queue);
+        let queue: SharedUploadQueue = Arc::new(Mutex::new(UploadQueue::new(1)));
+        restore_upload_queue(r.db.clone(), queue.clone());
+        let r2 = Rig { queue, ..r };
+        r2.pump();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(r2.status(a), UploadStatus::Queued);
+        assert!(r2.ftp.started().is_empty());
+        uploads_resume_all(&r2.db, &r2.queue, &r2.events);
+        r2.wait("done", |r| r.status(a) == UploadStatus::Done).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn deleting_a_paused_upload_removes_its_partial_file() {
+        let r = rig("delete", slow(), 1).await;
+        let a = r.add("a.mkv", &content(8 * MB, 1));
+        r.pump();
+        r.wait("running", |r| r.item(a).bytes_done > 0).await;
+        uploads_pause(&r.db, &r.queue, a).unwrap();
+        r.wait("paused", |r| r.status(a) == UploadStatus::Paused).await;
+        uploads_delete(&r.db, &r.queue, a, false).await.unwrap();
+        assert!(r.remote("a.mkv").is_none());
+        assert!(r.queue.lock().unwrap().items.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queue_mode_waits_for_start_then_uploads_one_by_one_in_episode_order() {
+        let r = rig("queuemode", slow(), 3).await;
+        uploads_set_queue_mode(&r.db, &r.queue, &r.events, true).unwrap();
+        let e3 = r.add_placed("Show.S01E03.mkv", &content(MB, 3));
+        let m = r.add_placed("Movie.2020.mkv", &content(MB, 9));
+        let e1 = r.add_placed("Show.S01E01.mkv", &content(MB, 1));
+        let e2 = r.add_placed("Show.S01E02.mkv", &content(MB, 2));
+        r.pump();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(r.ftp.started().is_empty(), "nothing starts before «Iniciar cola»");
+        let ids = [e1, e2, e3, m];
+        uploads_resume_all(&r.db, &r.queue, &r.events);
+        let mut most = 0;
+        while !ids.iter().all(|&id| r.status(id) == UploadStatus::Done) {
+            most = most.max(r.ftp.receiving());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(most, 1, "one upload at a time even with 3 slots");
+        assert_eq!(r.started(), vec!["Show.S01E01.mkv", "Show.S01E02.mkv", "Show.S01E03.mkv", "Movie.2020.mkv"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queue_mode_and_its_hold_survive_a_restart() {
+        let r = rig("queuemoderestart", Behaviour::default(), 2).await;
+        uploads_set_queue_mode(&r.db, &r.queue, &r.events, true).unwrap();
+        let a = r.add_placed("a.mkv", &content(MB, 1));
+        let queue: SharedUploadQueue = Arc::new(Mutex::new(UploadQueue::new(2)));
+        restore_upload_queue(r.db.clone(), queue.clone());
+        let r2 = Rig { queue, ..r };
+        assert!(r2.queue.lock().unwrap().queue_mode);
+        r2.pump();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(r2.ftp.started().is_empty());
+        // Turning it off lets everything go, as before.
+        uploads_set_queue_mode(&r2.db, &r2.queue, &r2.events, false).unwrap();
+        r2.wait("done", |r| r.status(a) == UploadStatus::Done).await;
+        assert!(!r2.db.load_upload_queue_mode().unwrap());
     }
 }

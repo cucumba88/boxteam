@@ -929,17 +929,37 @@ fn size_problem(expected: u64, received: u64, on_disk: u64) -> Option<String> {
     None
 }
 
+/// What an upload's progress callback tells `upload_file` to do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadControl {
+    Continue,
+    /// Stop and delete the partial remote file.
+    Cancel,
+    /// Stop and keep the partial remote file to resume later.
+    Pause,
+}
+
+/// Bytes `upload_file` writes per step (and per progress report).
+const UPLOAD_CHUNK: usize = 2 * 1024 * 1024;
+
+/// Error `upload_file` returns when it stopped for `UploadControl::Pause`.
+pub const UPLOAD_PAUSED: &str = "Paused";
+
 /// Upload a local file to the FTP server at `remote_dir/filename`.
 ///
 /// `remote_dir` is created recursively if it does not exist.
-/// `on_progress(bytes_done, bytes_total)` is called periodically; returning
-/// `false` cancels the transfer (and removes the partial remote file).
+/// `on_progress(bytes_done, bytes_total)` is called periodically and says
+/// whether to go on: `Cancel` stops and removes the partial remote file
+/// (error `"Cancelled"`), `Pause` stops and keeps it so a later call can
+/// resume (error [`UPLOAD_PAUSED`]).
 ///
 /// `resume_hint` is how many bytes an earlier attempt of the *same* job sent.
 /// When it is non-zero and the remote file holds a prefix no longer than that
 /// (servers may persist slightly less than was sent), the upload continues
-/// with APPE from the remote size instead of starting over. The hint guards
-/// against appending to an unrelated file that merely shares the name.
+/// from the remote size instead of starting over: `APPE`, or `REST` + `STOR`
+/// on servers without `APPE`, or from zero if neither works. The hint guards
+/// against appending to an unrelated file that merely shares the name;
+/// `u64::MAX` trusts any prefix (an upload of ours the app quit during).
 /// After the transfer the remote SIZE is compared with the local size.
 pub async fn upload_file(
     ep: &FtpEndpoint,
@@ -947,7 +967,7 @@ pub async fn upload_file(
     filename: &str,
     local_path: &str,
     resume_hint: u64,
-    on_progress: impl Fn(u64, u64) -> bool,
+    on_progress: impl Fn(u64, u64) -> UploadControl,
 ) -> Result<(), String> {
     reject_control_chars("Ruta remota", remote_dir)?;
     reject_control_chars("Nombre de archivo", filename)?;
@@ -975,7 +995,10 @@ pub async fn upload_file(
     // Resume a previous attempt of this job when the server kept its prefix.
     let resume_from: u64 = if resume_hint > 0 {
         match ftp.size(filename).await {
-            Ok(remote) => resume_offset(remote as u64, resume_hint, file_size),
+            // A write can be cut mid-chunk after the server stored part of
+            // it, so the server may hold up to one chunk more than the last
+            // progress report the hint comes from.
+            Ok(remote) => resume_offset(remote as u64, resume_hint.saturating_add(UPLOAD_CHUNK as u64), file_size),
             Err(_) => 0,
         }
     } else {
@@ -991,8 +1014,30 @@ pub async fn upload_file(
 
     // Open FTP data stream for writing — progress is reported as bytes are
     // actually written to the socket, so 100% only fires when the transfer is done.
+    let mut resume_from = resume_from;
     let open = if resume_from > 0 {
-        ftp.append_with_stream(filename).await
+        match ftp.append_with_stream(filename).await {
+            Ok(stream) => Ok(stream),
+            Err(appe_err) => {
+                // No APPE: try REST + STOR, which writes from the offset.
+                eprintln!("[upload] APPE refused for {remote_full} ({}), trying REST", clean_ftp_error(appe_err));
+                ftp.resume_transfer(resume_from as usize).await.ok();
+                match ftp.put_with_stream(filename).await {
+                    Ok(stream) => Ok(stream),
+                    Err(rest_err) => {
+                        // Neither: start over from the first byte.
+                        eprintln!("[upload] REST refused for {remote_full} ({}), starting over", clean_ftp_error(rest_err));
+                        use tokio::io::AsyncSeekExt;
+                        local_file
+                            .seek(std::io::SeekFrom::Start(0))
+                            .await
+                            .map_err(|e| format!("Read error: {e}"))?;
+                        resume_from = 0;
+                        ftp.put_with_stream(filename).await
+                    }
+                }
+            }
+        }
     } else {
         ftp.put_with_stream(filename).await
     };
@@ -1008,18 +1053,18 @@ pub async fn upload_file(
 
     // Double-buffer: while writing chunk N to the socket, read chunk N+1 from
     // disk in parallel.  This keeps both I/O paths busy and avoids idle time.
-    const CHUNK: usize = 2 * 1024 * 1024; // 2 MB
+    const CHUNK: usize = UPLOAD_CHUNK;
     let mut buf_a = vec![0u8; CHUNK];
     let mut buf_b = vec![0u8; CHUNK];
     let mut reader = local_file;
     let mut uploaded: u64 = resume_from;
-    let mut cancelled = false;
-    if resume_from > 0 && !on_progress(uploaded, file_size) {
-        cancelled = true;
+    let mut stop = UploadControl::Continue;
+    if resume_from > 0 {
+        stop = on_progress(uploaded, file_size);
     }
 
     // Prime the pump — read the first chunk before entering the loop.
-    let mut n = if cancelled {
+    let mut n = if stop != UploadControl::Continue {
         0
     } else {
         reader
@@ -1042,8 +1087,8 @@ pub async fn upload_file(
         write_res.map_err(|e| format!("Write error for {remote_full}: {e}"))?;
         uploaded += n as u64;
 
-        if !on_progress(uploaded, file_size) {
-            cancelled = true;
+        stop = on_progress(uploaded, file_size);
+        if stop != UploadControl::Continue {
             break;
         }
 
@@ -1051,13 +1096,22 @@ pub async fn upload_file(
         std::mem::swap(&mut buf_a, &mut buf_b);
     }
 
-    if cancelled {
-        ftp.abort(data_stream).await.ok();
-        // Don't leave a truncated file behind: the indexer would list it as a
-        // real (broken) release. Best effort — the control channel may be gone.
-        ftp.rm(filename).await.ok();
-        ftp.quit().await.ok();
-        return Err("Cancelled".to_string());
+    match stop {
+        UploadControl::Continue => {}
+        UploadControl::Pause => {
+            // Keep the partial file: resuming appends to it.
+            ftp.abort(data_stream).await.ok();
+            ftp.quit().await.ok();
+            return Err(UPLOAD_PAUSED.to_string());
+        }
+        UploadControl::Cancel => {
+            ftp.abort(data_stream).await.ok();
+            // Don't leave a truncated file behind: the indexer would list it as a
+            // real (broken) release. Best effort — the control channel may be gone.
+            ftp.rm(filename).await.ok();
+            ftp.quit().await.ok();
+            return Err("Cancelled".to_string());
+        }
     }
 
     // Flush the data stream and wait for the server's 226 Transfer complete.
@@ -1280,6 +1334,9 @@ mod control_char_tests {
         assert_eq!(resume_offset(512, 0, 1000), 0);
         assert_eq!(resume_offset(0, 600, 1000), 0);
         assert_eq!(resume_offset(1000, 1000, 1000), 0);
+        // The app quit mid-upload (hint u64::MAX): any proper prefix is ours.
+        assert_eq!(resume_offset(800, u64::MAX, 1000), 800);
+        assert_eq!(resume_offset(1000, u64::MAX, 1000), 0);
     }
 
     #[test]
@@ -1517,5 +1574,195 @@ mod download_file_tests {
         assert_eq!(*first_progress.lock().unwrap(), Some(80_000), "started from the partial file");
         assert_eq!(std::fs::read(&local).unwrap(), content);
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+/// `upload_file` against the in-process server in `test_ftp`: fresh
+/// uploads, pause + resume from the byte it stopped at (APPE, REST + STOR or
+/// from zero when the server has neither), cancel, and network cuts.
+#[cfg(test)]
+mod upload_file_tests {
+    use super::{upload_file, UploadControl, UPLOAD_PAUSED};
+    use crate::test_ftp::{Behaviour, FakeFtp};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const MB: usize = 1024 * 1024;
+
+    fn content(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i % 251) as u8).collect()
+    }
+
+    fn local(name: &str, data: &[u8]) -> String {
+        let dir = std::env::temp_dir().join(format!("boxteam-up-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("movie.mkv");
+        std::fs::write(&path, data).unwrap();
+        path.to_string_lossy().to_string()
+    }
+
+    const REMOTE: &str = "/Peliculas/movie.mkv";
+
+    /// Upload, pausing once at least `pause_at` bytes went out. Returns what
+    /// the progress callback last saw.
+    async fn upload_pausing(ftp: &FakeFtp, path: &str, pause_at: u64) -> (Result<(), String>, u64) {
+        let seen = AtomicU64::new(0);
+        let r = upload_file(&ftp.endpoint, "/Peliculas", "movie.mkv", path, 0, |done, _| {
+            seen.store(done, Ordering::SeqCst);
+            if done >= pause_at { UploadControl::Pause } else { UploadControl::Continue }
+        })
+        .await;
+        (r, seen.load(Ordering::SeqCst))
+    }
+
+    async fn resume(ftp: &FakeFtp, path: &str, hint: u64) -> (Result<(), String>, Option<u64>) {
+        let first = std::sync::Mutex::new(None);
+        let r = upload_file(&ftp.endpoint, "/Peliculas", "movie.mkv", path, hint, |done, _| {
+            first.lock().unwrap().get_or_insert(done);
+            UploadControl::Continue
+        })
+        .await;
+        let first = *first.lock().unwrap();
+        (r, first)
+    }
+
+    #[tokio::test]
+    async fn fresh_upload_lands_complete() {
+        let data = content(5 * MB);
+        let path = local("fresh", &data);
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        upload_file(&ftp.endpoint, "/Peliculas", "movie.mkv", &path, 0, |_, _| UploadControl::Continue)
+            .await
+            .expect("upload");
+        assert_eq!(ftp.file(REMOTE).unwrap(), data);
+        assert!(ftp.log().iter().any(|l| l == "STOR movie.mkv"));
+    }
+
+    #[tokio::test]
+    async fn pause_keeps_the_partial_file_and_resume_appends_from_there() {
+        let data = content(9 * MB);
+        let path = local("pause", &data);
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        let (r, sent) = upload_pausing(&ftp, &path, 3 * MB as u64).await;
+        assert_eq!(r.unwrap_err(), UPLOAD_PAUSED);
+        let kept = ftp.file(REMOTE).expect("partial file kept on pause").len() as u64;
+        assert!(kept > 0 && kept <= sent && kept < data.len() as u64, "kept {kept}, sent {sent}");
+        assert!(ftp.log().iter().any(|l| l == "ABOR"));
+
+        let (r, first) = resume(&ftp, &path, sent).await;
+        r.expect("resume");
+        assert_eq!(first, Some(kept), "progress starts at the byte the server had");
+        assert!(ftp.log().iter().any(|l| l == "APPE movie.mkv"));
+        assert_eq!(ftp.file(REMOTE).unwrap(), data, "byte-exact after resume");
+    }
+
+    #[tokio::test]
+    async fn server_without_appe_resumes_with_rest_and_stor() {
+        let data = content(7 * MB);
+        let path = local("rest", &data);
+        let ftp = FakeFtp::start(Behaviour { no_appe: true, ..Behaviour::default() }).await;
+        let (_, sent) = upload_pausing(&ftp, &path, 2 * MB as u64).await;
+        let kept = ftp.file(REMOTE).unwrap().len();
+        let (r, first) = resume(&ftp, &path, sent).await;
+        r.expect("resume");
+        assert_eq!(first, Some(kept as u64));
+        assert!(ftp.log().iter().any(|l| l == &format!("REST {kept}")), "{:?}", ftp.log());
+        assert_eq!(ftp.file(REMOTE).unwrap(), data);
+    }
+
+    #[tokio::test]
+    async fn server_without_appe_or_rest_starts_over() {
+        let data = content(6 * MB);
+        let path = local("norest", &data);
+        let ftp = FakeFtp::start(Behaviour { no_appe: true, no_rest: true, ..Behaviour::default() }).await;
+        let (_, sent) = upload_pausing(&ftp, &path, 2 * MB as u64).await;
+        let (r, first) = resume(&ftp, &path, sent).await;
+        r.expect("restart");
+        assert_ne!(first, Some(0), "first progress is after a chunk");
+        assert!(first.unwrap() <= 2 * MB as u64, "started from zero");
+        assert_eq!(ftp.file(REMOTE).unwrap(), data);
+    }
+
+    #[tokio::test]
+    async fn server_without_size_starts_over_safely() {
+        let data = content(5 * MB);
+        let path = local("nosize", &data);
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        let (_, sent) = upload_pausing(&ftp, &path, MB as u64).await;
+        ftp.with(|b| b.no_size = true);
+        let (r, _) = resume(&ftp, &path, sent).await;
+        r.expect("upload");
+        assert!(!ftp.log().iter().any(|l| l.starts_with("APPE")));
+        assert_eq!(ftp.file(REMOTE).unwrap(), data);
+    }
+
+    #[tokio::test]
+    async fn unrelated_bigger_remote_file_is_overwritten_not_appended() {
+        let data = content(8 * MB);
+        let path = local("foreign", &data);
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        ftp.put(REMOTE, vec![9u8; 5 * MB]);
+        // Our earlier attempt only reported 1 MB (at most one more 2 MB chunk
+        // can have landed): the 5 MB file isn't ours.
+        let (r, _) = resume(&ftp, &path, MB as u64).await;
+        r.expect("upload");
+        assert_eq!(ftp.file(REMOTE).unwrap(), data);
+    }
+
+    #[tokio::test]
+    async fn after_an_app_restart_any_prefix_is_resumed() {
+        let data = content(6 * MB);
+        let path = local("restart", &data);
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        // The server got more than the last progress the app saved.
+        ftp.put(REMOTE, data[..4 * MB].to_vec());
+        let (r, first) = resume(&ftp, &path, u64::MAX).await;
+        r.expect("resume");
+        assert_eq!(first, Some(4 * MB as u64));
+        assert_eq!(ftp.file(REMOTE).unwrap(), data);
+    }
+
+    #[tokio::test]
+    async fn cancel_removes_the_partial_file() {
+        let data = content(6 * MB);
+        let path = local("cancel", &data);
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        let r = upload_file(&ftp.endpoint, "/Peliculas", "movie.mkv", &path, 0, |done, _| {
+            if done >= 2 * MB as u64 { UploadControl::Cancel } else { UploadControl::Continue }
+        })
+        .await;
+        assert_eq!(r.unwrap_err(), "Cancelled");
+        assert!(ftp.file(REMOTE).is_none(), "no truncated file left for the indexer");
+    }
+
+    #[tokio::test]
+    async fn network_cut_is_a_transient_error_and_the_retry_resumes() {
+        let data = content(8 * MB);
+        let path = local("cut", &data);
+        let ftp = FakeFtp::start(Behaviour { cut_after: Some(3 * MB), cuts_left: 1, ..Behaviour::default() }).await;
+        let sent = AtomicU64::new(0);
+        let err = upload_file(&ftp.endpoint, "/Peliculas", "movie.mkv", &path, 0, |done, _| {
+            sent.fetch_max(done, Ordering::SeqCst);
+            UploadControl::Continue
+        })
+        .await
+        .expect_err("connection dropped");
+        assert!(super::is_transient_ftp_error(&err), "{err}");
+        assert_eq!(ftp.file(REMOTE).unwrap().len(), 3 * MB);
+
+        let (r, first) = resume(&ftp, &path, sent.load(Ordering::SeqCst)).await;
+        r.expect("retry");
+        assert_eq!(first, Some(3 * MB as u64));
+        assert_eq!(ftp.file(REMOTE).unwrap(), data);
+    }
+
+    #[tokio::test]
+    async fn refused_login_is_not_retried() {
+        let data = content(1024);
+        let path = local("login", &data);
+        let ftp = FakeFtp::start(Behaviour { refuse_login: true, ..Behaviour::default() }).await;
+        let err = upload_file(&ftp.endpoint, "/Peliculas", "movie.mkv", &path, 0, |_, _| UploadControl::Continue)
+            .await
+            .expect_err("530");
+        assert!(!super::is_transient_ftp_error(&err), "{err}");
     }
 }

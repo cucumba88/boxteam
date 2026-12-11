@@ -1660,6 +1660,7 @@ const messages = {
   "upload.status.done": { es: "Completada", en: "Done" },
   "upload.status.error": { es: "Error", en: "Error" },
   "upload.status.cancelled": { es: "Cancelada", en: "Cancelled" },
+  "upload.status.paused": { es: "Pausada", en: "Paused" },
   "upload.filenamePreview": {
     es: "Vista previa del nombre",
     en: "Filename preview",

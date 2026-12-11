@@ -87,7 +87,7 @@ export interface UploadItem {
   filename: string;
   media_title?: string;
   tmdb_id?: number;
-  status: "queued" | "uploading" | "done" | "error" | "cancelled";
+  status: "queued" | "uploading" | "paused" | "done" | "error" | "cancelled";
   bytes_total: number;
   bytes_done: number;
   error?: string;
@@ -106,6 +106,22 @@ export interface UploadItem {
   /** Maximum number of attempts before the job gives up. */
   max_attempts?: number;
   speed_bps?: number; // computed in hook
+  /** The app quit while this was uploading; the next start resumes from
+   *  whatever the server kept. */
+  interrupted?: boolean;
+  /** Same value for every episode of one show (queue mode keeps them
+   *  together and moves them as a block). Absent for non-episodes. */
+  series_key?: string | null;
+  season?: number | null;
+  episode?: number | null;
+}
+
+/** What `get_uploads` returns: the queue in order and the global pause. */
+export interface UploadsSnapshot {
+  items: UploadItem[];
+  paused: boolean;
+  /** Queue mode (Settings): one at a time, held until started. */
+  queue_mode?: boolean;
 }
 
 export interface AnalysisResult {

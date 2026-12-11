@@ -9,7 +9,6 @@ import {
   Upload,
   type LucideIcon,
 } from "lucide-react";
-import { isTauri } from "../lib/transport";
 
 export type TabId =
   | "all"
@@ -45,9 +44,9 @@ export const TABS: TabDef[] = [
   { id: "watchlist", labelKey: "nav.watchlist", icon: Bookmark },
   { id: "peticiones", labelKey: "nav.peticiones", icon: Inbox },
   { id: "downloads", labelKey: "nav.downloads", icon: Download },
-  ...(isTauri()
-    ? [{ id: "uploads" as const, labelKey: "nav.uploads", icon: Upload }]
-    : []),
+  // Shown when there is something to show (see Library's uploadsTabVisible);
+  // on the web only to admins of a desktop app that serves its web GUI.
+  { id: "uploads", labelKey: "nav.uploads", icon: Upload },
 ];
 
 export const TAB_SLUGS: Record<TabId, string> = {

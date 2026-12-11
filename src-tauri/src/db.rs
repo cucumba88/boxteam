@@ -2373,6 +2373,54 @@ impl Db {
         Ok(())
     }
 
+    /// Whether the whole upload queue is paused (survives restarts).
+    pub fn save_uploads_paused(&self, paused: bool) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO app_config (key, value) VALUES ('uploads_paused', ?1)",
+            params![if paused { "1" } else { "0" }],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Upload queue mode (Settings → Subidas). Off unless turned on.
+    pub fn save_upload_queue_mode(&self, on: bool) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO app_config (key, value) VALUES ('upload_queue_mode', ?1)",
+            params![if on { "1" } else { "0" }],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn load_upload_queue_mode(&self) -> Result<bool, String> {
+        let conn = self.conn.lock().unwrap();
+        let value = conn
+            .query_row(
+                "SELECT value FROM app_config WHERE key = 'upload_queue_mode'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(value.as_deref() == Some("1"))
+    }
+
+    pub fn load_uploads_paused(&self) -> Result<bool, String> {
+        let conn = self.conn.lock().unwrap();
+        let value = conn
+            .query_row(
+                "SELECT value FROM app_config WHERE key = 'uploads_paused'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(value.as_deref() == Some("1"))
+    }
+
     pub fn load_upload_state(&self) -> Result<Vec<crate::uploads::UploadItem>, String> {
         let conn = self.conn.lock().unwrap();
         let json = conn
@@ -3834,6 +3882,23 @@ impl Db {
 
 #[cfg(test)]
 impl Db {
+    /// Fresh in-memory Db with the schema applied.
+    pub(crate) fn in_memory_for_tests() -> Db {
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        Self::apply_migrations(&conn).expect("migrations");
+        Db {
+            conn: Arc::new(Mutex::new(conn)),
+            data_dir: std::env::temp_dir(),
+            is_portable: false,
+        }
+    }
+
+    pub(crate) fn set_config_for_tests(&self, key: &str, value: &str) {
+        self.conn.lock().unwrap()
+            .execute("INSERT OR REPLACE INTO app_config (key, value) VALUES (?1, ?2)", params![key, value])
+            .expect("set config");
+    }
+
     /// File-backed Db at an explicit path with production tuning (WAL, pragmas).
     pub(crate) fn open_at_for_tests(path: &std::path::Path) -> Db {
         let conn = Connection::open(path).expect("open bench db");

@@ -91,6 +91,7 @@ import UploadsTab from "../features/uploads/UploadsTab";
 import PeticionesTab from "../features/peticiones/PeticionesTab";
 import { usePeticionesAccount } from "../features/peticiones/usePeticionesAccount";
 import { useUploads } from "../features/uploads/useUploads";
+import { useAuth } from "../lib/AuthContext";
 import Toaster, { pushToast } from "../components/Toaster";
 import IndexErrorToast from "../components/IndexErrorToast";
 import UpdateToast from "../features/updates/UpdateToast";
@@ -503,23 +504,11 @@ export default function Library({
     deleteDownload,
   } = useDownloads();
   const watchlist = useWatchlist();
-  const {
-    uploads,
-    cancelUpload,
-    retryUpload,
-    retryGroup,
-    retryAllFailed,
-    deleteUpload,
-    clearCompleted: clearCompletedUploads,
-  } = useUploads();
   // null = not checked yet. One probe per app start / FTP settings save; the
   // Uploads tab reuses this result instead of running its own write test
   // (MKD + STOR + RETR + DELE) every time it is opened.
   const [ftpWriteState, setFtpWriteState] = useState<boolean | null>(null);
   const ftpWriteOk = ftpWriteState === true;
-  // Keep the tab while there are uploads to show: a server that is briefly
-  // unreachable at startup must not hide running or failed uploads.
-  const uploadsTabVisible = ftpWriteOk || uploads.length > 0;
   const downloadMap = useMemo(
     () => new Map(downloads.map((d) => [d.ftp_path, d])),
     [downloads],
@@ -532,6 +521,35 @@ export default function Library({
   const [activeTab, setActiveTab] = useState<TabId>(() =>
     tabFromPathname(initialPrefsRef.current),
   );
+  // Uploads live in the desktop app. Its web GUI shows the queue to admins
+  // so it can be steered from a phone; other web users never poll it.
+  const { user: webUser } = useAuth();
+  const canSeeUploads = isTauri() || (!!webUser && webUser.role === "admin");
+  const {
+    uploads,
+    paused: uploadsPaused,
+    queueMode: uploadQueueMode,
+    setQueueMode: setUploadQueueMode,
+    ready: uploadsReady,
+    cancelUpload,
+    retryUpload,
+    retryGroup,
+    retryAllFailed,
+    pauseUpload,
+    resumeUpload,
+    pauseAll: pauseAllUploads,
+    resumeAll: resumeAllUploads,
+    reorderUploads,
+    deleteUpload,
+    clearCompleted: clearCompletedUploads,
+  } = useUploads({ enabled: canSeeUploads, watching: activeTab === "uploads" });
+  // Keep the tab while there are uploads to show: a server that is briefly
+  // unreachable at startup must not hide running or failed uploads. On the
+  // web it only appears in queue mode, when the desktop app hosting it has
+  // uploads (without queue mode the web has no uploads, as before).
+  const uploadsTabVisible = isTauri()
+    ? ftpWriteState === true || uploads.length > 0
+    : canSeeUploads && uploadQueueMode && uploads.length > 0;
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const isMobile = useIsMobile();
@@ -771,10 +789,14 @@ export default function Library({
   }, []);
 
   useEffect(() => {
-    if (activeTab === "uploads" && ftpWriteState !== null && !uploadsTabVisible) {
-      switchTab("all");
-    }
-  }, [ftpWriteState, uploadsTabVisible, activeTab]);
+    if (activeTab !== "uploads") return;
+    // Desktop: once the write probe answered. Web: only users who may not
+    // see the queue (an admin keeps the page, e.g. after clearing it).
+    const hide = isTauri()
+      ? ftpWriteState !== null && !uploadsTabVisible
+      : !!webUser && (!canSeeUploads || (uploadsReady && !uploadQueueMode));
+    if (hide) switchTab("all");
+  }, [ftpWriteState, uploadsTabVisible, activeTab, webUser, canSeeUploads, uploadsReady, uploadQueueMode]);
 
   // Sync activeTab with browser back/forward in web mode.
   useEffect(() => {
@@ -2932,6 +2954,8 @@ export default function Library({
               language={language}
               canUpload={uploadsTabVisible}
               focusSection={settingsFocus}
+              uploadQueueMode={uploadQueueMode}
+              onUploadQueueModeChange={canSeeUploads ? (on) => void setUploadQueueMode(on) : undefined}
               onClose={() => setShowSettings(false)}
               onLibraryReset={() => {
                 resetItems();
@@ -3711,6 +3735,13 @@ export default function Library({
                 onRetryAllFailed={retryAllFailed}
                 onDelete={deleteUpload}
                 onClearCompleted={clearCompletedUploads}
+                queueMode={uploadQueueMode}
+                queuePaused={uploadsPaused}
+                onPause={pauseUpload}
+                onResume={resumeUpload}
+                onPauseAll={pauseAllUploads}
+                onResumeAll={resumeAllUploads}
+                onReorder={reorderUploads}
                 onOpenTelegramSettings={() => {
                   setSettingsFocus("telegram");
                   setShowSettings(true);

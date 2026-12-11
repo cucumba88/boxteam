@@ -110,6 +110,30 @@ pub struct SetConcurrencyRequest {
     pub max: usize,
 }
 
+// ── Uploads ──────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct ReorderUploadsRequest {
+    pub ids: Vec<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UploadQueueModeRequest {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteUploadQuery {
+    /// `false` only drops the entry; default `true` also deletes a finished
+    /// upload from the FTP server (same as the desktop command).
+    pub delete_remote: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RetryGroupUploadsRequest {
+    pub group_id: String,
+}
+
 // ── Indexing ─────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Serialize)]

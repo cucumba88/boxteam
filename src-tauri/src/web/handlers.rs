@@ -845,6 +845,149 @@ pub async fn set_concurrency_handler(
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
+// ── Uploads ───────────────────────────────────────────────────────────────────
+//
+// The upload queue lives in the desktop app (uploads read local files), so
+// these only exist to watch and steer it from the web GUI the desktop app
+// serves — e.g. from a phone. Admin only: items carry local paths.
+
+fn upload_queue(state: &AppState) -> crate::uploads::SharedUploadQueue {
+    state.app_handle.state::<crate::uploads::SharedUploadQueue>().inner().clone()
+}
+
+fn upload_events(state: &AppState) -> crate::commands::UploadEvents {
+    crate::commands::upload_events(&state.app_handle)
+}
+
+fn ok() -> Json<Value> {
+    Json(serde_json::json!({"ok": true}))
+}
+
+pub async fn get_uploads_handler(
+    AdminUser(_u): AdminUser,
+    State(state): State<AppState>,
+) -> Json<crate::uploads::UploadsSnapshot> {
+    Json(crate::commands::uploads_snapshot(&upload_queue(&state)))
+}
+
+pub async fn cancel_upload_handler(
+    AdminUser(_u): AdminUser,
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_cancel(&state.db, &upload_queue(&state), &upload_events(&state), id);
+    Ok(ok())
+}
+
+pub async fn pause_upload_handler(
+    AdminUser(_u): AdminUser,
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_pause(&state.db, &upload_queue(&state), id).map_err(ApiError::bad_request)?;
+    Ok(ok())
+}
+
+pub async fn resume_upload_handler(
+    AdminUser(_u): AdminUser,
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_resume(&state.db, &upload_queue(&state), &upload_events(&state), id)
+        .map_err(ApiError::bad_request)?;
+    Ok(ok())
+}
+
+pub async fn pause_all_uploads_handler(
+    AdminUser(_u): AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_pause_all(&state.db, &upload_queue(&state));
+    Ok(ok())
+}
+
+pub async fn resume_all_uploads_handler(
+    AdminUser(_u): AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_resume_all(&state.db, &upload_queue(&state), &upload_events(&state));
+    Ok(ok())
+}
+
+pub async fn set_upload_queue_mode_handler(
+    AdminUser(_u): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<UploadQueueModeRequest>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_set_queue_mode(&state.db, &upload_queue(&state), &upload_events(&state), body.enabled)
+        .map_err(ApiError::internal)?;
+    Ok(ok())
+}
+
+pub async fn reorder_uploads_handler(
+    AdminUser(_u): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<ReorderUploadsRequest>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_reorder(&state.db, &upload_queue(&state), &upload_events(&state), &body.ids)
+        .map_err(ApiError::bad_request)?;
+    Ok(ok())
+}
+
+pub async fn retry_upload_handler(
+    AdminUser(_u): AdminUser,
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+) -> ApiResult<Json<u32>> {
+    let n = crate::commands::uploads_retry_where(&state.db, &upload_queue(&state), &upload_events(&state), |i| {
+        i.id == id
+    });
+    if n == 0 {
+        return Err(ApiError::bad_request("Esta subida no se puede reintentar"));
+    }
+    Ok(Json(n))
+}
+
+pub async fn retry_group_uploads_handler(
+    AdminUser(_u): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<RetryGroupUploadsRequest>,
+) -> ApiResult<Json<u32>> {
+    Ok(Json(crate::commands::uploads_retry_where(&state.db, &upload_queue(&state), &upload_events(&state), |i| {
+        i.group_id.as_deref() == Some(body.group_id.as_str())
+            && matches!(i.status, crate::uploads::UploadStatus::Error | crate::uploads::UploadStatus::Cancelled)
+    })))
+}
+
+pub async fn retry_all_failed_uploads_handler(
+    AdminUser(_u): AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<u32>> {
+    Ok(Json(crate::commands::uploads_retry_where(&state.db, &upload_queue(&state), &upload_events(&state), |i| {
+        matches!(i.status, crate::uploads::UploadStatus::Error)
+    })))
+}
+
+pub async fn delete_upload_handler(
+    AdminUser(_u): AdminUser,
+    Path(id): Path<u64>,
+    axum::extract::Query(q): axum::extract::Query<DeleteUploadQuery>,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_delete(&state.db, &upload_queue(&state), id, q.delete_remote.unwrap_or(true))
+        .await
+        .map_err(ApiError::from)?;
+    Ok(ok())
+}
+
+pub async fn clear_completed_uploads_handler(
+    AdminUser(_u): AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_clear_completed(&state.db, &upload_queue(&state));
+    Ok(ok())
+}
+
 // ── Indexing ──────────────────────────────────────────────────────────────────
 
 pub async fn start_indexing_handler(
