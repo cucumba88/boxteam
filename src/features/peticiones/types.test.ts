@@ -51,3 +51,13 @@ describe("peticiones auto-download", () => {
     }
   });
 });
+
+describe("peticiones auto-download profile", () => {
+  it("keeps the remembered profile only while it exists", async () => {
+    const { pickProfile } = await import("./autodl");
+    expect(pickProfile([1, 2, 3], 2)).toBe(2);
+    expect(pickProfile([1, 3], 2)).toBe(1);
+    expect(pickProfile([4], null)).toBe(4);
+    expect(pickProfile([], 2)).toBeNull();
+  });
+});

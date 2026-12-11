@@ -232,7 +232,7 @@ export const WEB_ROUTES: Record<
   set_peticion_autodl: (a) => [
     "PUT",
     `/peticiones/${a.id}/autodl`,
-    { media_type: a.mediaType, tmdb_id: a.tmdbId, season: a.season ?? null, title: a.title, enabled: a.enabled },
+    { media_type: a.mediaType, tmdb_id: a.tmdbId, season: a.season ?? null, title: a.title, enabled: a.enabled, profile_id: a.profileId ?? null },
   ],
   // Announcement channel (Settings → Avisos → Canal de anuncios)
   check_telegram_setup: (a) => [

@@ -342,6 +342,9 @@ pub struct PeticionAutodlRequest {
     #[serde(default)]
     pub title: String,
     pub enabled: bool,
+    /// Quality profile; missing or unknown = the first profile.
+    #[serde(default)]
+    pub profile_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]

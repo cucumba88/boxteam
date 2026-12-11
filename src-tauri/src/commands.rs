@@ -5807,12 +5807,12 @@ pub async fn set_peticion_status(
     crate::peticiones::set_status(&state, 0, id, &status, reason).await.map_err(String::from)
 }
 
-/// Ids of the requests marked to download by themselves.
+/// Requests marked to download by themselves, with their quality profile.
 #[tauri::command]
 pub async fn list_peticion_autodl(
     state: tauri::State<'_, crate::db::Db>,
-) -> Result<Vec<i64>, String> {
-    state.peticion_autodl_ids()
+) -> Result<Vec<crate::db::PeticionAutodl>, String> {
+    state.peticion_autodl_list()
 }
 
 /// Marks or unmarks a request to download by itself once it is on the FTP.
@@ -5828,6 +5828,7 @@ pub async fn set_peticion_autodl(
     season: Option<i64>,
     title: String,
     enabled: bool,
+    profile_id: Option<i64>,
 ) -> Result<(), String> {
     let window = app.get_webview_window("main")
         .filter(|w| w.is_visible().ok().unwrap_or(false));
@@ -5841,6 +5842,7 @@ pub async fn set_peticion_autodl(
         season,
         &title,
         enabled,
+        profile_id,
     )
 }
 
@@ -5856,6 +5858,7 @@ pub fn apply_peticion_autodl(
     season: Option<i64>,
     title: &str,
     enabled: bool,
+    profile_id: Option<i64>,
 ) -> Result<(), String> {
     if media_type != "movie" && media_type != "tv" {
         return Err("Tipo de petición no válido".to_string());
@@ -5865,12 +5868,12 @@ pub fn apply_peticion_autodl(
     }
     let title: String = title.trim().chars().take(300).collect();
     let season = if media_type == "tv" { season } else { None };
-    // Same default as a new watchlist entry: the first quality profile.
-    let profile_id = db
-        .get_quality_profiles()
-        .ok()
-        .and_then(|ps| ps.into_iter().next())
-        .map(|p| p.id)
+    // The chosen quality profile when it still exists; otherwise the same
+    // default as a new watchlist entry, the first profile.
+    let profiles = db.get_quality_profiles().unwrap_or_default();
+    let profile_id = profile_id
+        .filter(|id| profiles.iter().any(|p| p.id == *id))
+        .or_else(|| profiles.first().map(|p| p.id))
         .unwrap_or(1);
     db.set_peticion_autodl(id, tmdb_id, media_type, season, &title, profile_id, enabled)?;
     if enabled {

@@ -1914,9 +1914,9 @@ pub async fn set_peticion_note_handler(
 pub async fn list_peticion_autodl_handler(
     AuthUser(_u): AuthUser,
     State(state): State<AppState>,
-) -> ApiResult<Json<Vec<i64>>> {
+) -> ApiResult<Json<Vec<crate::db::PeticionAutodl>>> {
     // Shared like the watchlist: downloads land on this install's disk.
-    state.db.peticion_autodl_ids().map(Json).map_err(ApiError::from)
+    state.db.peticion_autodl_list().map(Json).map_err(ApiError::from)
 }
 
 /// PUT /peticiones/{id}/autodl — marks or unmarks a request to download by
@@ -1939,6 +1939,7 @@ pub async fn set_peticion_autodl_handler(
         body.season,
         &body.title,
         body.enabled,
+        body.profile_id,
     )
     .map_err(ApiError::bad_request)?;
     Ok(Json(serde_json::json!({ "ok": true })))
