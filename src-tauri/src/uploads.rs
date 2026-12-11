@@ -73,6 +73,36 @@ pub struct UploadItem {
     /// prefix of this file the server kept (see `ftp::upload_file`).
     #[serde(default)]
     pub interrupted: bool,
+    /// Episodes of the same show share this key (see `series_key`). In
+    /// queue mode they stay together in the queue, sorted by season and
+    /// episode, and move as one block. `None` for anything that isn't an
+    /// episode.
+    #[serde(default)]
+    pub series_key: Option<String>,
+    /// Season and episode parsed from the name, used to sort a show's block.
+    #[serde(default)]
+    pub season: Option<u8>,
+    #[serde(default)]
+    pub episode: Option<u8>,
+}
+
+/// Which show an upload belongs to, when it is an episode: the TMDB id when
+/// the upload was matched as a series, otherwise the title parsed from the
+/// name. Also returns the parsed season and episode.
+pub fn series_info(item: &UploadItem) -> (Option<String>, Option<u8>, Option<u8>) {
+    let parsed = crate::parser::parse_media_path(&item.ftp_dest_path, &item.filename);
+    let is_tv = item.media_type.as_deref() == Some("tv");
+    if parsed.episode.is_none() && !is_tv {
+        return (None, None, None);
+    }
+    let key = match item.tmdb_id {
+        Some(id) if is_tv || parsed.episode.is_some() => Some(format!("tmdb:{id}")),
+        _ => {
+            let title = item.media_title.as_deref().unwrap_or(&parsed.title).trim().to_lowercase();
+            (!title.is_empty()).then(|| format!("title:{title}"))
+        }
+    };
+    (key, parsed.season, parsed.episode)
 }
 
 /// What a running job's stop flag asks it to do. The job polls the flag
@@ -98,6 +128,11 @@ pub struct UploadQueue {
     pub max_concurrent: usize,
     /// Whole queue paused: nothing new starts until `resume_all`.
     pub paused: bool,
+    /// Queue mode (Settings, off by default). On: one upload at a time,
+    /// uploads added to an idle queue wait until the queue is started, and a
+    /// show's episodes stay together in season/episode order. Off: uploads
+    /// start as they arrive, `max_concurrent` at once, as before.
+    pub queue_mode: bool,
     /// One flag per item that has been started at least once in this run.
     pub stop_flags: std::collections::HashMap<u64, StopFlag>,
     /// In-memory set of `group_id`s that have already received their
@@ -126,6 +161,7 @@ impl UploadQueue {
             next_id: 1,
             max_concurrent: max_concurrent.max(1),
             paused: false,
+            queue_mode: false,
             stop_flags: std::collections::HashMap::new(),
             notified_groups: std::collections::HashSet::new(),
         }
@@ -194,8 +230,90 @@ impl UploadQueue {
             video_encoder: None,
             bit_depth: None,
             interrupted: false,
+            series_key: None,
+            season: None,
+            episode: None,
         });
         id
+    }
+
+    /// Set the TMDB namespace of a newly added upload and work out its show,
+    /// then, in queue mode, hold an idle queue and keep the show's episodes
+    /// together. Called right after `add` once the caller filled the item.
+    pub fn place_new(&mut self, id: u64) {
+        let idle = !self.items.iter().any(|i| {
+            i.id != id && matches!(i.status, UploadStatus::Queued | UploadStatus::Uploading)
+        });
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+            let (key, season, episode) = series_info(item);
+            item.series_key = key;
+            item.season = season;
+            item.episode = episode;
+        }
+        if self.queue_mode {
+            if idle {
+                self.paused = true;
+            }
+            self.arrange_series();
+        }
+    }
+
+    /// How many uploads may run at once.
+    fn limit(&self) -> usize {
+        if self.queue_mode { 1 } else { self.max_concurrent }
+    }
+
+    /// Turn queue mode on or off. On: the queue is held (nothing new starts;
+    /// a running upload finishes) until `resume_all`. Off: back to the plain
+    /// behaviour, so nothing stays paused.
+    pub fn set_queue_mode(&mut self, on: bool) {
+        if on == self.queue_mode {
+            return;
+        }
+        self.queue_mode = on;
+        if on {
+            self.paused = true;
+            self.arrange_series();
+        } else {
+            self.resume_all();
+        }
+    }
+
+    /// Queue mode: gather each show's unfinished episodes where its first one
+    /// is, sorted by season and episode (a running one stays first). Other
+    /// uploads keep their order. Finished items keep their slots.
+    pub fn arrange_series(&mut self) {
+        let slots: Vec<usize> = self.items.iter()
+            .enumerate()
+            .filter(|(_, i)| !is_finished(&i.status))
+            .map(|(n, _)| n)
+            .collect();
+        let pending: Vec<UploadItem> = slots.iter().map(|&n| self.items[n].clone()).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut ordered: Vec<UploadItem> = Vec::with_capacity(pending.len());
+        for item in &pending {
+            match &item.series_key {
+                None => ordered.push(item.clone()),
+                Some(key) => {
+                    if !seen.insert(key.clone()) {
+                        continue;
+                    }
+                    let mut block: Vec<UploadItem> = pending.iter()
+                        .filter(|i| i.series_key.as_ref() == Some(key))
+                        .cloned()
+                        .collect();
+                    block.sort_by(|a, b| {
+                        let running = |i: &UploadItem| i.status != UploadStatus::Uploading;
+                        (running(a), a.season.unwrap_or(u8::MAX), a.episode.unwrap_or(u8::MAX), &a.filename)
+                            .cmp(&(running(b), b.season.unwrap_or(u8::MAX), b.episode.unwrap_or(u8::MAX), &b.filename))
+                    });
+                    ordered.extend(block);
+                }
+            }
+        }
+        for (slot, item) in slots.into_iter().zip(ordered) {
+            self.items[slot] = item;
+        }
     }
 
     /// Uploads running right now.
@@ -208,7 +326,7 @@ impl UploadQueue {
     /// call cleared `interrupted`) with a fresh stop flag, or `None` when the
     /// queue is paused, full or has nothing waiting.
     pub fn claim_next(&mut self) -> Option<(UploadItem, StopFlag)> {
-        if self.paused || self.active_count() >= self.max_concurrent {
+        if self.paused || self.active_count() >= self.limit() {
             return None;
         }
         let item = self.items.iter_mut().find(|i| i.status == UploadStatus::Queued)?;
@@ -254,6 +372,9 @@ impl UploadQueue {
             item.max_attempts = default_max_attempts();
         }
         self.items.push(item.clone());
+        if self.queue_mode {
+            self.arrange_series();
+        }
         Ok(item)
     }
 
@@ -345,6 +466,9 @@ impl UploadQueue {
             .collect();
         for (slot, item) in slots.into_iter().zip(moved.drain(..)) {
             self.items[slot] = item;
+        }
+        if self.queue_mode {
+            self.arrange_series();
         }
         Ok(())
     }
@@ -451,9 +575,18 @@ impl UploadQueue {
             if item.id >= self.next_id {
                 self.next_id = item.id + 1;
             }
+            if item.series_key.is_none() && !is_finished(&item.status) {
+                let (key, season, episode) = series_info(item);
+                item.series_key = key;
+                item.season = season;
+                item.episode = episode;
+            }
         }
         self.items = items;
         self.paused = paused;
+        if self.queue_mode {
+            self.arrange_series();
+        }
     }
 
     /// Sum of `bytes_total` for all items in a group.
@@ -483,11 +616,12 @@ impl UploadQueue {
 pub struct UploadsSnapshot {
     pub items: Vec<UploadItem>,
     pub paused: bool,
+    pub queue_mode: bool,
 }
 
 impl UploadQueue {
     pub fn snapshot(&self) -> UploadsSnapshot {
-        UploadsSnapshot { items: self.items.clone(), paused: self.paused }
+        UploadsSnapshot { items: self.items.clone(), paused: self.paused, queue_mode: self.queue_mode }
     }
 }
 
@@ -961,5 +1095,163 @@ mod tests {
         let v = serde_json::to_value(&snap).unwrap();
         assert_eq!(v["paused"], false);
         assert!(v["items"].as_array().unwrap().is_empty());
+    }
+
+    // ── Queue mode ──────────────────────────────────────────────────────────
+
+    /// What `queue_upload` does: add, then place.
+    fn queued(q: &mut UploadQueue, name: &str) -> u64 {
+        let id = add(q, name, 100, None);
+        q.place_new(id);
+        id
+    }
+
+    fn names(q: &UploadQueue) -> Vec<String> {
+        q.items.iter().map(|i| i.filename.clone()).collect()
+    }
+
+    #[test]
+    fn queue_mode_off_keeps_the_old_behaviour() {
+        let mut q = UploadQueue::new(2);
+        let a = queued(&mut q, "Show.S01E02.1080p.mkv");
+        let b = queued(&mut q, "Movie.2020.1080p.mkv");
+        let c = queued(&mut q, "Show.S01E01.1080p.mkv");
+        assert!(!q.paused, "an idle queue isn't held without queue mode");
+        assert_eq!(order(&q), vec![a, b, c], "arrival order, no grouping");
+        assert_eq!(claimed_ids(&mut q), vec![a, b], "max_concurrent at once");
+    }
+
+    #[test]
+    fn queue_mode_holds_new_uploads_until_started_then_runs_one_at_a_time() {
+        let mut q = UploadQueue::new(3);
+        q.set_queue_mode(true);
+        let a = queued(&mut q, "One.2020.mkv");
+        let b = queued(&mut q, "Two.2021.mkv");
+        assert!(q.paused);
+        assert!(claimed_ids(&mut q).is_empty(), "nothing starts before «Iniciar cola»");
+        q.resume_all();
+        assert_eq!(claimed_ids(&mut q), vec![a], "one at a time");
+        // Added while the queue runs: joins it without holding it.
+        let c = queued(&mut q, "Three.2022.mkv");
+        assert!(!q.paused);
+        q.mark_done(a);
+        assert_eq!(claimed_ids(&mut q), vec![b]);
+        q.mark_done(b);
+        assert_eq!(claimed_ids(&mut q), vec![c]);
+        q.mark_done(c);
+        // The queue emptied: the next batch waits again.
+        queued(&mut q, "Four.2023.mkv");
+        assert!(q.paused);
+        assert!(claimed_ids(&mut q).is_empty());
+    }
+
+    #[test]
+    fn queue_mode_keeps_a_shows_episodes_together_in_episode_order() {
+        let mut q = UploadQueue::new(1);
+        q.set_queue_mode(true);
+        queued(&mut q, "Show.S01E03.1080p.mkv");
+        queued(&mut q, "Movie.2020.1080p.mkv");
+        queued(&mut q, "Show.S01E01.1080p.mkv");
+        queued(&mut q, "Other.S01E02.1080p.mkv");
+        queued(&mut q, "Show.S02E01.1080p.mkv");
+        queued(&mut q, "Show.S01E02.1080p.mkv");
+        queued(&mut q, "Other.S01E01.1080p.mkv");
+        assert_eq!(names(&q), vec![
+            "Show.S01E01.1080p.mkv",
+            "Show.S01E02.1080p.mkv",
+            "Show.S01E03.1080p.mkv",
+            "Show.S02E01.1080p.mkv",
+            "Movie.2020.1080p.mkv",
+            "Other.S01E01.1080p.mkv",
+            "Other.S01E02.1080p.mkv",
+        ]);
+    }
+
+    #[test]
+    fn queue_mode_moves_a_show_as_one_block() {
+        let mut q = UploadQueue::new(1);
+        q.set_queue_mode(true);
+        let m = queued(&mut q, "Movie.2020.mkv");
+        let e1 = queued(&mut q, "Show.S01E01.mkv");
+        let e2 = queued(&mut q, "Show.S01E02.mkv");
+        // The block to the front.
+        q.reorder(&[e1, e2, m]).unwrap();
+        assert_eq!(order(&q), vec![e1, e2, m]);
+        // An order that splits the block (or swaps episodes) is put back together.
+        q.reorder(&[e2, m, e1]).unwrap();
+        assert_eq!(order(&q), vec![e1, e2, m]);
+    }
+
+    #[test]
+    fn a_running_episode_stays_first_in_its_block() {
+        let mut q = UploadQueue::new(1);
+        q.set_queue_mode(true);
+        let e2 = queued(&mut q, "Show.S01E02.mkv");
+        q.resume_all();
+        assert_eq!(claimed_ids(&mut q), vec![e2]);
+        let e1 = queued(&mut q, "Show.S01E01.mkv");
+        assert_eq!(order(&q), vec![e2, e1], "the running one isn't moved behind");
+    }
+
+    #[test]
+    fn same_show_by_tmdb_id_even_with_different_titles() {
+        let mut q = UploadQueue::new(1);
+        let a = add(&mut q, "La.Serie.S01E02.mkv", 1, None);
+        let b = add(&mut q, "The.Show.S01E01.mkv", 1, None);
+        for id in [a, b] {
+            let it = q.items.iter_mut().find(|i| i.id == id).unwrap();
+            it.tmdb_id = Some(42);
+            it.media_type = Some("tv".into());
+        }
+        q.place_new(a);
+        q.place_new(b);
+        assert_eq!(item(&q, a).series_key.as_deref(), Some("tmdb:42"));
+        assert_eq!(item(&q, b).series_key.as_deref(), Some("tmdb:42"));
+        assert_eq!(item(&q, a).episode, Some(2));
+        let movie = queued(&mut q, "Movie.2020.mkv");
+        assert_eq!(item(&q, movie).series_key, None);
+        q.set_queue_mode(true);
+        assert_eq!(order(&q), vec![b, a, movie]);
+    }
+
+    #[test]
+    fn turning_queue_mode_on_holds_new_starts_and_off_resumes_everything() {
+        let mut q = UploadQueue::new(2);
+        let a = queued(&mut q, "One.mkv");
+        let b = queued(&mut q, "Two.mkv");
+        let c = queued(&mut q, "Three.mkv");
+        assert_eq!(claimed_ids(&mut q), vec![a, b]);
+        q.set_queue_mode(true);
+        assert!(q.paused);
+        assert_eq!(flag(&q, a), STOP_NONE, "running uploads finish");
+        q.mark_done(a);
+        assert!(claimed_ids(&mut q).is_empty(), "c waits for the start");
+        q.pause(c).unwrap();
+        q.set_queue_mode(false);
+        assert!(!q.paused);
+        assert_eq!(status(&q, c), UploadStatus::Queued, "nothing stays paused without queue mode");
+        assert_eq!(claimed_ids(&mut q), vec![c]);
+    }
+
+    #[test]
+    fn restore_works_out_the_show_of_older_saved_items() {
+        let mut old = UploadQueue::new(1);
+        let e2 = add(&mut old, "Show.S01E02.mkv", 1, None);
+        let m = add(&mut old, "Movie.2020.mkv", 1, None);
+        let e1 = add(&mut old, "Show.S01E01.mkv", 1, None);
+        let saved = old.items.clone();
+        assert!(saved.iter().all(|i| i.series_key.is_none()));
+        let mut q = UploadQueue::new(1);
+        q.queue_mode = true;
+        q.restore(saved, true);
+        assert_eq!(order(&q), vec![e1, e2, m]);
+    }
+
+    #[test]
+    fn snapshot_reports_queue_mode() {
+        let mut q = UploadQueue::new(1);
+        assert!(!q.snapshot().queue_mode);
+        q.set_queue_mode(true);
+        assert!(q.snapshot().queue_mode);
     }
 }

@@ -2384,6 +2384,30 @@ impl Db {
         Ok(())
     }
 
+    /// Upload queue mode (Settings → Subidas). Off unless turned on.
+    pub fn save_upload_queue_mode(&self, on: bool) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO app_config (key, value) VALUES ('upload_queue_mode', ?1)",
+            params![if on { "1" } else { "0" }],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn load_upload_queue_mode(&self) -> Result<bool, String> {
+        let conn = self.conn.lock().unwrap();
+        let value = conn
+            .query_row(
+                "SELECT value FROM app_config WHERE key = 'upload_queue_mode'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(value.as_deref() == Some("1"))
+    }
+
     pub fn load_uploads_paused(&self) -> Result<bool, String> {
         let conn = self.conn.lock().unwrap();
         let value = conn

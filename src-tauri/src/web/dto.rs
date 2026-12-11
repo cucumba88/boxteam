@@ -118,6 +118,11 @@ pub struct ReorderUploadsRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct UploadQueueModeRequest {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct DeleteUploadQuery {
     /// `false` only drops the entry; default `true` also deletes a finished
     /// upload from the FTP server (same as the desktop command).

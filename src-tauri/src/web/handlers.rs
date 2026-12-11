@@ -914,6 +914,16 @@ pub async fn resume_all_uploads_handler(
     Ok(ok())
 }
 
+pub async fn set_upload_queue_mode_handler(
+    AdminUser(_u): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<UploadQueueModeRequest>,
+) -> ApiResult<Json<Value>> {
+    crate::commands::uploads_set_queue_mode(&state.db, &upload_queue(&state), &upload_events(&state), body.enabled)
+        .map_err(ApiError::internal)?;
+    Ok(ok())
+}
+
 pub async fn reorder_uploads_handler(
     AdminUser(_u): AdminUser,
     State(state): State<AppState>,

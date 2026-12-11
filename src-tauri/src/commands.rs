@@ -111,6 +111,8 @@ pub fn restore_upload_queue(
 ) {
     let restored = db.load_upload_state().unwrap_or_default();
     let paused = db.load_uploads_paused().unwrap_or(false);
+    let queue_mode = db.load_upload_queue_mode().unwrap_or(false);
+    queue_state.lock().unwrap().queue_mode = queue_mode;
     if restored.is_empty() && !paused {
         return;
     }
@@ -5175,7 +5177,8 @@ pub async fn queue_upload(
             .map(|e| e.trim().to_ascii_lowercase())
             .filter(|e| !e.is_empty());
         item.bit_depth = bit_depth.filter(|&b| (8..=16).contains(&b));
-        item.clone()
+        q.place_new(id);
+        q.items.iter().find(|i| i.id == id).cloned().ok_or("Upload not found")?
     };
     let events = upload_events(&app);
     events("upload:added", serde_json::to_value(&item).unwrap_or_default());
@@ -5255,6 +5258,20 @@ pub fn uploads_resume_all(
     queue.lock().unwrap().resume_all();
     persist_upload_state(db, queue);
     pump_uploads(db, queue, events);
+}
+
+/// Turn queue mode on or off and remember it.
+pub fn uploads_set_queue_mode(
+    db: &crate::db::Db,
+    queue: &crate::uploads::SharedUploadQueue,
+    events: &UploadEvents,
+    on: bool,
+) -> Result<(), String> {
+    db.save_upload_queue_mode(on)?;
+    queue.lock().unwrap().set_queue_mode(on);
+    persist_upload_state(db, queue);
+    pump_uploads(db, queue, events);
+    Ok(())
 }
 
 pub fn uploads_reorder(
@@ -5399,6 +5416,16 @@ pub async fn resume_all_uploads(
 ) -> Result<(), String> {
     uploads_resume_all(db.inner(), upload_queue.inner(), &upload_events(&app));
     Ok(())
+}
+
+#[tauri::command]
+pub async fn set_upload_queue_mode(
+    enabled: bool,
+    upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
+    db: tauri::State<'_, crate::db::Db>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    uploads_set_queue_mode(db.inner(), upload_queue.inner(), &upload_events(&app), enabled)
 }
 
 #[tauri::command]
@@ -6443,6 +6470,13 @@ mod upload_queue_tests {
             persist_upload_state(&self.db, &self.queue);
             id
         }
+        /// Like `queue_upload`: add, then place (queue mode rules).
+        fn add_placed(&self, name: &str, data: &[u8]) -> u64 {
+            let id = self.add(name, data);
+            self.queue.lock().unwrap().place_new(id);
+            persist_upload_state(&self.db, &self.queue);
+            id
+        }
         fn pump(&self) {
             pump_uploads(&self.db, &self.queue, &self.events);
         }
@@ -6664,5 +6698,45 @@ mod upload_queue_tests {
         uploads_delete(&r.db, &r.queue, a, false).await.unwrap();
         assert!(r.remote("a.mkv").is_none());
         assert!(r.queue.lock().unwrap().items.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queue_mode_waits_for_start_then_uploads_one_by_one_in_episode_order() {
+        let r = rig("queuemode", slow(), 3).await;
+        uploads_set_queue_mode(&r.db, &r.queue, &r.events, true).unwrap();
+        let e3 = r.add_placed("Show.S01E03.mkv", &content(MB, 3));
+        let m = r.add_placed("Movie.2020.mkv", &content(MB, 9));
+        let e1 = r.add_placed("Show.S01E01.mkv", &content(MB, 1));
+        let e2 = r.add_placed("Show.S01E02.mkv", &content(MB, 2));
+        r.pump();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(r.ftp.started().is_empty(), "nothing starts before «Iniciar cola»");
+        let ids = [e1, e2, e3, m];
+        uploads_resume_all(&r.db, &r.queue, &r.events);
+        let mut most = 0;
+        while !ids.iter().all(|&id| r.status(id) == UploadStatus::Done) {
+            most = most.max(r.ftp.receiving());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(most, 1, "one upload at a time even with 3 slots");
+        assert_eq!(r.started(), vec!["Show.S01E01.mkv", "Show.S01E02.mkv", "Show.S01E03.mkv", "Movie.2020.mkv"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn queue_mode_and_its_hold_survive_a_restart() {
+        let r = rig("queuemoderestart", Behaviour::default(), 2).await;
+        uploads_set_queue_mode(&r.db, &r.queue, &r.events, true).unwrap();
+        let a = r.add_placed("a.mkv", &content(MB, 1));
+        let queue: SharedUploadQueue = Arc::new(Mutex::new(UploadQueue::new(2)));
+        restore_upload_queue(r.db.clone(), queue.clone());
+        let r2 = Rig { queue, ..r };
+        assert!(r2.queue.lock().unwrap().queue_mode);
+        r2.pump();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(r2.ftp.started().is_empty());
+        // Turning it off lets everything go, as before.
+        uploads_set_queue_mode(&r2.db, &r2.queue, &r2.events, false).unwrap();
+        r2.wait("done", |r| r.status(a) == UploadStatus::Done).await;
+        assert!(!r2.db.load_upload_queue_mode().unwrap());
     }
 }

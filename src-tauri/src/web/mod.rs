@@ -156,6 +156,7 @@ fn build_router(state: AppState) -> Router {
         .route("/downloads/{id}/retry",    post(handlers::retry_download_handler))
         .route("/uploads",                 get(handlers::get_uploads_handler))
         .route("/uploads/order",           put(handlers::reorder_uploads_handler))
+        .route("/uploads/queue-mode",      put(handlers::set_upload_queue_mode_handler))
         .route("/uploads/pause-all",       post(handlers::pause_all_uploads_handler))
         .route("/uploads/resume-all",      post(handlers::resume_all_uploads_handler))
         .route("/uploads/retry-failed",    post(handlers::retry_all_failed_uploads_handler))

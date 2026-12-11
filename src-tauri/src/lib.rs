@@ -225,6 +225,7 @@ pub fn run() {
             commands::pause_all_uploads,
             commands::resume_all_uploads,
             commands::reorder_uploads,
+            commands::set_upload_queue_mode,
             commands::retry_upload,
             commands::retry_group_uploads,
             commands::retry_all_failed_uploads,
