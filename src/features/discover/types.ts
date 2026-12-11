@@ -1,4 +1,6 @@
 export type DiscoverMediaType = "movie" | "tv";
+/** The Todo / Películas / Series switch. */
+export type DiscoverMediaFilter = "all" | DiscoverMediaType;
 
 /** One title of a Descubrir row, as `get_discover` returns it. */
 export interface DiscoverItem {
@@ -8,25 +10,29 @@ export interface DiscoverItem {
   original_title?: string | null;
   /** Release date (movie) or first air date (series), `YYYY-MM-DD`. */
   release_date?: string | null;
+  /** The date the row is about: release, or the episode's air date. */
+  event_date?: string | null;
   poster_path?: string | null;
   backdrop_path?: string | null;
   vote_average?: number | null;
   overview?: string | null;
+  popularity?: number;
+  /** Subscription platforms in Spain (TMDB provider ids). */
+  providers?: number[];
+  /** Series: the episode the row is about (last aired / next to air). */
+  season?: number | null;
+  episode?: number | null;
+  /** Series premiering (S01E01) in the upcoming row. */
+  new_series?: boolean;
 }
 
-export type DiscoverKind =
-  | "trending_day"
-  | "trending_week"
-  | "upcoming"
-  | "popular"
-  | "top_rated"
-  | "provider";
+export type DiscoverKind = "recent" | "trending" | "upcoming" | "top_rated";
 
 /** What one row asks the backend for. */
 export interface DiscoverQuery {
   kind: DiscoverKind;
-  mediaType: DiscoverMediaType;
-  provider?: number;
+  mediaType: DiscoverMediaFilter;
+  provider?: number | null;
 }
 
 /** Where a title stands for this user. */
@@ -41,12 +47,6 @@ export interface DiscoverStatus {
   watchlistId: number | null;
 }
 
-/** Streaming platforms with their own row, in this order (TMDB ids, region ES). */
-export const DISCOVER_PLATFORMS: number[] = [8, 119, 337, 1899, 350, 149, 1773, 63];
-
-export const TMDB_POSTER = "https://image.tmdb.org/t/p/w342";
-export const TMDB_BACKDROP = "https://image.tmdb.org/t/p/w1280";
-
 /** A platform as TMDB lists it for Spain (`get_discover_providers`). */
 export interface DiscoverProvider {
   provider_id: number;
@@ -54,4 +54,9 @@ export interface DiscoverProvider {
   logo_path?: string | null;
 }
 
+/** Platform chips, in this order (TMDB ids, region ES). */
+export const DISCOVER_PLATFORMS: number[] = [8, 119, 1899, 337, 350, 149, 1773, 63];
+
+export const TMDB_POSTER = "https://image.tmdb.org/t/p/w342";
+export const TMDB_BACKDROP = "https://image.tmdb.org/t/p/w1280";
 export const TMDB_LOGO = "https://image.tmdb.org/t/p/w92";

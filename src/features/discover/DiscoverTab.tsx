@@ -1,6 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
-import { CalendarClock, Clapperboard, Flame, Star, Tv2 } from "lucide-react";
-import PlatformLogo from "../../components/PlatformLogo";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { PROVIDER_BY_ID } from "../../utils/providers";
@@ -8,21 +6,43 @@ import type { AppLanguage } from "../../utils/mediaLanguage";
 import PeticionAskModal from "../peticiones/PeticionAskModal";
 import { usePeticiones } from "../peticiones/usePeticiones";
 import type { UseWatchlistReturn } from "../watchlist/useWatchlist";
+import type { QuickAction } from "./DiscoverCard";
 import DiscoverDetailSheet from "./DiscoverDetailSheet";
 import DiscoverHero from "./DiscoverHero";
 import DiscoverRow from "./DiscoverRow";
-import { buildIndex, statusOf, yearOf } from "./discoverState";
-import { DISCOVER_PLATFORMS, TMDB_LOGO, type DiscoverItem, type DiscoverMediaType } from "./types";
+import PlatformBadge from "./PlatformBadge";
+import { buildIndex, statusOf, todayIso, yearOf } from "./discoverState";
+import { DISCOVER_PLATFORMS, type DiscoverItem, type DiscoverKind, type DiscoverMediaFilter } from "./types";
 import { useDiscoverProviders, useDiscoverRow } from "./useDiscoverRow";
 
 const MEDIA_PREF_KEY = "boxteam.discover.media";
+const PLATFORM_PREF_KEY = "boxteam.discover.platform";
 
-function readMediaPref(): DiscoverMediaType {
+function readPref(key: string): string | null {
   try {
-    return localStorage.getItem(MEDIA_PREF_KEY) === "tv" ? "tv" : "movie";
+    return localStorage.getItem(key);
   } catch {
-    return "movie";
+    return null;
   }
+}
+
+function writePref(key: string, value: string | null) {
+  try {
+    if (value == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Private mode: the choice just isn't remembered.
+  }
+}
+
+function readMediaPref(): DiscoverMediaFilter {
+  const v = readPref(MEDIA_PREF_KEY);
+  return v === "movie" || v === "tv" ? v : "all";
+}
+
+function readPlatformPref(): number | null {
+  const v = Number(readPref(PLATFORM_PREF_KEY));
+  return DISCOVER_PLATFORMS.includes(v) ? v : null;
 }
 
 interface DiscoverTabProps {
@@ -36,8 +56,9 @@ interface DiscoverTabProps {
   onOpenPeticionesSettings: () => void;
 }
 
-/** Plex-style "Descubrir": what's trending, what's coming and what each
- *  streaming platform has, marked with what's already in the library. */
+/** "Descubrir": what's just come out, what's trending in Spain, what's
+ *  coming and the best rated, for every platform or one, marked with what
+ *  the user already has and with a one-tap action on each poster. */
 export default function DiscoverTab({
   language,
   libraryKeys,
@@ -48,12 +69,13 @@ export default function DiscoverTab({
 }: DiscoverTabProps) {
   const es = language === "es";
   const isMobile = useIsMobile();
-  const [media, setMedia] = useState<DiscoverMediaType>(readMediaPref);
-  const [trendWindow, setTrendWindow] = useState<"trending_day" | "trending_week">("trending_day");
+  const [media, setMedia] = useState<DiscoverMediaFilter>(readMediaPref);
+  const [platform, setPlatform] = useState<number | null>(readPlatformPref);
   const [openItem, setOpenItem] = useState<DiscoverItem | null>(null);
   const [asking, setAsking] = useState<DiscoverItem | null>(null);
+  const today = useMemo(() => todayIso(), []);
   const peticiones = usePeticiones("all", peticionesConnected);
-  const hero = useDiscoverRow({ kind: "trending_day", mediaType: media }, true);
+  const recent = useDiscoverRow({ kind: "recent", mediaType: media, provider: platform }, true);
   const tmdbProviders = useDiscoverProviders();
 
   const index = useMemo(
@@ -61,16 +83,16 @@ export default function DiscoverTab({
     [libraryKeys, peticionesConnected, peticiones.requests, watchlist.items],
   );
 
-  const pickMedia = (next: DiscoverMediaType) => {
+  const pickMedia = (next: DiscoverMediaFilter) => {
     setMedia(next);
-    try {
-      localStorage.setItem(MEDIA_PREF_KEY, next);
-    } catch {
-      // Private mode: the choice just isn't remembered.
-    }
+    writePref(MEDIA_PREF_KEY, next);
+  };
+  const pickPlatform = (next: number | null) => {
+    setPlatform(next);
+    writePref(PLATFORM_PREF_KEY, next == null ? null : String(next));
   };
 
-  const heroItem = hero.items.find((i) => i.backdrop_path) ?? hero.items[0] ?? null;
+  const heroItem = recent.items.find((i) => i.backdrop_path) ?? recent.items[0] ?? null;
   const pad = isMobile ? 14 : 24;
 
   const follow = useCallback(
@@ -99,7 +121,27 @@ export default function DiscoverTab({
     [watchlist],
   );
 
-  const segment = (value: DiscoverMediaType, label: string, Icon: typeof Clapperboard) => {
+  // The poster's round button. Stopping following needs a confirmation,
+  // which lives in the sheet, so "following" opens it.
+  const quickAction = useCallback(
+    (item: DiscoverItem, action: QuickAction) => {
+      if (action === "library") onOpenInLibrary(item);
+      else if (action === "request") setAsking(item);
+      else if (action === "following") setOpenItem(item);
+      else {
+        follow(item)
+          .then(() =>
+            pushToast({ kind: "success", title: es ? "Siguiendo" : "Following", subject: item.title }),
+          )
+          .catch(() =>
+            pushToast({ kind: "error", title: es ? "No se ha podido seguir" : "Couldn't follow", subject: item.title }),
+          );
+      }
+    },
+    [es, follow, onOpenInLibrary],
+  );
+
+  const segment = (value: DiscoverMediaFilter, label: string) => {
     const active = media === value;
     return (
       <button
@@ -108,39 +150,11 @@ export default function DiscoverTab({
         aria-selected={active}
         onClick={() => pickMedia(value)}
         style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 6,
           border: "none",
           borderRadius: "var(--radius-full)",
-          padding: isMobile ? "7px 14px" : "7px 16px",
+          padding: isMobile ? "6px 13px" : "7px 16px",
           fontSize: 13.5,
           fontWeight: 650,
-          cursor: "pointer",
-          background: active ? "var(--color-primary)" : "transparent",
-          color: active ? "#fff" : "var(--color-text-muted)",
-          transition: "background 0.15s ease, color 0.15s ease",
-        }}
-      >
-        <Icon size={15} aria-hidden="true" />
-        {label}
-      </button>
-    );
-  };
-
-  const windowChip = (value: "trending_day" | "trending_week", label: string) => {
-    const active = trendWindow === value;
-    return (
-      <button
-        type="button"
-        aria-pressed={active}
-        onClick={() => setTrendWindow(value)}
-        style={{
-          border: "1px solid var(--color-border)",
-          borderRadius: "var(--radius-full)",
-          padding: "3px 10px",
-          fontSize: 12,
-          fontWeight: 600,
           cursor: "pointer",
           background: active ? "var(--color-surface-2)" : "transparent",
           color: active ? "var(--color-text)" : "var(--color-text-muted)",
@@ -151,6 +165,62 @@ export default function DiscoverTab({
       </button>
     );
   };
+
+  const chip = (id: number | null, label: string, icon?: ReactNode) => {
+    const active = platform === id;
+    return (
+      <button
+        key={id ?? "all"}
+        type="button"
+        aria-pressed={active}
+        data-platform-chip={id ?? "all"}
+        onClick={() => pickPlatform(id)}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 8,
+          flex: "0 0 auto",
+          padding: icon ? "5px 14px 5px 6px" : "5px 16px",
+          minHeight: 36,
+          borderRadius: "var(--radius-full)",
+          border: `1px solid ${active ? "var(--color-primary)" : "var(--color-border)"}`,
+          background: active ? "color-mix(in srgb, var(--color-primary) 22%, var(--color-surface))" : "var(--color-surface)",
+          color: active ? "var(--color-text)" : "var(--color-text-muted)",
+          fontSize: 13.5,
+          fontWeight: 650,
+          cursor: "pointer",
+          whiteSpace: "nowrap",
+          transition: "background 0.15s ease, border-color 0.15s ease, color 0.15s ease",
+        }}
+      >
+        {icon}
+        {label}
+      </button>
+    );
+  };
+
+  const rows: { kind: DiscoverKind; title: string; hint: string }[] = [
+    {
+      kind: "recent",
+      title: es ? "Recién estrenado" : "Just released",
+      hint: es ? "Últimas semanas" : "Last few weeks",
+    },
+    {
+      kind: "trending",
+      title: platform == null ? (es ? "Tendencias en España" : "Trending in Spain") : es ? "Lo más popular" : "Most popular",
+      hint: es ? "Lo más visto ahora" : "Most watched now",
+    },
+    {
+      kind: "upcoming",
+      title: es ? "Próximamente" : "Coming soon",
+      hint: es ? "Síguelo y no te lo pierdas" : "Follow it so you don't miss it",
+    },
+    {
+      kind: "top_rated",
+      title: es ? "Mejor valoradas" : "Top rated",
+      hint: platform == null ? (es ? "De todos los tiempos" : "All time") : es ? "Lo mejor de la plataforma" : "Best on this platform",
+    },
+  ];
 
   const openStatus = openItem ? statusOf(openItem, index) : null;
 
@@ -176,13 +246,11 @@ export default function DiscoverTab({
           gap: 12,
           flexWrap: "wrap",
           padding: `0 ${pad}px`,
-          marginBottom: isMobile ? 14 : 20,
+          marginBottom: 12,
         }}
       >
-        <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)", maxWidth: 520 }}>
-          {es
-            ? "Tendencias, estrenos y lo que hay en cada plataforma. Lo que ya tienes en el FTP lleva la marca verde."
-            : "Trending titles, upcoming releases and what each platform has. Green means it's already on the FTP."}
+        <p style={{ margin: 0, fontSize: 14, color: "var(--color-text-muted)" }}>
+          {es ? "Lo nuevo y lo que llega a tus plataformas" : "What's new and what's coming to your platforms"}
         </p>
         <div
           role="tablist"
@@ -196,114 +264,63 @@ export default function DiscoverTab({
             border: "1px solid var(--color-border)",
           }}
         >
-          {segment("movie", es ? "Películas" : "Movies", Clapperboard)}
-          {segment("tv", es ? "Series" : "Series", Tv2)}
+          {segment("all", es ? "Todo" : "All")}
+          {segment("movie", es ? "Películas" : "Movies")}
+          {segment("tv", es ? "Series" : "Series")}
         </div>
+      </div>
+
+      <div
+        role="group"
+        aria-label={es ? "Plataforma" : "Platform"}
+        className="discover-row-scroller"
+        style={{
+          display: "flex",
+          gap: 8,
+          overflowX: "auto",
+          scrollbarWidth: "none",
+          padding: `2px ${pad}px 4px`,
+          marginBottom: isMobile ? 16 : 22,
+        }}
+      >
+        {chip(null, es ? "Todas" : "All")}
+        {DISCOVER_PLATFORMS.map((id) => {
+          const name = tmdbProviders.get(id)?.provider_name ?? PROVIDER_BY_ID.get(id)?.name;
+          if (!name) return null;
+          return chip(id, name, <PlatformBadge providerId={id} providers={tmdbProviders} size={24} />);
+        })}
       </div>
 
       <DiscoverHero
         item={heroItem}
         status={heroItem ? statusOf(heroItem, index) : null}
-        loading={hero.loading}
+        loading={recent.loading}
+        today={today}
         es={es}
         isMobile={isMobile}
+        canRequest={peticionesConnected}
+        providers={tmdbProviders}
         onOpen={setOpenItem}
+        onQuickAction={quickAction}
       />
 
-      <DiscoverRow
-        title={
-          <>
-            <Flame size={18} color="var(--color-warning)" aria-hidden="true" />
-            {es ? "Tendencias" : "Trending"}
-          </>
-        }
-        extra={
-          <div style={{ display: "inline-flex", gap: 6 }}>
-            {windowChip("trending_day", es ? "Hoy" : "Today")}
-            {windowChip("trending_week", es ? "Esta semana" : "This week")}
-          </div>
-        }
-        query={{ kind: trendWindow, mediaType: media }}
-        index={index}
-        es={es}
-        isMobile={isMobile}
-        onOpen={setOpenItem}
-      />
-
-      <DiscoverRow
-        title={
-          <>
-            <CalendarClock size={18} color="var(--color-teal)" aria-hidden="true" />
-            {es ? "Próximos estrenos" : "Coming soon"}
-          </>
-        }
-        query={{ kind: "upcoming", mediaType: media }}
-        index={index}
-        es={es}
-        isMobile={isMobile}
-        showDate
-        onOpen={setOpenItem}
-      />
-
-      {DISCOVER_PLATFORMS.map((id) => {
-        const builtIn = PROVIDER_BY_ID.get(id);
-        const tmdb = tmdbProviders.get(id);
-        const name = tmdb?.provider_name ?? builtIn?.name;
-        if (!name) return null;
-        return (
-          <DiscoverRow
-            key={id}
-            title={
-              <>
-                {tmdb?.logo_path ? (
-                  <img
-                    src={`${TMDB_LOGO}${tmdb.logo_path}`}
-                    alt=""
-                    width={28}
-                    height={28}
-                    style={{ borderRadius: "var(--radius)", display: "block", flexShrink: 0 }}
-                  />
-                ) : (
-                  <span
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      width: 28,
-                      height: 28,
-                      borderRadius: "var(--radius)",
-                      background: "var(--color-surface-2)",
-                      color: "var(--color-text)",
-                    }}
-                  >
-                    <PlatformLogo providerId={id} size={15} />
-                  </span>
-                )}
-                {es ? `En ${name}` : `On ${name}`}
-              </>
-            }
-            query={{ kind: "provider", mediaType: media, provider: id }}
-            index={index}
-            es={es}
-            isMobile={isMobile}
-            onOpen={setOpenItem}
-          />
-        );
-      })}
-
-      <DiscoverRow
-        title={
-          <>
-            <Star size={18} color="var(--color-warning)" aria-hidden="true" />
-            {es ? "Las mejor valoradas" : "Top rated"}
-          </>
-        }
-        query={{ kind: "top_rated", mediaType: media }}
-        index={index}
-        es={es}
-        isMobile={isMobile}
-        onOpen={setOpenItem}
-      />
+      {rows.map((row) => (
+        <DiscoverRow
+          key={row.kind}
+          title={row.title}
+          hint={isMobile ? undefined : row.hint}
+          query={{ kind: row.kind, mediaType: media, provider: platform }}
+          preloaded={row.kind === "recent" ? recent : undefined}
+          index={index}
+          today={today}
+          es={es}
+          isMobile={isMobile}
+          canRequest={peticionesConnected}
+          providers={tmdbProviders}
+          onOpen={setOpenItem}
+          onQuickAction={quickAction}
+        />
+      ))}
 
       <p style={{ margin: 0, padding: `0 ${pad}px`, fontSize: 11.5, color: "var(--color-text-muted)" }}>
         {es

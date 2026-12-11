@@ -1,33 +1,52 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
 import Button from "../../components/ui/Button";
-import DiscoverCard, { DiscoverCardSkeleton } from "./DiscoverCard";
+import DiscoverCard, { DiscoverCardSkeleton, type QuickAction } from "./DiscoverCard";
 import { statusOf, type DiscoverIndex } from "./discoverState";
-import type { DiscoverItem, DiscoverQuery } from "./types";
-import { useDiscoverRow, useNearViewport } from "./useDiscoverRow";
+import type { DiscoverItem, DiscoverProvider, DiscoverQuery } from "./types";
+import { useDiscoverRow, useNearViewport, type DiscoverRowState } from "./useDiscoverRow";
 
 interface DiscoverRowProps {
   title: ReactNode;
-  /** Controls next to the title (e.g. Hoy / Esta semana). */
-  extra?: ReactNode;
+  /** Muted hint at the right of the title ("Últimas semanas"). */
+  hint?: ReactNode;
   query: DiscoverQuery;
+  /** Already fetched by the page (the hero's row): no second request. */
+  preloaded?: DiscoverRowState;
   index: DiscoverIndex;
+  today: string;
   es: boolean;
   isMobile: boolean;
-  showDate?: boolean;
+  canRequest: boolean;
+  providers: Map<number, DiscoverProvider>;
   onOpen: (item: DiscoverItem) => void;
+  onQuickAction: (item: DiscoverItem, action: QuickAction) => void;
 }
 
 const SKELETONS = 8;
 
 /** A titled, horizontally scrolling row of posters (Plex style). */
-export default function DiscoverRow({ title, extra, query, index, es, isMobile, showDate, onOpen }: DiscoverRowProps) {
+export default function DiscoverRow({
+  title,
+  hint,
+  query,
+  preloaded,
+  index,
+  today,
+  es,
+  isMobile,
+  canRequest,
+  providers,
+  onOpen,
+  onQuickAction,
+}: DiscoverRowProps) {
   const [sectionRef, near] = useNearViewport<HTMLElement>();
-  const { items, loading, error, retry } = useDiscoverRow(query, near);
+  const own = useDiscoverRow(query, near && !preloaded);
+  const { items, loading, error, retry } = preloaded ?? own;
   const scroller = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: false });
   const [hovered, setHovered] = useState(false);
-  const cardWidth = isMobile ? 116 : 156;
+  const cardWidth = isMobile ? 124 : 172;
   const gap = isMobile ? 10 : 14;
   const pad = isMobile ? 14 : 24;
 
@@ -40,7 +59,7 @@ export default function DiscoverRow({ title, extra, query, index, es, isMobile, 
     });
   };
 
-  // New items (or switching Hoy/Semana) start the row from the left.
+  // New items (another platform or media type) start the row from the left.
   useEffect(() => {
     scroller.current?.scrollTo({ left: 0 });
     updateEdges();
@@ -66,8 +85,8 @@ export default function DiscoverRow({ title, extra, query, index, es, isMobile, 
         style={{
           display: "flex",
           alignItems: "center",
+          justifyContent: "space-between",
           gap: 10,
-          flexWrap: "wrap",
           padding: `0 ${pad}px`,
           marginBottom: 10,
         }}
@@ -85,7 +104,9 @@ export default function DiscoverRow({ title, extra, query, index, es, isMobile, 
         >
           {title}
         </h2>
-        {extra}
+        {hint && (
+          <span style={{ fontSize: 12.5, color: "var(--color-text-muted)", whiteSpace: "nowrap" }}>{hint}</span>
+        )}
       </div>
 
       {error ? (
@@ -138,10 +159,14 @@ export default function DiscoverRow({ title, extra, query, index, es, isMobile, 
                     key={`${item.media_type}:${item.id}`}
                     item={item}
                     status={statusOf(item, index)}
+                    kind={query.kind}
+                    today={today}
                     width={cardWidth}
                     es={es}
-                    showDate={showDate}
+                    canRequest={canRequest}
+                    providers={providers}
                     onOpen={onOpen}
+                    onQuickAction={onQuickAction}
                   />
                 ))}
           </div>

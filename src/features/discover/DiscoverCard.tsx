@@ -1,196 +1,256 @@
 import { memo, useState } from "react";
 import { Bookmark, Check, Film, Inbox, Star } from "lucide-react";
-import type { DiscoverItem, DiscoverStatus } from "./types";
-import { TMDB_POSTER } from "./types";
-import { shortDate, yearOf } from "./discoverState";
+import type { DiscoverItem, DiscoverKind, DiscoverProvider, DiscoverStatus } from "./types";
+import { DISCOVER_PLATFORMS, TMDB_POSTER } from "./types";
+import { cardDate, episodeLabel } from "./discoverState";
+import PlatformBadge, { visibleProviders } from "./PlatformBadge";
+
+/** What the round button on a poster does. */
+export type QuickAction = "library" | "request" | "follow" | "following";
+
+/** The poster's one-tap action: open what's already there, ask for it, or
+ *  follow it (upcoming titles, or when no request server is linked). */
+export function quickActionOf(status: DiscoverStatus, kind: DiscoverKind, canRequest: boolean): QuickAction {
+  if (status.inLibrary) return "library";
+  if (status.following) return "following";
+  if (kind !== "upcoming" && canRequest && !status.requested) return "request";
+  return "follow";
+}
 
 interface DiscoverCardProps {
   item: DiscoverItem;
   status: DiscoverStatus;
+  kind: DiscoverKind;
+  today: string;
   width: number;
   es: boolean;
-  /** Show the full release date instead of the year (upcoming rows). */
-  showDate?: boolean;
+  canRequest: boolean;
+  providers: Map<number, DiscoverProvider>;
   onOpen: (item: DiscoverItem) => void;
+  onQuickAction: (item: DiscoverItem, action: QuickAction) => void;
 }
 
-/** One poster of a Descubrir row, with what the user already has of it. */
-function DiscoverCard({ item, status, width, es, showDate = false, onOpen }: DiscoverCardProps) {
+/** One poster of a Descubrir row: its platforms, episode, when it comes
+ *  out, what the user already has of it and a one-tap action. */
+function DiscoverCard({ item, status, kind, today, width, es, canRequest, providers, onOpen, onQuickAction }: DiscoverCardProps) {
   const [hovered, setHovered] = useState(false);
   const [broken, setBroken] = useState(false);
-  const year = yearOf(item.release_date);
-  const meta = showDate ? shortDate(item.release_date) : year ? String(year) : null;
+  const when = cardDate(item, kind, today, es);
+  const episode = episodeLabel(item, es);
+  const platforms = visibleProviders(item.providers, providers, DISCOVER_PLATFORMS).slice(0, 3);
   const poster = item.poster_path && !broken ? `${TMDB_POSTER}${item.poster_path}` : null;
+  const action = quickActionOf(status, kind, canRequest);
 
-  const badge = status.inLibrary
-    ? { icon: Check, label: es ? "En tu biblioteca" : "In your library", bg: "var(--color-success)" }
+  const state = status.inLibrary
+    ? { label: es ? "En biblioteca" : "In library", color: "var(--color-success)" }
     : status.requested
-      ? { icon: Inbox, label: es ? "Pedida" : "Requested", bg: "var(--color-primary)" }
+      ? { label: es ? "Pedida" : "Requested", color: "var(--color-primary)" }
       : status.uploaded
-        ? { icon: Check, label: es ? "Subida" : "Uploaded", bg: "var(--color-teal)" }
-        : null;
+        ? { label: es ? "Subida" : "Uploaded", color: "var(--color-teal)" }
+        : status.following
+          ? { label: es ? "Siguiendo" : "Following", color: "var(--color-warning)" }
+          : null;
 
-  const label = [item.title, meta, badge?.label, status.following ? (es ? "en seguimiento" : "following") : null]
-    .filter(Boolean)
-    .join(", ");
+  const actionMeta = {
+    library: { icon: Check, label: es ? "Ver en la biblioteca" : "Open in library", bg: "var(--color-success)", fill: false },
+    request: { icon: Inbox, label: es ? `Pedir ${item.title}` : `Request ${item.title}`, bg: "var(--color-primary)", fill: false },
+    follow: { icon: Bookmark, label: es ? `Seguir ${item.title}` : `Follow ${item.title}`, bg: "var(--color-primary)", fill: false },
+    following: { icon: Bookmark, label: es ? `Siguiendo ${item.title}` : `Following ${item.title}`, bg: "rgba(0,0,0,0.65)", fill: true },
+  }[action];
+
+  const label = [item.title, episode, when, state?.label].filter(Boolean).join(", ");
 
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(item)}
+    <div
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      onFocus={() => setHovered(true)}
-      onBlur={() => setHovered(false)}
-      aria-label={label}
-      data-discover-card={`${item.media_type}:${item.id}`}
-      style={{
-        width,
-        flex: "0 0 auto",
-        padding: 0,
-        background: "transparent",
-        border: "none",
-        cursor: "pointer",
-        textAlign: "left",
-        scrollSnapAlign: "start",
-        color: "var(--color-text)",
-      }}
+      style={{ width, flex: "0 0 auto", position: "relative", scrollSnapAlign: "start", color: "var(--color-text)" }}
     >
-      <div
+      <button
+        type="button"
+        onClick={() => onOpen(item)}
+        onFocus={() => setHovered(true)}
+        onBlur={() => setHovered(false)}
+        aria-label={label}
+        data-discover-card={`${item.media_type}:${item.id}`}
         style={{
-          position: "relative",
+          display: "block",
           width: "100%",
-          aspectRatio: "2 / 3",
-          borderRadius: "var(--radius-lg)",
-          overflow: "hidden",
-          background: "var(--color-surface-2)",
-          border: `1px solid ${hovered ? "var(--color-primary)" : "var(--color-border)"}`,
-          transform: hovered ? "translateY(-3px)" : "none",
-          boxShadow: hovered ? "0 10px 24px rgba(0,0,0,0.35)" : "none",
-          transition: "transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease",
+          padding: 0,
+          background: "transparent",
+          border: "none",
+          cursor: "pointer",
+          textAlign: "left",
+          color: "inherit",
         }}
       >
-        {poster ? (
-          <img
-            src={poster}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={() => setBroken(true)}
-            style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-          />
-        ) : (
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            aspectRatio: "2 / 3",
+            borderRadius: "var(--radius-lg)",
+            overflow: "hidden",
+            background: "var(--color-surface-2)",
+            border: `1px solid ${hovered ? "var(--color-primary)" : "var(--color-border)"}`,
+            transform: hovered ? "translateY(-3px)" : "none",
+            boxShadow: hovered ? "0 10px 24px rgba(0,0,0,0.35)" : "none",
+            transition: "transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease",
+          }}
+        >
+          {poster ? (
+            <img
+              src={poster}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              onError={() => setBroken(true)}
+              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+            />
+          ) : (
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                padding: 10,
+                color: "var(--color-text-muted)",
+                fontSize: 12,
+                textAlign: "center",
+              }}
+            >
+              <Film size={22} aria-hidden="true" />
+              <span style={{ overflowWrap: "anywhere" }}>{item.title}</span>
+            </div>
+          )}
+
+          {platforms.length > 0 && (
+            <span
+              data-card-platforms={platforms.join(",")}
+              style={{ position: "absolute", top: 6, left: 6, display: "flex", gap: 3 }}
+            >
+              {platforms.map((id) => (
+                <PlatformBadge key={id} providerId={id} providers={providers} size={width < 140 ? 20 : 24} />
+              ))}
+            </span>
+          )}
+
+          {episode && (
+            <span
+              data-card-episode
+              style={{
+                position: "absolute",
+                bottom: 6,
+                left: 6,
+                maxWidth: "calc(100% - 12px)",
+                padding: "2px 7px",
+                borderRadius: "var(--radius-full)",
+                background: item.new_series ? "var(--color-warning)" : "rgba(0,0,0,0.72)",
+                color: item.new_series ? "#1a1a1a" : "#fff",
+                fontSize: 10.5,
+                fontWeight: 700,
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {episode}
+            </span>
+          )}
+
+          {item.vote_average != null && kind === "top_rated" && (
+            <span
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                bottom: 6,
+                right: 6,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 3,
+                padding: "2px 6px",
+                borderRadius: "var(--radius-full)",
+                background: "rgba(0,0,0,0.65)",
+                color: "#fff",
+                fontSize: 10.5,
+                fontWeight: 700,
+              }}
+            >
+              <Star size={10} fill="var(--color-warning)" color="var(--color-warning)" />
+              {item.vote_average.toFixed(1)}
+            </span>
+          )}
+        </div>
+        <div
+          style={{
+            marginTop: 7,
+            fontSize: 13,
+            fontWeight: 600,
+            lineHeight: 1.3,
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
+            overflow: "hidden",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {item.title}
+        </div>
+        {(when || state) && (
           <div
             style={{
-              position: "absolute",
-              inset: 0,
               display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 8,
-              padding: 10,
-              color: "var(--color-text-muted)",
-              fontSize: 12,
-              textAlign: "center",
+              justifyContent: "space-between",
+              gap: 6,
+              fontSize: 11.5,
+              marginTop: 2,
+              whiteSpace: "nowrap",
             }}
           >
-            <Film size={22} aria-hidden="true" />
-            <span style={{ overflowWrap: "anywhere" }}>{item.title}</span>
+            <span style={{ color: "var(--color-text-muted)", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {when}
+            </span>
+            {state && (
+              <span data-card-state style={{ color: state.color, fontWeight: 650, flexShrink: 0 }}>
+                {state.label}
+              </span>
+            )}
           </div>
         )}
+      </button>
 
-        {badge && (
-          <span
-            aria-hidden="true"
-            title={badge.label}
-            style={{
-              position: "absolute",
-              top: 6,
-              left: 6,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-              maxWidth: "calc(100% - 12px)",
-              padding: "3px 7px",
-              borderRadius: "var(--radius-full)",
-              background: badge.bg,
-              color: "#fff",
-              fontSize: 10.5,
-              fontWeight: 700,
-              boxShadow: "0 2px 6px rgba(0,0,0,0.35)",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-          >
-            <badge.icon size={11} strokeWidth={3} />
-            {badge.label}
-          </span>
-        )}
-
-        {status.following && (
-          <span
-            aria-hidden="true"
-            title={es ? "En seguimiento" : "Following"}
-            style={{
-              position: "absolute",
-              top: 6,
-              right: 6,
-              width: 24,
-              height: 24,
-              borderRadius: "var(--radius-full)",
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              background: "rgba(0,0,0,0.6)",
-              color: "var(--color-warning)",
-            }}
-          >
-            <Bookmark size={13} strokeWidth={2.6} fill="currentColor" />
-          </span>
-        )}
-
-        {item.vote_average != null && (
-          <span
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              bottom: 6,
-              right: 6,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 3,
-              padding: "2px 6px",
-              borderRadius: "var(--radius-full)",
-              background: "rgba(0,0,0,0.65)",
-              color: "#fff",
-              fontSize: 10.5,
-              fontWeight: 700,
-            }}
-          >
-            <Star size={10} fill="var(--color-warning)" color="var(--color-warning)" />
-            {item.vote_average.toFixed(1)}
-          </span>
-        )}
-      </div>
-      <div
+      <button
+        type="button"
+        data-quick-action={action}
+        aria-label={actionMeta.label}
+        title={actionMeta.label}
+        onClick={() => onQuickAction(item, action)}
         style={{
-          marginTop: 7,
-          fontSize: 13,
-          fontWeight: 600,
-          lineHeight: 1.3,
-          display: "-webkit-box",
-          WebkitLineClamp: 2,
-          WebkitBoxOrient: "vertical",
-          overflow: "hidden",
-          overflowWrap: "anywhere",
+          position: "absolute",
+          top: 6,
+          right: 6,
+          width: width < 140 ? 28 : 32,
+          height: width < 140 ? 28 : 32,
+          borderRadius: "var(--radius-full)",
+          border: "none",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          background: actionMeta.bg,
+          color: action === "following" ? "var(--color-warning)" : "#fff",
+          cursor: "pointer",
+          boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
+          transform: hovered ? "translateY(-3px)" : "none",
+          transition: "transform 0.15s ease",
         }}
       >
-        {item.title}
-      </div>
-      {meta && <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 2 }}>{meta}</div>}
-    </button>
+        <actionMeta.icon size={width < 140 ? 14 : 16} strokeWidth={2.6} fill={actionMeta.fill ? "currentColor" : "none"} />
+      </button>
+    </div>
   );
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildIndex, libraryKeys, mediaKey, shortDate, statusOf, yearOf } from "./discoverState";
+import { buildIndex, cardDate, episodeLabel, libraryKeys, mediaKey, relativeDay, releaseChip, shortDate, statusOf, yearOf } from "./discoverState";
 import type { Peticion } from "../peticiones/types";
 import type { WatchlistItem } from "../watchlist/types";
 import type { DiscoverItem } from "./types";
@@ -55,5 +55,36 @@ describe("discover status", () => {
     expect(yearOf(null)).toBeNull();
     expect(shortDate("2026-03-14")).toBe("14 mar 2026");
     expect(shortDate("")).toBeNull();
+  });
+
+  it("says when, relative to today", () => {
+    const today = "2026-12-11";
+    expect(relativeDay("2026-12-11", today, true)).toBe("Hoy");
+    expect(relativeDay("2026-12-10", today, true)).toBe("Ayer");
+    expect(relativeDay("2026-12-02", today, true)).toBe("Hace 9 días");
+    expect(relativeDay("2026-12-15", today, true)).toBe("Dentro de 4 días");
+    expect(relativeDay("2027-01-13", today, true)).toBe("13 ene 2027");
+    expect(relativeDay(null, today, true)).toBeNull();
+  });
+
+  it("labels series episodes and premieres", () => {
+    const tv = (season: number | null, episode: number | null, new_series = false) =>
+      ({ ...item(1, "tv"), season, episode, new_series }) as DiscoverItem;
+    expect(episodeLabel(tv(28, 7), true)).toBe("T28 · E7");
+    expect(episodeLabel(tv(2, 1), true)).toBe("Temporada 2");
+    expect(episodeLabel(tv(1, 1, true), true)).toBe("Serie nueva");
+    expect(episodeLabel(tv(null, null), true)).toBeNull();
+    expect(episodeLabel(item(1, "movie"), true)).toBeNull();
+  });
+
+  it("dates a card by row and words the hero chip", () => {
+    const today = "2026-12-11";
+    const film = { ...item(1, "movie"), release_date: "2026-12-02", event_date: "2026-12-02" };
+    expect(cardDate(film, "recent", today, true)).toBe("Hace 9 días");
+    expect(cardDate(film, "top_rated", today, true)).toBe("2026");
+    expect(releaseChip(film, today, true)).toBe("Estreno hace 9 días");
+    const ep = { ...item(2, "tv"), season: 3, episode: 4, event_date: "2026-12-08" } as DiscoverItem;
+    expect(releaseChip(ep, today, true)).toBe("Nuevo episodio hace 3 días");
+    expect(releaseChip({ ...film, event_date: "2020-01-01" }, today, true)).toBeNull();
   });
 });

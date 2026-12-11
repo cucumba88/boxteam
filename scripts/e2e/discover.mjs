@@ -50,27 +50,47 @@ const TITLE = (n) => `${["El", "La", "Los", "Las"][n % 4]} ${WORDS[n % WORDS.len
 const today = new Date();
 const iso = (d) => d.toISOString().slice(0, 10);
 const addDays = (n) => iso(new Date(today.getTime() + n * 86_400_000));
-const KIND_BASE = { trending_day: 100, trending_week: 200, upcoming: 300, top_rated: 400, provider: 500 };
+const KIND_BASE = { recent: 100, trending: 200, upcoming: 300, top_rated: 400 };
+const PLATFORMS = [8, 119, 1899, 337, 350, 149, 1773, 63];
 
-function list(kind, media, provider) {
-  const base = KIND_BASE[kind] + (provider ? provider % 97 : 0) + (media === "tv" ? 5000 : 0);
+function single(kind, media, provider) {
+  const base = KIND_BASE[kind] + (provider ? 1000 + (provider % 97) * 20 : 0) + (media === "tv" ? 5000 : 0);
   return Array.from({ length: 14 }, (_, i) => {
     const id = base + i;
+    const tv = media === "tv";
+    const when = kind === "recent" ? addDays(-(i * 2 + 1)) : kind === "upcoming" ? addDays(4 + i * 5) : null;
+    const providers = provider ? [provider] : i % 4 === 3 ? [] : [PLATFORMS[i % 8], ...(i % 3 === 0 ? [PLATFORMS[(i + 1) % 8]] : [])];
+    const episode =
+      tv && kind === "recent" ? [2, i + 2] : tv && kind === "upcoming" ? (i === 0 ? [1, 1] : i === 1 ? [3, 1] : [2, i]) : null;
     return {
       id,
       media_type: media,
-      title: TITLE(id) + (media === "tv" ? " (serie)" : ""),
+      title: TITLE(id) + (tv ? " (serie)" : ""),
       original_title: i % 3 === 0 ? `The ${WORDS[id % WORDS.length]}` : null,
-      release_date: kind === "upcoming" ? addDays(7 + i * 5) : `20${10 + (id % 16)}-0${1 + (id % 9)}-15`,
+      release_date: kind === "upcoming" && !tv ? when : kind === "recent" && !tv ? when : `20${10 + (id % 16)}-0${1 + (id % 9)}-15`,
+      event_date: when ?? `20${10 + (id % 16)}-0${1 + (id % 9)}-15`,
       poster_path: i === 5 ? null : `/poster-${id}.jpg`,
       backdrop_path: `/backdrop-${id}.jpg`,
       vote_average: kind === "upcoming" ? null : 5 + ((id * 7) % 45) / 10,
       overview: `Sinopsis de prueba de «${TITLE(id)}». Una historia inventada para comprobar Descubrir sin datos reales.`,
+      popularity: 100 - i,
+      providers,
+      season: episode?.[0] ?? null,
+      episode: episode?.[1] ?? null,
+      new_series: episode?.[0] === 1 && episode?.[1] === 1,
     };
   });
 }
 
-// Library: the 1st trending film today and the 2nd one this week are on the FTP.
+// "Todo": films and series interleaved, like the backend's popularity merge.
+function list(kind, media, provider) {
+  if (media !== "all") return single(kind, media, provider);
+  const films = single(kind, "movie", provider);
+  const shows = single(kind, "tv", provider);
+  return films.slice(0, 7).flatMap((f, i) => [f, shows[i]]);
+}
+
+// Library: the newest release (the hero) and the 2nd trending film are on the FTP.
 const media = [
   { id: 1, tmdb_id: 100, title: TITLE(100) },
   { id: 2, tmdb_id: 201, title: TITLE(201) },
@@ -96,6 +116,10 @@ let nextWatch = 2;
 // Placeholder art: a gradient with the id, never a real image.
 function placeholder(path) {
   const id = Number(path.match(/(\d+)\.jpg$/)?.[1] ?? 0);
+  if (path.includes("logo-")) {
+    const hue = (id * 83) % 360;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="92" height="92" viewBox="0 0 92 92"><rect width="92" height="92" fill="hsl(${hue},65%,38%)"/><text x="46" y="60" text-anchor="middle" font-family="Inter,Arial" font-size="40" font-weight="800" fill="#fff">${id % 100}</text></svg>`;
+  }
   const hue = (id * 47) % 360;
   const wide = path.includes("backdrop");
   const [w, h] = wide ? [1280, 720] : [342, 513];
@@ -120,7 +144,8 @@ const executablePath = process.env.BOXTEAM_E2E_BROWSER || undefined;
 const browser = await chromium.launch(executablePath ? { executablePath } : {});
 const calls = [];
 let discoverDelay = 600;
-let failProvider = null;
+// The last row fails until the retry check: it shows the error box.
+let failKind = "top_rated";
 
 async function openPage() {
   const page = await browser.newPage({
@@ -153,7 +178,7 @@ async function openPage() {
       const mt = url.searchParams.get("media_type");
       const provider = Number(url.searchParams.get("provider")) || null;
       await new Promise((r) => setTimeout(r, discoverDelay));
-      if (provider && provider === failProvider) return json({ error: "No se ha podido cargar esta lista de TMDB." }, 500);
+      if (kind === failKind) return json({ error: "No se ha podido cargar esta lista de TMDB." }, 500);
       return json(list(kind, mt, provider));
     }
     if (path === "/api/peticiones" && method === "GET") return json(peticiones);
@@ -205,6 +230,7 @@ const shot = async (name, opts = {}) => {
 const discoverCalls = () => calls.filter((c) => c.path.startsWith("/api/discover")).map((c) => c.path);
 const card = (type, id) => page.locator(`[data-discover-card="${type}:${id}"]`).first();
 const sheet = () => page.getByRole("dialog").last();
+const quick = (type, id) => card(type, id).locator("xpath=following-sibling::button[@data-quick-action]");
 
 try {
   await page.goto(`http://localhost:${port}/descubrir`);
@@ -214,15 +240,15 @@ try {
     await shot("01-loading");
   });
 
-  await check("loads the hero, trending and upcoming rows, not the far platform rows", async () => {
-    await page.getByRole("heading", { name: /Tendencias/ }).waitFor();
+  await check("loads the hero and the first rows, not the far ones", async () => {
+    await page.getByRole("heading", { name: "Recién estrenado" }).waitFor();
     await card("movie", 100).waitFor();
-    await card("movie", 301).waitFor();
-    await page.getByText("Lo más visto hoy").waitFor();
+    await page.getByTestId("discover-hero").getByText("Estreno ayer").waitFor();
+    await page.getByTestId("discover-hero").locator('[data-hero-action="library"]').waitFor();
     const asked = discoverCalls();
-    assert.ok(asked.some((p) => p.includes("kind=trending_day&media_type=movie")));
-    assert.ok(asked.some((p) => p.includes("kind=upcoming&media_type=movie")));
-    assert.ok(!asked.some((p) => p.includes("provider=63")), "Filmin, the last platform, waits until scrolled to");
+    assert.ok(asked.some((p) => p.includes("kind=recent&media_type=all")));
+    assert.equal(asked.filter((p) => p.includes("kind=recent&")).length, 1, "the hero and its row share one request");
+    assert.ok(!asked.some((p) => p.includes("kind=top_rated")), "the last row waits until scrolled to");
     discoverDelay = 0;
     await page.waitForTimeout(500);
     await shot("02-discover");
@@ -236,58 +262,85 @@ try {
     await page.waitForTimeout(400);
     const top = await scroller.evaluate((el) => el.scrollTop);
     assert.ok(top > 300, `scrollTop ${top}`);
+    await shot("03-rows");
     await scroller.evaluate((el) => el.scrollTo(0, 0));
   });
 
-  await check("platform rows use TMDB's names and logos, with the app's list as fallback", async () => {
-    const netflix = page.getByRole("heading", { name: "En Netflix" });
-    await netflix.waitFor();
-    assert.match(await netflix.locator("img").getAttribute("src"), /image\.tmdb\.org\/t\/p\/w92\/logo-8\.jpg$/);
-    await page.getByRole("heading", { name: "En Amazon Prime Video" }).waitFor();
-    // Not in TMDB's (mocked) list: built-in name, no logo image.
-    const max = page.getByRole("heading", { name: "En Max" });
-    await max.waitFor();
-    assert.equal(await max.locator("img").count(), 0);
-  });
-
-  await check("marks library, requested and followed titles", async () => {
-    assert.match(await card("movie", 100).getAttribute("aria-label"), /En tu biblioteca/);
+  await check("cards show platforms, episode and state", async () => {
+    // 100 = Netflix (8) + Prime Video (119), both with TMDB logos.
+    const logos = card("movie", 100).locator("[data-card-platforms] img");
+    assert.equal(await logos.count(), 2);
+    assert.match(await logos.first().getAttribute("src"), /image\.tmdb\.org\/t\/p\/w92\/logo-8\.jpg$/);
+    assert.equal(await card("tv", 5100).locator("[data-card-episode]").textContent(), "T2 · E2");
+    assert.match(await card("movie", 100).getAttribute("aria-label"), /En biblioteca/);
     assert.match(await card("movie", 102).getAttribute("aria-label"), /Pedida/);
-    assert.match(await card("movie", 103).getAttribute("aria-label"), /en seguimiento/);
-    assert.doesNotMatch(await card("movie", 104).getAttribute("aria-label"), /biblioteca|Pedida|seguimiento/);
+    assert.match(await card("movie", 103).getAttribute("aria-label"), /Siguiendo/);
+    assert.match(await card("movie", 101).getAttribute("aria-label"), /Hace 3 días/);
+    assert.doesNotMatch(await card("movie", 104).getAttribute("aria-label"), /biblioteca|Pedida|Siguiendo/);
+    assert.equal(await quick("movie", 100).getAttribute("data-quick-action"), "library");
+    assert.equal(await quick("movie", 104).getAttribute("data-quick-action"), "request");
   });
 
-  await check("Esta semana switches the trending list", async () => {
-    await page.getByRole("button", { name: "Esta semana" }).click();
-    await card("movie", 201).waitFor();
-    assert.match(await card("movie", 201).getAttribute("aria-label"), /En tu biblioteca/);
-    assert.ok(discoverCalls().some((p) => p.includes("kind=trending_week&media_type=movie")));
+  await check("platform chips use TMDB's logos (app glyph as fallback) and filter every row", async () => {
+    const netflix = page.locator('[data-platform-chip="8"]');
+    assert.match(await netflix.locator("img").getAttribute("src"), /logo-8\.jpg$/);
+    const max = page.locator('[data-platform-chip="1899"]');
+    assert.match(await max.textContent(), /Max/);
+    assert.equal(await max.locator("img").count(), 0, "not in TMDB's (mocked) list");
+    await netflix.click();
+    assert.equal(await netflix.getAttribute("aria-pressed"), "true");
+    await card("movie", 1000 + 8 * 20 + 100).waitFor();
+    assert.ok(discoverCalls().some((p) => p.includes("kind=recent&media_type=all&provider=8")));
+    await page.getByRole("heading", { name: "Lo más popular" }).waitFor();
+    await shot("04-platform");
+    await page.locator('[data-platform-chip="all"]').click();
+    await card("movie", 100).waitFor();
   });
 
-  await check("platform rows load as they come into view; a failed row can retry", async () => {
-    failProvider = 63;
-    await page.getByRole("heading", { name: /En Filmin/ }).scrollIntoViewIfNeeded();
-    await page.getByRole("heading", { name: /En Filmin/ }).waitFor();
+  await check("ask for a title from the poster's button", async () => {
+    await quick("movie", 104).click();
+    const ask = page.getByRole("dialog", { name: "Pedir un título" });
+    await ask.getByText(TITLE(104)).waitFor();
+    await ask.getByRole("button", { name: "Pedir", exact: true }).click();
+    await page.getByText("Petición enviada").first().waitFor();
+    const post = calls.find((c) => c.method === "POST" && c.path === "/api/peticiones");
+    assert.deepEqual([post.body.media_type, post.body.tmdb_id, post.body.season], ["movie", 104, null]);
+    await page.waitForTimeout(300);
+    assert.match(await card("movie", 104).getAttribute("aria-label"), /Pedida/);
+  });
+
+  await check("upcoming: new series / new season badges, follow from the poster", async () => {
+    await page.getByRole("heading", { name: "Próximamente" }).scrollIntoViewIfNeeded();
+    await card("tv", 5300).waitFor();
+    assert.equal(await card("tv", 5300).locator("[data-card-episode]").textContent(), "Serie nueva");
+    assert.equal(await card("tv", 5301).locator("[data-card-episode]").textContent(), "Temporada 3");
+    assert.match(await card("movie", 300).getAttribute("aria-label"), /Dentro de 4 días/);
+    assert.equal(await quick("movie", 300).getAttribute("data-quick-action"), "follow");
+    await page.waitForTimeout(4500); // the request toast goes away
+    await shot("05-upcoming");
+    await quick("movie", 300).click();
+    await page.waitForFunction(() => document.querySelector('[data-discover-card="movie:300"]')?.getAttribute("aria-label")?.includes("Siguiendo"));
+    assert.ok(calls.some((c) => c.method === "POST" && c.path === "/api/watchlist" && c.body.tmdb_id === 300));
+  });
+
+  await check("a failed row can retry", async () => {
+    await page.getByRole("heading", { name: "Mejor valoradas" }).scrollIntoViewIfNeeded();
     await page.getByRole("alert").filter({ hasText: "No se ha podido cargar" }).waitFor();
-    await shot("03-row-error", { fullPage: false });
-    failProvider = null;
+    failKind = null;
     await page.getByRole("button", { name: "Reintentar" }).click();
-    await card("movie", 500 + 63).waitFor();
-    await page.getByRole("button", { name: "Hoy", exact: true }).scrollIntoViewIfNeeded();
-    await page.getByRole("button", { name: "Hoy", exact: true }).click();
+    await card("movie", 400).waitFor();
   });
 
   await check("follow from the sheet, and unfollow only after confirming", async () => {
-    await card("movie", 104).scrollIntoViewIfNeeded();
-    await card("movie", 104).click();
-    await sheet().getByRole("heading", { name: TITLE(104) }).waitFor();
-    await shot("04-sheet");
+    await card("movie", 204).scrollIntoViewIfNeeded();
+    await card("movie", 204).click();
+    await sheet().getByRole("heading", { name: TITLE(204) }).waitFor();
+    await shot("06-sheet");
     await sheet().getByRole("button", { name: "Seguir", exact: true }).click();
     await sheet().getByText("En seguimiento").waitFor();
-    assert.ok(calls.some((c) => c.method === "POST" && c.path === "/api/watchlist" && c.body.tmdb_id === 104 && c.body.tmdb_type === "movie"));
+    assert.ok(calls.some((c) => c.method === "POST" && c.path === "/api/watchlist" && c.body.tmdb_id === 204 && c.body.tmdb_type === "movie"));
     await sheet().getByRole("button", { name: "Siguiendo" }).click();
     await page.getByRole("button", { name: "Cancelar" }).last().waitFor();
-    await shot("05-unfollow-confirm");
     await page.getByRole("button", { name: "Cancelar" }).last().click();
     assert.ok(!calls.some((c) => c.method === "DELETE"), "cancel removes nothing");
     await sheet().getByRole("button", { name: "Siguiendo" }).click();
@@ -297,24 +350,12 @@ try {
     await page.keyboard.press("Escape");
   });
 
-  await check("ask for a film straight from its sheet", async () => {
-    await card("movie", 104).click();
-    await sheet().getByRole("button", { name: "Pedir", exact: true }).click();
-    await page.getByRole("dialog", { name: "Pedir un título" }).getByText(TITLE(104)).waitFor();
-    await shot("06-ask");
-    await page.getByRole("dialog", { name: "Pedir un título" }).getByRole("button", { name: "Pedir", exact: true }).click();
-    await page.getByText("Petición enviada").first().waitFor();
-    const post = calls.find((c) => c.method === "POST" && c.path === "/api/peticiones");
-    assert.deepEqual([post.body.media_type, post.body.tmdb_id, post.body.season], ["movie", 104, null]);
-    await page.waitForTimeout(300);
-    assert.match(await card("movie", 104).getAttribute("aria-label"), /Pedida/);
-  });
-
-  await check("series: the toggle reloads the rows and a request picks a season", async () => {
+  await check("series: the switch reloads the rows and a request picks a season", async () => {
     await page.getByRole("tab", { name: "Series" }).click();
-    await card("tv", 5100).waitFor();
-    assert.ok(discoverCalls().some((p) => p.includes("kind=trending_day&media_type=tv")));
-    await card("tv", 5101).click();
+    await card("tv", 5201).first().waitFor();
+    assert.ok(discoverCalls().some((p) => p.includes("kind=recent&media_type=tv")));
+    await page.waitForTimeout(300);
+    await card("tv", 5201).click();
     await sheet().getByRole("button", { name: "Pedir", exact: true }).click();
     const ask = page.getByRole("dialog", { name: "Pedir un título" });
     await ask.getByLabel("Temporada").waitFor();
@@ -322,15 +363,14 @@ try {
     await ask.getByRole("button", { name: "Pedir", exact: true }).click();
     await page.getByText("Petición enviada").first().waitFor();
     const post = calls.filter((c) => c.method === "POST" && c.path === "/api/peticiones").at(-1);
-    assert.deepEqual([post.body.media_type, post.body.tmdb_id, post.body.season], ["tv", 5101, 1]);
-    await page.getByRole("tab", { name: "Películas" }).click();
+    assert.deepEqual([post.body.media_type, post.body.tmdb_id, post.body.season], ["tv", 5201, 1]);
+    await page.getByRole("tab", { name: "Todo" }).click();
     await card("movie", 100).waitFor();
   });
 
-  await check("a library title opens in the library", async () => {
-    await card("movie", 100).scrollIntoViewIfNeeded();
-    await card("movie", 100).click();
-    await sheet().getByRole("button", { name: "Ver en la biblioteca" }).click();
+  await check("the hero opens a library title in the library", async () => {
+    await page.getByTestId("discover-scroller").evaluate((el) => el.scrollTo(0, 0));
+    await page.getByTestId("discover-hero").locator('[data-hero-action="library"]').click();
     await page.waitForURL(/\/peliculas/);
   });
 
@@ -390,7 +430,7 @@ if (!mobile) {
     await desk.waitForTimeout(500);
     if (shots) await desk.screenshot({ path: join(shots, "07-desktop-app.png") });
     const invoked = await desk.evaluate(() => window.__tauriCalls.filter(([c]) => c === "get_discover").map(([, a]) => a));
-    assert.ok(invoked.some((a) => a.kind === "trending_day" && a.mediaType === "movie"));
+    assert.ok(invoked.some((a) => a.kind === "recent" && a.mediaType === "all"));
     assert.deepEqual(errors, []);
     await desk.close();
   });

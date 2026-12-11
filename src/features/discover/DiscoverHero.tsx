@@ -1,31 +1,77 @@
-import { Info, Star, TrendingUp } from "lucide-react";
+import { Bookmark, Check, Inbox, Info, Star } from "lucide-react";
 import Button from "../../components/ui/Button";
-import { yearOf } from "./discoverState";
-import { TMDB_BACKDROP, type DiscoverItem, type DiscoverStatus } from "./types";
+import { quickActionOf, type QuickAction } from "./DiscoverCard";
+import { releaseChip, yearOf } from "./discoverState";
+import PlatformBadge, { visibleProviders } from "./PlatformBadge";
+import {
+  DISCOVER_PLATFORMS,
+  TMDB_BACKDROP,
+  type DiscoverItem,
+  type DiscoverProvider,
+  type DiscoverStatus,
+} from "./types";
 
 interface DiscoverHeroProps {
   item: DiscoverItem | null;
   status: DiscoverStatus | null;
   loading: boolean;
+  today: string;
   es: boolean;
   isMobile: boolean;
+  canRequest: boolean;
+  providers: Map<number, DiscoverProvider>;
   onOpen: (item: DiscoverItem) => void;
+  onQuickAction: (item: DiscoverItem, action: QuickAction) => void;
 }
 
-/** The day's top trending title, big, above the rows. */
-export default function DiscoverHero({ item, status, loading, es, isMobile, onOpen }: DiscoverHeroProps) {
-  const height = isMobile ? 220 : 340;
-  const margin = isMobile ? "0 14px 22px" : "0 24px 30px";
+/** The most popular fresh release, big, above the rows: its platform, how
+ *  long it's been out and the one action that fits it. */
+export default function DiscoverHero({
+  item,
+  status,
+  loading,
+  today,
+  es,
+  isMobile,
+  canRequest,
+  providers,
+  onOpen,
+  onQuickAction,
+}: DiscoverHeroProps) {
+  const height = isMobile ? 260 : 380;
+  const margin = isMobile ? "0 14px 24px" : "0 24px 32px";
 
   if (loading) {
     return <div className="skeleton" aria-hidden="true" style={{ height, margin, borderRadius: "var(--radius-lg)" }} />;
   }
-  if (!item) return null;
+  if (!item || !status) return null;
 
   const year = yearOf(item.release_date);
+  const platform = visibleProviders(item.providers, providers, DISCOVER_PLATFORMS)[0];
+  const platformName = platform ? providers.get(platform)?.provider_name : undefined;
+  const chip = releaseChip(item, today, es);
+  const action = quickActionOf(status, "recent", canRequest);
+  const primary = {
+    library: { icon: Check, label: es ? "Ver en la biblioteca" : "Open in library" },
+    request: { icon: Inbox, label: es ? "Pedir" : "Request" },
+    follow: { icon: Bookmark, label: es ? "Seguir" : "Follow" },
+    following: { icon: Bookmark, label: es ? "Siguiendo" : "Following" },
+  }[action];
+
+  const pill = {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 7,
+    padding: "4px 10px 4px 5px",
+    borderRadius: "var(--radius-full)",
+    fontSize: 12.5,
+    fontWeight: 700,
+  } as const;
+
   return (
     <section
       aria-label={es ? "Destacado" : "Featured"}
+      data-testid="discover-hero"
       style={{
         position: "relative",
         height,
@@ -43,72 +89,79 @@ export default function DiscoverHero({ item, status, loading, es, isMobile, onOp
           position: "absolute",
           inset: 0,
           background: isMobile
-            ? "linear-gradient(to top, rgba(0,0,0,0.88) 10%, rgba(0,0,0,0.1) 75%)"
-            : "linear-gradient(to right, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.55) 45%, rgba(0,0,0,0) 80%)",
+            ? "linear-gradient(to top, rgba(0,0,0,0.9) 15%, rgba(0,0,0,0.15) 80%)"
+            : "linear-gradient(to right, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.6) 42%, rgba(0,0,0,0) 78%)",
         }}
       />
       <div
         style={{
           position: "absolute",
-          left: isMobile ? 16 : 32,
+          left: isMobile ? 16 : 36,
           right: isMobile ? 16 : "45%",
-          bottom: isMobile ? 16 : 30,
+          bottom: isMobile ? 16 : 34,
           color: "#fff",
           display: "flex",
           flexDirection: "column",
-          gap: isMobile ? 6 : 10,
+          gap: isMobile ? 7 : 12,
         }}
       >
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: 11.5,
-            fontWeight: 700,
-            letterSpacing: "0.06em",
-            textTransform: "uppercase",
-            color: "color-mix(in srgb, var(--color-primary) 55%, #fff)",
-          }}
-        >
-          <TrendingUp size={14} aria-hidden="true" />
-          {es ? "Lo más visto hoy" : "Trending today"}
-        </span>
+        {(platform || chip) && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {platform && (
+              <span style={{ ...pill, background: "rgba(0,0,0,0.55)", border: "1px solid rgba(255,255,255,0.18)" }}>
+                <PlatformBadge providerId={platform} providers={providers} size={20} />
+                {platformName}
+              </span>
+            )}
+            {chip && (
+              <span
+                data-testid="discover-hero-chip"
+                style={{
+                  ...pill,
+                  padding: "4px 10px",
+                  color: "color-mix(in srgb, var(--color-success) 70%, #fff)",
+                  background: "color-mix(in srgb, var(--color-success) 16%, rgba(0,0,0,0.5))",
+                  border: "1px solid color-mix(in srgb, var(--color-success) 55%, transparent)",
+                }}
+              >
+                {chip}
+              </span>
+            )}
+          </div>
+        )}
         <h2
           style={{
             margin: 0,
-            fontSize: isMobile ? 22 : 34,
+            fontSize: isMobile ? 24 : 40,
             fontWeight: 800,
-            lineHeight: 1.1,
+            lineHeight: 1.08,
             overflowWrap: "anywhere",
             textShadow: "0 2px 12px rgba(0,0,0,0.5)",
           }}
         >
           {item.title}
         </h2>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13, opacity: 0.9, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 13.5, opacity: 0.88, flexWrap: "wrap" }}>
           <span>{item.media_type === "tv" ? (es ? "Serie" : "Series") : es ? "Película" : "Movie"}</span>
-          {year && <span>{year}</span>}
+          {year && <span>· {year}</span>}
           {item.vote_average != null && (
             <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-              <Star size={13} fill="var(--color-warning)" color="var(--color-warning)" />
+              · <Star size={13} fill="var(--color-warning)" color="var(--color-warning)" />
               {item.vote_average.toFixed(1)}
             </span>
           )}
-          {status?.inLibrary && (
+          {status.inLibrary && (
             <span style={{ color: "var(--color-success)", fontWeight: 700 }}>
-              {es ? "✓ En tu biblioteca" : "✓ In your library"}
+              · {es ? "En tu biblioteca" : "In your library"}
             </span>
           )}
-          {!status?.inLibrary && status?.requested && (
-            <span style={{ fontWeight: 700 }}>{es ? "Pedida" : "Requested"}</span>
-          )}
+          {!status.inLibrary && status.requested && <span style={{ fontWeight: 700 }}>· {es ? "Pedida" : "Requested"}</span>}
         </div>
         {!isMobile && item.overview && (
           <p
             style={{
               margin: 0,
-              fontSize: 14,
+              fontSize: 14.5,
               lineHeight: 1.55,
               opacity: 0.88,
               display: "-webkit-box",
@@ -120,9 +173,24 @@ export default function DiscoverHero({ item, status, loading, es, isMobile, onOp
             {item.overview}
           </p>
         )}
-        <div>
-          <Button variant="primary" icon={Info} onClick={() => onOpen(item)} size={isMobile ? "sm" : "md"}>
-            {es ? "Más información" : "More info"}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Button
+            variant="primary"
+            icon={primary.icon}
+            onClick={() => onQuickAction(item, action)}
+            size={isMobile ? "sm" : "md"}
+            data-hero-action={action}
+          >
+            {primary.label}
+          </Button>
+          <Button
+            variant="secondary"
+            icon={Info}
+            onClick={() => onOpen(item)}
+            size={isMobile ? "sm" : "md"}
+            style={{ background: "rgba(255,255,255,0.12)", color: "#fff", borderColor: "rgba(255,255,255,0.28)" }}
+          >
+            {es ? "Ver detalles" : "Details"}
           </Button>
         </div>
       </div>
