@@ -16,6 +16,12 @@ import {
 import Toggle from "../../components/Toggle";
 import FilenameBuilder from "./FilenameBuilder";
 import FtpDirPicker from "./FtpDirPicker";
+import {
+  buildSeasonFolderName,
+  planSeasonFolder,
+  type ExistingSeasonFolder,
+  type SeasonFolderRename,
+} from "./seasonFolder";
 import { FolderOpen, FileVideo, Folder } from "lucide-react";
 import type {
   AnalysisResult,
@@ -48,7 +54,6 @@ import {
   mergeHdr,
   parseQualityFromFilename,
   formatChannels,
-  withTmdbIdTag,
   type QualityChoice,
 } from "./quality";
 
@@ -122,10 +127,12 @@ function buildEpisodeFilename(
   },
   audioTracks: { codec: string; channels: string; lang: string }[],
   ext: string,
+  tmdbId?: number | null,
 ): string {
   const name = releaseName({
     title: showName,
     year,
+    tmdbId,
     episodeTag: `S${String(season).padStart(2, "0")}E${String(epNum).padStart(2, "0")}`,
     tags: {
       ...quality,
@@ -315,27 +322,6 @@ function parseLanguagesFromPath(name: string): string[] {
   return found;
 }
 
-/**
- * Build the flat season folder name.
- * e.g. → "Atrapadas en Bolivia (2025) S01 WEB-DL 1080p"
- */
-function buildSeasonFolderName(
-  showName: string,
-  year: string | undefined,
-  season: number,
-  source: string,
-  resolution: string,
-  tmdbId?: number | null,
-): string {
-  let name = showName.trim() || "Serie";
-  if (year) name += ` (${year})`;
-  name += ` S${String(season).padStart(2, "0")}`;
-  if (source.trim()) name += ` ${source.trim()}`;
-  if (resolution.trim()) name += ` ${resolution.trim()}`;
-  // The episodes inside inherit the folder's id tag when they are indexed.
-  return withTmdbIdTag(name, tmdbId);
-}
-
 interface AnalysisRowProps {
   result: AnalysisResult;
   suggestion: UploadSuggestion | null;
@@ -350,6 +336,8 @@ interface AnalysisRowProps {
     path: string,
     plan: { localPath: string; filename: string }[],
   ) => void;
+  /** Season folder to rename on the server before uploading, or null. */
+  onFolderRenameChange?: (path: string, rename: SeasonFolderRename | null) => void;
 }
 
 const MEDIA_TYPE_LABELS: Record<MediaType, string> = {
@@ -374,6 +362,7 @@ export default function AnalysisRow({
   onTmdbChange,
   onQualityChange,
   onEpisodePlanChange,
+  onFolderRenameChange,
 }: AnalysisRowProps) {
   const { path, filename, info, error } = result;
 
@@ -478,12 +467,27 @@ export default function AnalysisRow({
   // When the user picks a folder via FTP browser for a TV show, store it here so
   // the auto-calc can still append the season folder on top.
   const [tvBaseOverride, setTvBaseOverride] = useState<string | null>(null);
+  // The season's folder already on the server under another name (found by
+  // title / year / season / TMDB id, or picked in the FTP browser), and
+  // whether to rename it to the standard name before uploading into it.
+  const [existingFolder, setExistingFolder] =
+    useState<ExistingSeasonFolder | null>(null);
+  const existingPickedRef = useRef(false);
+  const [renameExisting, setRenameExisting] = useState(true);
   // tmdbSelected is declared here (before the effects that reference it)
   const [tmdbSelected, setTmdbSelected] = useState<TmdbMatch | null>(tmdbMatch);
   // Year for episode names: the TMDB match, else the one in the file name.
   const tvYear =
     tmdbSelected?.release_date?.slice(0, 4) ??
     (suggestion?.detected_year ? String(suggestion.detected_year) : "");
+  const standardFolderName = buildSeasonFolderName(
+    showName,
+    tvYear || undefined,
+    season,
+    seasonSource,
+    seasonResolution,
+    tmdbSelected?.id,
+  );
   const seasonQuality = {
     source: seasonSource,
     resolution: seasonResolution,
@@ -637,9 +641,15 @@ export default function AnalysisRow({
       seasonResolution,
       tmdbSelected?.id,
     );
-    const newDest = tvBase ? `${tvBase}/${folderName}` : folderName;
-    setDest(newDest);
-    onDestChange(path, newDest);
+    const plan = planSeasonFolder({
+      tvBase,
+      standardName: folderName,
+      existing: existingFolder,
+      renameExisting,
+    });
+    setDest(plan.dest);
+    onDestChange(path, plan.dest);
+    onFolderRenameChange?.(path, plan.rename);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isDirectory,
@@ -651,7 +661,52 @@ export default function AnalysisRow({
     tmdbSelected,
     suggestion,
     tvBaseOverride,
+    existingFolder,
+    renameExisting,
   ]);
+
+  // Look on the server for the folder this season already has (an episode
+  // added to a season in progress), so it is renamed to the standard name
+  // and used instead of creating a second folder next to it.
+  useEffect(() => {
+    if (mediaType !== "tv" || destTouchedRef.current) return;
+    if (existingPickedRef.current) return; // picked by hand in the browser
+    const parent = (
+      tvBaseOverride ||
+      suggestion?.tv_category_dest ||
+      suggestion?.tv_dest ||
+      ""
+    ).replace(/\/$/, "");
+    if (!parent || !showName.trim()) {
+      setExistingFolder(null);
+      return;
+    }
+    const year =
+      tmdbSelected?.release_date?.slice(0, 4) ??
+      (suggestion?.detected_year ? String(suggestion.detected_year) : "");
+    let cancelled = false;
+    const t = setTimeout(() => {
+      invoke<string | null>("find_tv_season_folder", {
+        parent,
+        title: showName,
+        year: year ? Number(year) : null,
+        season,
+        tmdbId: tmdbSelected?.id ?? null,
+      })
+        .then((name) => {
+          if (!cancelled) setExistingFolder(name ? { parent, name } : null);
+        })
+        .catch(() => {
+          // Offline or no permission to list: upload as before.
+          if (!cancelled) setExistingFolder(null);
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mediaType, showName, season, tmdbSelected, suggestion, tvBaseOverride]);
 
   // TV (season folder or single episode): the season quality dropdowns are
   // what gets queued, so report them like FilenameBuilder does for movies.
@@ -691,6 +746,7 @@ export default function AnalysisRow({
           seasonQuality,
           seasonAudioTracks,
           ext,
+          tmdbSelected?.id,
         ),
       );
     } else {
@@ -712,6 +768,7 @@ export default function AnalysisRow({
     tvYear,
     seasonAudioTracks,
     rename,
+    tmdbSelected,
   ]);
 
   // Episode plan: for each video file in the folder, build its renamed filename
@@ -733,6 +790,7 @@ export default function AnalysisRow({
           seasonQuality,
           seasonAudioTracks,
           epExt,
+          tmdbSelected?.id,
         ),
       };
     });
@@ -751,6 +809,7 @@ export default function AnalysisRow({
     tvYear,
     seasonAudioTracks,
     rename,
+    tmdbSelected,
   ]);
 
   // Propagate episode plan to parent whenever it changes
@@ -825,11 +884,16 @@ export default function AnalysisRow({
     destTouchedRef.current = true;
     setDest(val);
     onDestChange(path, val);
+    // A destination typed by hand is used as it is: nothing is renamed.
+    onFolderRenameChange?.(path, null);
   };
 
   const handleMediaTypeChange = (t: MediaType) => {
     setMediaType(t);
     setTvBaseOverride(null); // clear any manual FTP pick so auto-dest recalculates
+    setExistingFolder(null);
+    existingPickedRef.current = false;
+    onFolderRenameChange?.(path, null);
     destTouchedRef.current = false; // allow auto-dest to recalculate for new type
     const baseDest =
       t === "tv" ? (suggestion?.tv_dest ?? "") : (suggestion?.movie_dest ?? "");
@@ -895,16 +959,26 @@ export default function AnalysisRow({
           (isFullSeason ? "Temporadas Completadas" : "Temporadas en emision");
 
         base = `${base}/${catName}`;
+        existingPickedRef.current = false;
         setTvBaseOverride(base);
         destTouchedRef.current = false; // let auto-calc append show folder
       } else if (catIdx === segments.length - 1) {
         // User picked the category folder itself — use as tvBase and let
         // auto-calc append the show/season folder.
+        existingPickedRef.current = false;
         setTvBaseOverride(base);
         destTouchedRef.current = false;
+      } else if (catIdx === segments.length - 2) {
+        // User picked a season folder that is already there: upload into it,
+        // renamed to the standard name (the toggle below can keep its name).
+        const parent = segments.slice(0, -1).join("/");
+        existingPickedRef.current = true;
+        setExistingFolder({ parent, name: segments[segments.length - 1] });
+        setTvBaseOverride(parent);
+        destTouchedRef.current = false;
       } else {
-        // User picked a folder INSIDE the category (show-level or deeper).
-        // Use it directly as the final destination — don't append anything.
+        // User picked a folder deeper inside: use it directly as the final
+        // destination — don't append or rename anything.
         handleDestChange(base);
       }
     } else {
@@ -1880,6 +1954,17 @@ export default function AnalysisRow({
                 />
               )}
             </div>
+            {mediaType === "tv" &&
+              existingFolder &&
+              !destTouchedRef.current &&
+              existingFolder.name !== standardFolderName && (
+                <SeasonFolderNotice
+                  existing={existingFolder.name}
+                  standard={standardFolderName}
+                  renameExisting={renameExisting}
+                  onRenameChange={setRenameExisting}
+                />
+              )}
           </div>
 
           {/* TV season episode plan — shows the flat upload structure with renamed filenames */}
@@ -2006,6 +2091,7 @@ export default function AnalysisRow({
                               seasonQuality,
                               seasonAudioTracks,
                               ext,
+                              tmdbSelected?.id,
                             )
                           : filename}
                       </span>
@@ -2224,6 +2310,73 @@ function TmdbResultRow({
             </span>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** The season already has a folder on the server under another name. */
+function SeasonFolderNotice({
+  existing,
+  standard,
+  renameExisting,
+  onRenameChange,
+}: {
+  existing: string;
+  standard: string;
+  renameExisting: boolean;
+  onRenameChange: (v: boolean) => void;
+}) {
+  return (
+    <div
+      style={{
+        marginTop: 8,
+        padding: "8px 10px",
+        borderRadius: "var(--radius)",
+        border: "1px solid var(--color-border)",
+        background: "var(--color-surface-2)",
+        fontSize: 11,
+        color: "var(--color-text-muted)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 6,
+      }}
+    >
+      <div>
+        Esta temporada ya tiene carpeta en el FTP:{" "}
+        <span style={{ fontFamily: "monospace", color: "var(--color-text)" }}>
+          {existing}
+        </span>
+      </div>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <span style={{ fontSize: 13, color: "var(--color-text)" }}>
+          Renombrarla al nombre estándar
+        </span>
+        <Toggle
+          label="Renombrarla al nombre estándar"
+          checked={renameExisting}
+          onChange={onRenameChange}
+        />
+      </div>
+      <div>
+        {renameExisting ? (
+          <>
+            Se renombrará a{" "}
+            <span style={{ fontFamily: "monospace", color: "var(--color-text)" }}>
+              {standard}
+            </span>{" "}
+            antes de subir, con los capítulos que ya tiene dentro.
+          </>
+        ) : (
+          "Se subirá dentro de la carpeta tal como está."
+        )}
       </div>
     </div>
   );

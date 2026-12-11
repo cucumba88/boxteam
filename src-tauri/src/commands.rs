@@ -3976,10 +3976,12 @@ pub async fn trigger_watchlist_auto_downloads(
         // upgrade, and it also stops a second release of an episode that was
         // already grabbed (e.g. a new 1080p after the 720p) from being
         // downloaded again as a duplicate.
-        if let Some(prev) = group
-            .iter()
-            .find(|c| db.is_watchlist_grabbed(&rel_of(c)).unwrap_or(false))
-        {
+        if let Some(prev) = group.iter().find(|c| {
+            db.is_watchlist_grabbed(&rel_of(c)).unwrap_or(false)
+                || c.season.zip(c.episode).is_some_and(|(s, e)| {
+                    db.is_watchlist_episode_grabbed(c.tmdb_id, s, e).unwrap_or(false)
+                })
+        }) {
             println!("[watchlist] auto-download: '{}' already grabbed previously ('{}'), skipping",
                 item.filename, prev.filename);
             continue;
@@ -4610,6 +4612,66 @@ pub async fn ftp_list_dir(
         })
         .collect();
     Ok(dirs)
+}
+
+/// The folder inside `parent` (a series category folder) that already holds
+/// `season` of the show, if any: see [`crate::season_folder::find_season_folder`].
+/// None also when `parent` does not exist yet.
+#[tauri::command]
+pub async fn find_tv_season_folder(
+    parent: String,
+    title: String,
+    year: Option<u32>,
+    season: u32,
+    tmdb_id: Option<i64>,
+    state: tauri::State<'_, crate::db::Db>,
+) -> Result<Option<String>, String> {
+    let config = state.load_config()?;
+    let entries = match crate::ftp::list_raw(&crate::ftp::FtpEndpoint::from_config(&config), &parent).await {
+        Ok(e) => e,
+        // A category folder that is not there yet has no season folders.
+        Err(e) if e.starts_with("CWD ") => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let dirs = parse_dir_names(entries);
+    Ok(crate::season_folder::find_season_folder(&dirs, &title, year, season, tmdb_id))
+}
+
+/// Rename the season folder `parent/from` to its standard name `to` before
+/// an episode is uploaded into it. Waiting uploads into it and the indexed
+/// files under it follow the new name. Refuses while an upload is running
+/// into it, or when a folder named `to` already exists.
+#[tauri::command]
+pub async fn rename_tv_season_folder(
+    parent: String,
+    from: String,
+    to: String,
+    state: tauri::State<'_, crate::db::Db>,
+    upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
+) -> Result<(), String> {
+    crate::season_folder::validate_folder_name(&from)?;
+    crate::season_folder::validate_folder_name(&to)?;
+    if from == to {
+        return Ok(());
+    }
+    let parent = parent.trim_end_matches('/').to_string();
+    let old_dir = format!("{parent}/{from}");
+    let new_dir = format!("{parent}/{to}");
+    // Check before touching the server; the rebase waits until the rename
+    // went through.
+    upload_queue.lock().unwrap().check_no_upload_into(&old_dir)?;
+    let config = state.load_config()?;
+    crate::ftp::rename_dir(&crate::ftp::FtpEndpoint::from_config(&config), &parent, &from, &to).await?;
+    let moved = upload_queue.lock().unwrap().rebase_dest(&old_dir, &new_dir).unwrap_or(0);
+    if moved > 0 {
+        persist_upload_state(state.inner(), upload_queue.inner());
+    }
+    if let Err(e) = state.rename_ftp_dir(&old_dir, &new_dir, &config.ftp_root) {
+        // The next index run picks the new paths up anyway.
+        eprintln!("[rename_tv_season_folder] index update failed: {e}");
+    }
+    println!("[rename_tv_season_folder] '{old_dir}' → '{new_dir}' ({moved} waiting upload(s) moved)");
+    Ok(())
 }
 
 /// Build a standard media filename from components.

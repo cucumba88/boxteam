@@ -141,6 +141,20 @@ describe("standard upload name", () => {
     );
   });
 
+  it("ends an episode with the show's TMDB id tag", () => {
+    expect(
+      releaseName({
+        title: "Tulsa King",
+        year: "2022",
+        episodeTag: "S04E01",
+        tags: tags({ source: "WEB-DL", subs: false, hdr: "DV" }),
+        tmdbId: 153312,
+      }),
+    ).toBe(
+      "Tulsa King (2022) S04E01 (WEB-DL.1080P.HEVC.X265.10BIT.SPA.ENG.EAC3 5.1.AC3 5.1)[Dolby Vision] {tmdb-153312}",
+    );
+  });
+
   it("drops characters that are not valid in file names", () => {
     expect(
       releaseName({ title: "Dune: Parte dos", year: "2024", tags: tags({ hdr: "HDR10+" }) }),
