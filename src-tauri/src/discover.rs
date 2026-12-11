@@ -41,17 +41,21 @@ const TV_NOISE_GENRES: &str = "10763%7C10764%7C10766%7C10767";
 struct Platform {
     ids: &'static [i64],
     networks: &'static [i64],
+    /// Words TMDB writes in a release's note ("Netflix") for a premiere on
+    /// the platform: films list no platform before they're out, but their
+    /// Spanish digital release often names it.
+    notes: &'static [&'static str],
 }
 
 const PLATFORMS: &[Platform] = &[
-    Platform { ids: &[8, 1796], networks: &[213] },          // Netflix
-    Platform { ids: &[119, 2100], networks: &[1024] },       // Prime Video
-    Platform { ids: &[1899, 384], networks: &[49, 3186] },   // Max / HBO Max
-    Platform { ids: &[337], networks: &[2739] },             // Disney+
-    Platform { ids: &[350], networks: &[2552] },             // Apple TV+
-    Platform { ids: &[149, 2241], networks: &[] },           // Movistar Plus+
-    Platform { ids: &[1773], networks: &[] },                // SkyShowtime
-    Platform { ids: &[63], networks: &[] },                  // Filmin
+    Platform { ids: &[8, 1796], networks: &[213], notes: &["netflix"] },
+    Platform { ids: &[119, 2100], networks: &[1024], notes: &["prime video", "amazon"] },
+    Platform { ids: &[1899, 384], networks: &[49, 3186], notes: &["hbo", "max"] },
+    Platform { ids: &[337], networks: &[2739], notes: &["disney"] },
+    Platform { ids: &[350], networks: &[2552], notes: &["apple"] },
+    Platform { ids: &[149, 2241], networks: &[], notes: &["movistar"] },
+    Platform { ids: &[1773], networks: &[], notes: &["skyshowtime"] },
+    Platform { ids: &[63], networks: &[], notes: &["filmin"] },
 ];
 
 fn platform(id: i64) -> Option<&'static Platform> {
@@ -475,10 +479,156 @@ async fn fetch_single(
         .filter_map(|raw| to_item(raw, media))
         .take(ROW_LEN)
         .collect();
+    if kind == DiscoverKind::Upcoming && media == Single::Movie {
+        if let Some(pl) = provider.and_then(platform) {
+            let announced = announced_films(api_key, pl, today).await;
+            eprintln!("[discover] upcoming films announced in release notes: {}", announced.len());
+            for film in announced {
+                if !items.iter().any(|i| i.id == film.id) {
+                    items.push(film);
+                }
+            }
+            items.sort_by(|a, b| a.event_date.cmp(&b.event_date));
+            items.truncate(ROW_LEN);
+        }
+    }
     enrich(api_key, &mut items, kind, today).await;
     eprintln!("[discover] {kind:?} {media:?} provider={provider:?}: {} titles", items.len());
     store(key, &items);
     Ok(items)
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawReleaseDate {
+    #[serde(rename = "type")]
+    kind: Option<i64>,
+    release_date: Option<String>,
+    note: Option<String>,
+}
+#[derive(Debug, Deserialize, Default)]
+struct RawCountryReleases {
+    iso_3166_1: String,
+    #[serde(default)]
+    release_dates: Vec<RawReleaseDate>,
+}
+#[derive(Debug, Deserialize, Default)]
+struct RawReleaseDates {
+    #[serde(default)]
+    results: Vec<RawCountryReleases>,
+}
+
+/// The day a film premieres digitally in `WATCH_REGION` on the platform, if
+/// its release note names it ("Netflix"), from `today` on.
+fn platform_premiere(dates: &RawReleaseDates, pl: &Platform, today: NaiveDate) -> Option<String> {
+    let today_s = day(today);
+    dates
+        .results
+        .iter()
+        .filter(|c| c.iso_3166_1 == WATCH_REGION)
+        .flat_map(|c| c.release_dates.iter())
+        .filter(|d| matches!(d.kind, Some(4) | Some(6)))
+        .filter(|d| {
+            let note = d.note.as_deref().unwrap_or_default().to_lowercase();
+            pl.notes.iter().any(|w| note.contains(w))
+        })
+        .filter_map(|d| d.release_date.as_deref().map(|r| r.chars().take(10).collect::<String>()))
+        .filter(|d| d.as_str() > today_s.as_str())
+        .min()
+}
+
+type NotesMap = HashMap<i64, (Instant, RawReleaseDates)>;
+static RELEASE_NOTES: LazyLock<Mutex<NotesMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+async fn release_dates(api_key: &str, id: i64) -> Option<RawReleaseDates> {
+    if let Ok(cache) = RELEASE_NOTES.lock() {
+        if let Some((at, d)) = cache.get(&id) {
+            if at.elapsed() < EXTRA_TTL {
+                return Some(RawReleaseDates {
+                    results: d
+                        .results
+                        .iter()
+                        .map(|c| RawCountryReleases {
+                            iso_3166_1: c.iso_3166_1.clone(),
+                            release_dates: c
+                                .release_dates
+                                .iter()
+                                .map(|r| RawReleaseDate {
+                                    kind: r.kind,
+                                    release_date: r.release_date.clone(),
+                                    note: r.note.clone(),
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                });
+            }
+        }
+    }
+    let url = format!("https://api.themoviedb.org/3/movie/{id}/release_dates?api_key={api_key}");
+    let mut raw: RawReleaseDates = crate::tmdb::fetch_json_with_retry(&url, "discover release dates").await.ok()?;
+    // Only Spain matters: keep the cache small.
+    raw.results.retain(|c| c.iso_3166_1 == WATCH_REGION);
+    if let Ok(mut cache) = RELEASE_NOTES.lock() {
+        if cache.len() >= EXTRA_MAX_ENTRIES {
+            cache.clear();
+        }
+        let copy = RawReleaseDates {
+            results: raw
+                .results
+                .iter()
+                .map(|c| RawCountryReleases {
+                    iso_3166_1: c.iso_3166_1.clone(),
+                    release_dates: c
+                        .release_dates
+                        .iter()
+                        .map(|r| RawReleaseDate { kind: r.kind, release_date: r.release_date.clone(), note: r.note.clone() })
+                        .collect(),
+                })
+                .collect(),
+        };
+        cache.insert(id, (Instant::now(), copy));
+    }
+    Some(raw)
+}
+
+/// Upcoming digital premieres in Spain whose release note names the
+/// platform: two pages of TMDB's upcoming digital releases, each checked.
+async fn announced_films(api_key: &str, pl: &'static Platform, today: NaiveDate) -> Vec<DiscoverItem> {
+    let mut candidates: Vec<DiscoverItem> = Vec::new();
+    for page in 1..=2 {
+        let url = format!(
+            "https://api.themoviedb.org/3/discover/movie?language={LANGUAGE}&include_adult=false&region={WATCH_REGION}\
+             &with_release_type=4%7C6&release_date.gte={}&release_date.lte={}&sort_by=popularity.desc&page={page}&api_key={api_key}",
+            day(today + ChronoDuration::days(1)),
+            day(today + ChronoDuration::days(UPCOMING_MOVIE_DAYS)),
+        );
+        let Ok(raw) = crate::tmdb::fetch_json_with_retry::<RawPage>(&url, "discover upcoming digital").await else {
+            break;
+        };
+        candidates.extend(raw.results.into_iter().filter_map(|r| to_item(r, Single::Movie)));
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for (idx, film) in candidates.iter().enumerate() {
+        let key = api_key.to_string();
+        let id = film.id;
+        set.spawn(async move { (idx, release_dates(&key, id).await) });
+    }
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok((idx, Some(dates))) = joined {
+            if let Some(date) = platform_premiere(&dates, pl, today) {
+                hits.push((idx, date));
+            }
+        }
+    }
+    hits.sort();
+    hits.into_iter()
+        .filter_map(|(idx, date)| {
+            let mut film = candidates.get(idx)?.clone();
+            film.event_date = Some(date);
+            Some(film)
+        })
+        .collect()
 }
 
 /// Films and series of one row in one list, alternating so neither crowds
@@ -757,6 +907,25 @@ mod tests {
         assert_eq!(merged.iter().map(|i| i.id).collect::<Vec<_>>(), vec![5, 9, 5]);
         let soon = merge(DiscoverKind::Upcoming, vec![a], vec![b]);
         assert_eq!(soon[0].event_date.as_deref(), Some("2026-12-20"));
+    }
+
+    #[test]
+    fn finds_a_platform_premiere_in_the_release_notes() {
+        let raw: RawReleaseDates = serde_json::from_str(
+            r#"{"results":[
+                {"iso_3166_1":"US","release_dates":[{"type":4,"release_date":"2026-12-20T00:00:00.000Z","note":"Netflix"}]},
+                {"iso_3166_1":"ES","release_dates":[
+                    {"type":3,"release_date":"2026-12-15T00:00:00.000Z","note":""},
+                    {"type":4,"release_date":"2026-12-24T00:00:00.000Z","note":"Netflix"}
+                ]}
+            ]}"#,
+        )
+        .unwrap();
+        let netflix = platform(8).unwrap();
+        assert_eq!(platform_premiere(&raw, netflix, today()).as_deref(), Some("2026-12-24"));
+        assert_eq!(platform_premiere(&raw, platform(337).unwrap(), today()), None);
+        let past = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+        assert_eq!(platform_premiere(&raw, netflix, past), None, "already out");
     }
 
     #[test]
