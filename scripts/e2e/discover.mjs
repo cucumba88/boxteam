@@ -224,6 +224,17 @@ try {
     await shot("02-discover");
   });
 
+  await check("the page scrolls with the mouse wheel / finger", async () => {
+    const scroller = page.getByTestId("discover-scroller");
+    const box = await scroller.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height / 2, 300));
+    await page.mouse.wheel(0, 900);
+    await page.waitForTimeout(400);
+    const top = await scroller.evaluate((el) => el.scrollTop);
+    assert.ok(top > 300, `scrollTop ${top}`);
+    await scroller.evaluate((el) => el.scrollTo(0, 0));
+  });
+
   await check("marks library, requested and followed titles", async () => {
     assert.match(await card("movie", 100).getAttribute("aria-label"), /En tu biblioteca/);
     assert.match(await card("movie", 102).getAttribute("aria-label"), /Pedida/);

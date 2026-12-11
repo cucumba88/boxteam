@@ -154,7 +154,19 @@ export default function DiscoverTab({
   const openStatus = openItem ? statusOf(openItem, index) : null;
 
   return (
-    <div style={{ padding: `${isMobile ? 12 : 20}px 0 ${isMobile ? 96 : 40}px`, minWidth: 0 }}>
+    // The section area doesn't scroll by itself: like the other tabs,
+    // Descubrir is its own vertical scroller.
+    <div
+      data-testid="discover-scroller"
+      style={{
+        height: "100%",
+        overflowY: "auto",
+        overscrollBehavior: "contain",
+        padding: `${isMobile ? 12 : 20}px 0 ${isMobile ? 96 : 40}px`,
+        minWidth: 0,
+        boxSizing: "border-box",
+      }}
+    >
       <div
         style={{
           display: "flex",
