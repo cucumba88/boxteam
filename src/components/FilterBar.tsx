@@ -680,7 +680,7 @@ export default function FilterBar({
             {platformOptions.map((p) => (
               <Pill
                 key={p.id}
-                icon={<PlatformLogo providerId={p.id} size={12} />}
+                icon={<PlatformLogo providerId={p.id} size={16} />}
                 label={p.name}
                 count={platformCounts.get(p.id) ?? 0}
                 active={filters.platform === String(p.id)}

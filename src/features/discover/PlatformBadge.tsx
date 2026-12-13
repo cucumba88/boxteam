@@ -1,4 +1,4 @@
-import PlatformLogo from "../../components/PlatformLogo";
+import PlatformLogo, { bundledLogoUrl } from "../../components/PlatformLogo";
 import { PROVIDER_BY_ID } from "../../utils/providers";
 import { TMDB_LOGO, type DiscoverProvider } from "./types";
 
@@ -9,14 +9,16 @@ interface PlatformBadgeProps {
   size: number;
 }
 
-/** A platform's TMDB logo, or the app's own glyph when TMDB has none. */
+/** A platform's TMDB logo (bundled copy when we have it), or the app's own glyph when TMDB has none. */
 export default function PlatformBadge({ providerId, providers, size }: PlatformBadgeProps) {
   const tmdb = providers.get(providerId);
   const name = tmdb?.provider_name ?? PROVIDER_BY_ID.get(providerId)?.name ?? "";
-  if (tmdb?.logo_path) {
+  // Bundled copy first (no network), then TMDB's live logo.
+  const src = bundledLogoUrl(providerId) ?? (tmdb?.logo_path ? `${TMDB_LOGO}${tmdb.logo_path}` : undefined);
+  if (src) {
     return (
       <img
-        src={`${TMDB_LOGO}${tmdb.logo_path}`}
+        src={src}
         alt={name}
         title={name}
         width={size}

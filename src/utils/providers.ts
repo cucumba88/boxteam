@@ -4,6 +4,12 @@
 // looking up the id in TMDB's response and picking a matching `iconSlug`
 // from simple-icons (https://simpleicons.org). When no icon exists, leave
 // `iconSlug` undefined and PlatformLogo will fall back to a 2-letter glyph.
+//
+// PlatformLogo prefers TMDB's own logo, bundled in src/assets/providers/<id>.png
+// so it works offline. After adding a provider, run
+//   TMDB_API_KEY=… node scripts/fetch-provider-logos.mjs
+// to download its logo. simple-icons / the glyph remain the fallback for
+// providers TMDB has no logo for.
 
 export interface ProviderEntry {
   /** TMDB provider_id */
@@ -29,8 +35,8 @@ export const PROVIDER_LIST: ProviderEntry[] = [
   { id: 1773, name: "SkyShowtime",    fallback: "SK" },
   { id: 149,  name: "Movistar Plus+", iconSlug: "movistar" },
   { id: 63,   name: "Filmin",         fallback: "Fi" },
-  { id: 446,  name: "Pluto TV",       fallback: "Pl" },
-  { id: 567,  name: "atresplayer",    fallback: "AP" },
+  { id: 300,  name: "Pluto TV",       fallback: "Pl" },
+  { id: 62,   name: "atresplayer",    fallback: "AP" },
   { id: 37,   name: "Showtime",       iconSlug: "showtime" },
   { id: 188,  name: "YouTube Premium", iconSlug: "youtube" },
   { id: 35,   name: "Rakuten TV",     iconSlug: "rakuten" },
