@@ -9,6 +9,10 @@ import {
   watchUntilIdle,
 } from "./indexingStatus";
 import { applyItemUpdates, normalizeStreamedItem } from "./itemUpdates";
+import {
+  createLibraryFreshness,
+  type LibraryStatus,
+} from "./libraryFreshness";
 
 export interface MediaItem {
   id: number;
@@ -421,6 +425,34 @@ export function useIndexing() {
   useEffect(() => {
     if (isTauri()) return;
 
+    // ── Keeping the list current ──────────────────────────────────────────
+    // Every reload goes through `freshness`, which also compares the
+    // server's library fingerprint when the tab comes back into view, on the
+    // idle heartbeat and when a background job ends (see libraryFreshness).
+    const freshness = createLibraryFreshness({
+      fetchStatus: () => call<LibraryStatus>("get_indexing_status"),
+      loadItems: async () => {
+        invalidateMedia();
+        const loaded = await call<MediaItem[]>("get_all_media");
+        rebuildIndex(loaded);
+        setItems(loaded);
+      },
+      isVisible: () => document.visibilityState === "visible",
+    });
+    const reloadLibrary = () => {
+      freshness.reloadNow().catch(console.error);
+    };
+    const checkLibrary = () => {
+      freshness.check().catch(console.error);
+    };
+    const onBackInView = () => {
+      freshness.onVisible().catch(console.error);
+    };
+    document.addEventListener("visibilitychange", onBackInView);
+    window.addEventListener("focus", onBackInView);
+    window.addEventListener("pageshow", onBackInView);
+    window.addEventListener("online", onBackInView);
+
     // ── WebSocket (real-time push) ────────────────────────────────────────
     const handleWsEvent = (event: string, payload: unknown) => {
       const p = payload as Record<string, unknown>;
@@ -447,6 +479,9 @@ export function useIndexing() {
         setMetaRefreshProgress({ done, total });
         if (done >= total) {
           setTimeout(() => setMetaRefreshProgress(null), 1500);
+          // TMDB matches are not pushed to web clients one by one; pick
+          // them up once the job (e.g. the top-up after an index) ends.
+          checkLibrary();
         }
       } else if (event === "index:complete") {
         setProgress(null);
@@ -459,13 +494,7 @@ export function useIndexing() {
         addLog(
           `✓ Done — ${p.total} files indexed, ${p.new_items} new, ${p.removed ?? 0} stale items removed`,
         );
-        invalidateMedia();
-        call<MediaItem[]>("get_all_media")
-          .then((loaded) => {
-            rebuildIndex(loaded);
-            setItems(loaded);
-          })
-          .catch(console.error);
+        reloadLibrary();
       } else if (event === "index:error") {
         setIndexError((p.message as string) ?? "Unknown error");
         setProgress(null);
@@ -480,23 +509,19 @@ export function useIndexing() {
         setWatchProvidersProgress({ done, total });
         if (done >= total) {
           setTimeout(() => setWatchProvidersProgress(null), 1500);
+          checkLibrary();
         }
       } else if (event === "ratings:complete") {
         // The ratings refresh job deliberately doesn't broadcast per-item
         // updates over WS (it would flood the page with re-renders). When
-        // the job wraps up we pull a fresh snapshot in one shot so the new
-        // IMDb / TVDB columns appear without manual refresh.
-        invalidateMedia();
-        call<MediaItem[]>("get_all_media")
-          .then((loaded) => {
-            rebuildIndex(loaded);
-            setItems(loaded);
-          })
-          .catch(console.error);
+        // the job wraps up we check the fingerprint and pull a fresh
+        // snapshot only if something changed.
+        checkLibrary();
       }
     };
 
-    const stopWs = connectWs(handleWsEvent);
+    // Events sent while the socket was down are lost: catch up on reconnect.
+    const stopWs = connectWs(handleWsEvent, checkLibrary);
 
     // ── Polling fallback (status check only) ─────────────────────────────
     // Polls fast (5 s) while indexing, slow (60 s) when idle. The fast mode
@@ -516,7 +541,9 @@ export function useIndexing() {
 
     const poll = async () => {
       try {
-        const status = await call<{ running: boolean }>("get_indexing_status");
+        const status = await call<LibraryStatus & { running: boolean }>(
+          "get_indexing_status",
+        );
         const running = status.running;
         setIsIndexing(running);
 
@@ -524,14 +551,15 @@ export function useIndexing() {
           // Transition detected via poll (WS event may have been missed during reconnect).
           setProgress(null);
           setTmdbProgress(null);
-          invalidateMedia();
-          const loaded = await call<MediaItem[]>("get_all_media");
-          rebuildIndex(loaded);
-          setItems(loaded);
+          await freshness.reloadNow();
           setCompletionSummary({ newItems: null, removed: null });
         } else if (!wasRunning && running) {
           setIndexError(null);
           setCompletionSummary(null);
+        } else if (!running) {
+          // Idle heartbeat: a pass that ran while this tab slept, or a job
+          // whose end we never heard, shows up as a new fingerprint.
+          await freshness.check(status);
         }
 
         wasRunning = running;
@@ -549,6 +577,10 @@ export function useIndexing() {
     return () => {
       stopWs();
       if (timerId !== null) window.clearTimeout(timerId);
+      document.removeEventListener("visibilitychange", onBackInView);
+      window.removeEventListener("focus", onBackInView);
+      window.removeEventListener("pageshow", onBackInView);
+      window.removeEventListener("online", onBackInView);
     };
   }, []);
 

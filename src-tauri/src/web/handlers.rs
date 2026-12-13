@@ -1062,7 +1062,8 @@ pub async fn indexing_status_handler(
 ) -> ApiResult<Json<crate::web::dto::IndexingStatusResponse>> {
     let running = crate::commands::is_indexing_running();
     let last_indexed_at = state.db.load_last_indexed_at().ok().flatten();
-    Ok(Json(IndexingStatusResponse { running, last_indexed_at }))
+    let library_rev = state.db.library_revision().ok();
+    Ok(Json(IndexingStatusResponse { running, last_indexed_at, library_rev }))
 }
 
 // ── Settings ─────────────────────────────────────────────────────────────────

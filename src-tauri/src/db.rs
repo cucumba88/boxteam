@@ -2058,6 +2058,40 @@ impl Db {
         self.load_app_value("last_indexed_at")
     }
 
+    /// A cheap fingerprint of what the Library grid shows. Web tabs compare
+    /// it when they come back into view (and on their idle heartbeat) and
+    /// only download the whole list again when it changed: the list is
+    /// megabytes for a big library, the fingerprint one short string.
+    /// Covers new and removed files, TMDB matches and un-matches, ratings
+    /// and streaming platforms.
+    pub fn library_revision(&self) -> Result<String, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT COUNT(*), COALESCE(MAX(id), 0), COUNT(tmdb_id), TOTAL(tmdb_id),
+                    COALESCE(MAX(metadata_at), ''), COALESCE(MAX(ratings_fetched_at), ''),
+                    TOTAL(LENGTH(tmdb_poster)), TOTAL(LENGTH(tmdb_watch_providers)),
+                    TOTAL(imdb_rating), TOTAL(tvdb_rating)
+             FROM media_items",
+            [],
+            |r| {
+                Ok(format!(
+                    "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, f64>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, f64>(6)?,
+                    r.get::<_, f64>(7)?,
+                    r.get::<_, f64>(8)?,
+                    r.get::<_, f64>(9)?,
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())
+    }
+
     // ── WebGUI config ──────────────────────────────────────────────────────
 
     pub fn save_webgui_config(&self, c: &WebGuiConfig) -> Result<(), String> {
@@ -4340,6 +4374,23 @@ mod tests {
             .expect("insert a");
         db.upsert_media("/Series/B.S01E01.mkv", "B.S01E01.mkv", Some(1), &parsed("B"), Some("tv"), None, "/")
             .expect("insert b");
+    }
+
+    #[test]
+    fn library_revision_changes_with_the_library_only() {
+        let db = in_memory_db();
+        let empty = db.library_revision().expect("rev");
+        db.upsert_media("/Peliculas/A.mkv", "A.mkv", Some(1), &parsed("A"), Some("movie"), None, "/")
+            .expect("insert a");
+        let one = db.library_revision().expect("rev");
+        assert_ne!(empty, one, "a new file changes it");
+        db.save_app_value("tmdb_api_key", "x").expect("save config");
+        assert_eq!(one, db.library_revision().expect("rev"), "settings don't");
+        db.upsert_media("/Peliculas/A.mkv", "A.mkv", Some(1), &parsed("A"), Some("movie"), None, "/")
+            .expect("re-scan a");
+        assert_eq!(one, db.library_revision().expect("rev"), "a re-scan of the same file doesn't");
+        db.reset_library().expect("reset");
+        assert_eq!(empty, db.library_revision().expect("rev"));
     }
 
     #[test]
