@@ -140,6 +140,8 @@ pub struct RetryGroupUploadsRequest {
 pub struct IndexingStatusResponse {
     pub running: bool,
     pub last_indexed_at: Option<String>,
+    /// `Db::library_revision`: changes whenever the Library list would.
+    pub library_rev: Option<String>,
 }
 
 // ── Server info ──────────────────────────────────────────────────────────────

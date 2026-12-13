@@ -325,12 +325,16 @@ export async function call<T>(
  *
  * Returns a cleanup function that closes the socket.
  * Automatically reconnects on unexpected close (with a 3-second delay).
+ * `onReconnect` runs when a reconnect succeeds: events sent while the socket
+ * was down are lost, so the caller should catch up.
  */
 export function connectWs(
   onEvent: (event: string, payload: unknown) => void,
+  onReconnect?: () => void,
 ): () => void {
   let ws: WebSocket | null = null;
   let stopped = false;
+  let everOpened = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   function connect() {
@@ -340,6 +344,11 @@ export function connectWs(
     const url = `${protocol}//${window.location.host}/api/ws?token=${encodeURIComponent(token)}`;
 
     ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      if (everOpened) onReconnect?.();
+      everOpened = true;
+    };
 
     ws.onmessage = (e) => {
       try {

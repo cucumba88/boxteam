@@ -2036,6 +2036,7 @@ pub fn get_indexing_status(
     crate::web::dto::IndexingStatusResponse {
         running: is_indexing_running(),
         last_indexed_at: state.load_last_indexed_at().ok().flatten(),
+        library_rev: state.library_revision().ok(),
     }
 }
 
