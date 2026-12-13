@@ -33,6 +33,23 @@ const ICONS: Record<string, SimpleIcon> = {
 };
 const slugToExport = (slug: string): SimpleIcon | undefined => ICONS[slug];
 
+// TMDB's official platform logos, downloaded by scripts/fetch-provider-logos.mjs
+// and bundled so they show offline. Keyed by TMDB provider id.
+const TMDB_LOGOS: Record<number, string> = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<string>("../assets/providers/*.png", {
+      eager: true,
+      query: "?url",
+      import: "default",
+    }),
+  ).map(([file, url]) => [Number(file.match(/(\d+)\.png$/)?.[1]), url]),
+);
+
+/** URL of the bundled TMDB logo for a platform, if we have one. */
+export function bundledLogoUrl(providerId: number): string | undefined {
+  return TMDB_LOGOS[providerId];
+}
+
 function fallbackGlyph(entry: ProviderEntry): string {
   if (entry.fallback) return entry.fallback;
   const words = entry.name.split(/\s+/);
@@ -48,6 +65,28 @@ interface Props {
 export default function PlatformLogo({ providerId, size = 14 }: Props) {
   const entry = PROVIDER_BY_ID.get(providerId);
   if (!entry) return null;
+
+  const logo = TMDB_LOGOS[providerId];
+  if (logo) {
+    return (
+      <img
+        src={logo}
+        alt=""
+        aria-hidden="true"
+        width={size}
+        height={size}
+        draggable={false}
+        style={{
+          width: size,
+          height: size,
+          flexShrink: 0,
+          display: "inline-block",
+          borderRadius: Math.max(3, Math.round(size * 0.24)),
+          objectFit: "cover",
+        }}
+      />
+    );
+  }
 
   const icon = entry.iconSlug ? slugToExport(entry.iconSlug) : undefined;
   if (icon) {

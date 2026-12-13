@@ -391,7 +391,7 @@ export default function DetailPanel({
                       color: "var(--color-text)",
                     }}
                   >
-                    <PlatformLogo providerId={id} size={13} />
+                    <PlatformLogo providerId={id} size={15} />
                     <span>{provider.name}</span>
                   </span>
                 );

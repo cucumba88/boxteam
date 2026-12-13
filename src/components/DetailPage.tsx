@@ -645,8 +645,8 @@ export default function DetailPage({
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: 6,
-                      padding: "4px 10px",
+                      gap: 7,
+                      padding: "3px 10px 3px 4px",
                       borderRadius: 999,
                       background:
                         "color-mix(in srgb, var(--color-surface-2) 80%, transparent)",
@@ -657,7 +657,7 @@ export default function DetailPage({
                       fontWeight: 600,
                     }}
                   >
-                    <PlatformLogo providerId={id} size={13} />
+                    <PlatformLogo providerId={id} size={18} />
                     <span>{provider.name}</span>
                   </span>
                 );

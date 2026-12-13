@@ -103,7 +103,7 @@ export default function FilterChipRow({
       chips.push({
         key: `platform:${filters.platform}`,
         label: provider ? provider.name : filters.platform,
-        icon: <PlatformLogo providerId={id} size={11} />,
+        icon: <PlatformLogo providerId={id} size={14} />,
         clear: () => onChange({ ...filters, platform: "" }),
       });
     }
