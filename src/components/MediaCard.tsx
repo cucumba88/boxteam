@@ -441,6 +441,7 @@ function MediaCard({
           !badges?.downloaded &&
           (!downloadItem ||
             downloadItem.status === "error" ||
+            downloadItem.status === "paused" ||
             downloadItem.status === "cancelled") && (
             <button
               type="button"

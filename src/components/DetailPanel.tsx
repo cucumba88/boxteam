@@ -683,6 +683,8 @@ export default function DetailPanel({
                         ? t(language, "detail.alreadyDownloaded")
                         : versionIsBroken
                           ? t(language, "detail.brokenCopy")
+                          : versionDownloadItem?.status === "paused"
+                          ? t(language, "downloads.resume")
                           : versionDownloadItem?.status === "downloading"
                           ? t(language, "downloads.downloading")
                           : versionIsActive
@@ -1237,7 +1239,7 @@ function renderDownloadButton(
           aria-hidden="true"
           style={{ display: "block" }}
         />
-        {t(language, "detail.download")}
+        {t(language, dlStatus === "paused" ? "downloads.resume" : "detail.download")}
       </span>
     </button>
   );

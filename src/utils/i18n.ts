@@ -432,6 +432,8 @@ const messages = {
 
   "downloads.queued": { es: "En cola", en: "Queued" },
   "downloads.downloading": { es: "Descargando", en: "Downloading…" },
+  "downloads.reconnecting": { es: "Reconectando", en: "Reconnecting" },
+  "downloads.paused": { es: "Pausada", en: "Paused" },
   "downloads.done": { es: "Completada", en: "Done" },
   "downloads.error": { es: "Error", en: "Error" },
   "downloads.cancelled": { es: "Cancelada", en: "Cancelled" },
@@ -468,6 +470,8 @@ const messages = {
     en: "Track download progress, retry failures, and open completed items from one place.",
   },
   "downloads.cancel": { es: "Cancelar", en: "Cancel" },
+  "downloads.pause": { es: "Pausar", en: "Pause" },
+  "downloads.resume": { es: "Reanudar", en: "Resume" },
   "downloads.retry": { es: "Reintentar", en: "Retry" },
   "downloads.redownload": { es: "Volver a descargar", en: "Download again" },
   "downloads.openFolder": { es: "Abrir carpeta", en: "Open folder" },

@@ -5,6 +5,8 @@ import {
   Download,
   Folder,
   Loader2,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   Trash2,
@@ -15,6 +17,7 @@ import type { AppLanguage } from "../utils/mediaLanguage";
 import { t } from "../utils/i18n";
 import { isTauri } from "../lib/transport";
 import { formatBytes } from "../lib/format";
+import { percentOf } from "../lib/progressFormat";
 import Button from "./ui/Button";
 import ConfirmDialog from "./ConfirmDialog";
 import {
@@ -44,6 +47,7 @@ function shortPath(p: string): string {
 const TO_TRANSFER_STATUS: Record<DownloadItem["status"], TransferStatus> = {
   queued: "queued",
   downloading: "active",
+  paused: "paused",
   done: "done",
   error: "error",
   cancelled: "cancelled",
@@ -53,6 +57,7 @@ function DownloadRow({
   item,
   language,
   onCancel,
+  onPause,
   onRetry,
   onOpenFolder,
   onDelete,
@@ -60,11 +65,18 @@ function DownloadRow({
   item: DownloadItem;
   language: AppLanguage;
   onCancel: () => void;
+  onPause: () => void;
   onRetry: () => void;
   onOpenFolder: () => void;
   onDelete: () => void;
 }) {
+  const es = language === "es";
   const isActive = item.status === "queued" || item.status === "downloading";
+  const isPaused = item.status === "paused";
+  const reconnecting = item.status === "downloading" && (item.attempt ?? 0) > 0;
+  const pct = percentOf(item.bytes_done, item.bytes_total);
+  // Bytes waiting on disk that the download goes on from.
+  const halfway = item.bytes_done > 0 && item.bytes_done < item.bytes_total;
   const canRetry = item.status === "error" || item.status === "cancelled";
   const isDone = item.status === "done";
   const canOpenFolder = isDone && isTauri();
@@ -77,19 +89,35 @@ function DownloadRow({
   return (
     <TransferCard
       status={TO_TRANSFER_STATUS[item.status]}
-      statusLabel={t(language, `downloads.${item.status}` as never)}
+      // Reconnecting: the connection was cut and it goes on by itself.
+      statusLabel={t(language, (reconnecting ? "downloads.reconnecting" : `downloads.${item.status}`) as never)}
       title={item.media_title ?? item.filename}
       subtitle={item.media_title ? item.filename : undefined}
       actions={
         <>
           {isActive && (
+            <Button size="sm" variant="secondary" icon={Pause} onClick={onPause}>
+              {t(language, "downloads.pause")}
+            </Button>
+          )}
+          {isPaused && (
+            <Button size="sm" variant="primary" icon={Play} onClick={onRetry}>
+              {t(language, "downloads.resume")}
+            </Button>
+          )}
+          {(isActive || isPaused) && (
             <Button size="sm" variant="danger" icon={X} onClick={onCancel}>
               {t(language, "downloads.cancel")}
             </Button>
           )}
           {canRetry && (
-            <Button size="sm" variant="secondary" icon={RefreshCw} onClick={onRetry}>
-              {t(language, "downloads.retry")}
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={item.status === "error" && halfway ? Play : RefreshCw}
+              onClick={onRetry}
+            >
+              {t(language, item.status === "error" && halfway ? "downloads.resume" : "downloads.retry")}
             </Button>
           )}
           {isDone && (
@@ -130,6 +158,20 @@ function DownloadRow({
       {item.status === "queued" && (
         <TransferNote icon={Clock} text={t(language, "downloads.waiting")} />
       )}
+      {isPaused && (
+        <TransferNote
+          icon={Pause}
+          text={
+            halfway
+              ? es
+                ? `Pausada en ${formatBytes(item.bytes_done)} de ${formatBytes(item.bytes_total)} (${pct}%) · al reanudar sigue desde ahí`
+                : `Paused at ${formatBytes(item.bytes_done)} of ${formatBytes(item.bytes_total)} (${pct}%) · resumes from there`
+              : es
+                ? "Pausada · no empezará hasta que la reanudes"
+                : "Paused · won't start until you resume it"
+          }
+        />
+      )}
       {finished && (
         <TransferMeta
           items={[
@@ -137,6 +179,11 @@ function DownloadRow({
               key: "size",
               label: formatBytes(item.bytes_total),
             },
+            item.status === "error" &&
+              halfway && {
+                key: "resume",
+                label: es ? `Llegó al ${pct}%` : `Reached ${pct}%`,
+              },
             elapsed > 1000 && { key: "time", label: formatElapsed(elapsed) },
             !!item.local_path && {
               key: "path",
@@ -153,12 +200,13 @@ function DownloadRow({
   );
 }
 
-type Filter = "all" | "active" | "queued" | "done" | "failed";
+type Filter = "all" | "active" | "queued" | "paused" | "done" | "failed";
 
 export default function DownloadsTab({
   language,
   downloads,
   cancelDownload,
+  pauseDownload,
   clearCompleted,
   retryDownload,
   openDownloadFolder,
@@ -167,6 +215,7 @@ export default function DownloadsTab({
   language: AppLanguage;
   downloads: DownloadItem[];
   cancelDownload: (id: number) => Promise<unknown>;
+  pauseDownload: (id: number) => Promise<unknown>;
   clearCompleted: () => Promise<unknown>;
   retryDownload: (id: number) => Promise<unknown>;
   openDownloadFolder: (localPath: string) => Promise<unknown>;
@@ -177,12 +226,15 @@ export default function DownloadsTab({
   // Deleting a download also deletes its file, and clearing drops the
   // history: both ask first.
   const [pendingDelete, setPendingDelete] = useState<DownloadItem | null>(null);
+  // So does cancelling one that already has data.
+  const [pendingCancel, setPendingCancel] = useState<DownloadItem | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
 
+  const ACTIVE_ORDER: DownloadItem["status"][] = ["downloading", "queued", "paused"];
   const activeDownloads = [...downloads]
-    .filter((item) => item.status === "queued" || item.status === "downloading")
+    .filter((item) => ACTIVE_ORDER.includes(item.status))
     .sort((a, b) => {
-      if (a.status !== b.status) return a.status === "downloading" ? -1 : 1;
+      if (a.status !== b.status) return ACTIVE_ORDER.indexOf(a.status) - ACTIVE_ORDER.indexOf(b.status);
       return (
         (b.started_at_ms ?? b.added_at_ms ?? 0) -
         (a.started_at_ms ?? a.added_at_ms ?? 0)
@@ -190,7 +242,7 @@ export default function DownloadsTab({
     });
 
   const historyDownloads = [...downloads]
-    .filter((item) => item.status !== "queued" && item.status !== "downloading")
+    .filter((item) => !ACTIVE_ORDER.includes(item.status))
     .sort(
       (a, b) =>
         (b.completed_at_ms ?? b.added_at_ms ?? 0) -
@@ -199,6 +251,7 @@ export default function DownloadsTab({
 
   const downloading = activeDownloads.filter((i) => i.status === "downloading").length;
   const queued = activeDownloads.filter((i) => i.status === "queued").length;
+  const paused = activeDownloads.filter((i) => i.status === "paused").length;
   const done = historyDownloads.filter((i) => i.status === "done").length;
   const errors = historyDownloads.filter((i) => i.status === "error").length;
   const totalSpeed = activeDownloads
@@ -208,8 +261,8 @@ export default function DownloadsTab({
   const filteredActive =
     filter === "all" || filter === "active"
       ? activeDownloads
-      : filter === "queued"
-        ? activeDownloads.filter((d) => d.status === "queued")
+      : filter === "queued" || filter === "paused"
+        ? activeDownloads.filter((d) => d.status === filter)
         : [];
   const filteredHistory =
     filter === "all"
@@ -221,7 +274,7 @@ export default function DownloadsTab({
           : [];
 
   // A filter like "Completadas" shouldn't leave an empty "En curso" block on top.
-  const showActiveSection = filter === "all" || filter === "active" || filter === "queued";
+  const showActiveSection = filter === "all" || filter === "active" || filter === "queued" || filter === "paused";
   const showHistorySection = filter === "all" || filter === "done" || filter === "failed";
 
   const renderRow = (item: DownloadItem) => (
@@ -229,7 +282,11 @@ export default function DownloadsTab({
       key={item.id}
       item={item}
       language={language}
-      onCancel={() => void cancelDownload(item.id)}
+      onCancel={() => {
+        if (item.bytes_done > 0) setPendingCancel(item);
+        else void cancelDownload(item.id);
+      }}
+      onPause={() => void pauseDownload(item.id)}
       onRetry={() => void retryDownload(item.id)}
       onOpenFolder={() => void openDownloadFolder(item.local_path)}
       onDelete={() => setPendingDelete(item)}
@@ -253,8 +310,11 @@ export default function DownloadsTab({
             onChange={setFilter}
             chips={[
               { id: "all", label: es ? "Todo" : "All", count: downloads.length },
-              { id: "active", label: es ? "Activas" : "Active", count: downloading + queued },
+              { id: "active", label: es ? "Activas" : "Active", count: downloading + queued + paused },
               { id: "queued", label: es ? "En cola" : "Queued", count: queued },
+              ...(paused > 0 || filter === "paused"
+                ? [{ id: "paused" as const, label: es ? "Pausadas" : "Paused", count: paused }]
+                : []),
               { id: "done", label: es ? "Completadas" : "Done", count: done },
               { id: "failed", label: es ? "Con error" : "Failed", count: errors },
             ]}
@@ -349,6 +409,23 @@ export default function DownloadsTab({
           const item = pendingDelete;
           setPendingDelete(null);
           if (item) void deleteDownload(item.id);
+        }}
+      />
+      <ConfirmDialog
+        open={pendingCancel !== null}
+        title={es ? "Cancelar la descarga" : "Cancel the download"}
+        description={
+          es
+            ? `Se para la descarga de «${pendingCancel?.media_title ?? pendingCancel?.filename ?? ""}» y se borra lo que ya se había bajado (${formatBytes(pendingCancel?.bytes_done ?? 0)}). Si solo quieres pararla un rato, mejor páusala: al reanudar sigue desde ahí.`
+            : `"${pendingCancel?.media_title ?? pendingCancel?.filename ?? ""}" stops and what was already downloaded (${formatBytes(pendingCancel?.bytes_done ?? 0)}) is deleted. To stop it for a while, pause it instead: resuming continues from there.`
+        }
+        confirmLabel={es ? "Cancelar descarga" : "Cancel download"}
+        cancelLabel={es ? "Volver" : "Back"}
+        onCancel={() => setPendingCancel(null)}
+        onConfirm={() => {
+          const item = pendingCancel;
+          setPendingCancel(null);
+          if (item) void cancelDownload(item.id);
         }}
       />
       <ConfirmDialog
