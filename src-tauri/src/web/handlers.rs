@@ -755,6 +755,13 @@ pub async fn queue_download(
 
     // Deduplicate (also another FTP file that saves to the same local file)
     let local_str = local_path.to_string_lossy().to_string();
+    let window = state.app_handle.get_webview_window("main");
+    let paused = state.queue.lock().unwrap().find_paused_for(&body.ftp_path, &local_str);
+    if let Some(id) = paused {
+        return crate::commands::restart_download_item(&state.db, &state.queue, window, id)
+            .map(Json)
+            .map_err(ApiError::from);
+    }
     let existing = state.queue.lock().unwrap().find_active_for(&body.ftp_path, &local_str);
     if let Some(id) = existing { return Ok(Json(id)); }
 
@@ -772,7 +779,6 @@ pub async fn queue_download(
     };
     { state.db.save_download_state(&state.queue.lock().unwrap().items).ok(); }
 
-    let window = state.app_handle.get_webview_window("main");
     crate::commands::spawn_download_job_pub(
         state.db.clone(), state.queue.clone(), window, config,
         id, body.ftp_path, local_path.to_string_lossy().to_string(), semaphore, cancel_flag,
@@ -785,13 +791,18 @@ pub async fn cancel_download_handler(
     Path(id): Path<u64>,
     State(state): State<AppState>,
 ) -> ApiResult<Json<Value>> {
-    let flag = {
-        let queue = state.queue.lock().unwrap();
-        queue.cancel_flags.get(&id).cloned()
-    };
-    if let Some(f) = flag {
-        f.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
+    let window = state.app_handle.get_webview_window("main");
+    crate::commands::cancel_download_item(&state.db, &state.queue, window.as_ref(), id);
+    Ok(Json(serde_json::json!({"ok": true})))
+}
+
+pub async fn pause_download_handler(
+    AuthUser(_u): AuthUser,
+    Path(id): Path<u64>,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    let window = state.app_handle.get_webview_window("main");
+    crate::commands::pause_download_item(&state.db, &state.queue, window.as_ref(), id);
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
@@ -819,19 +830,8 @@ pub async fn retry_download_handler(
     Path(id): Path<u64>,
     State(state): State<AppState>,
 ) -> ApiResult<Json<Value>> {
-    let config = state.db.load_config().map_err(ApiError::from)?;
-    let (ftp_path, local_path, semaphore, cancel_flag) = {
-        let mut q = state.queue.lock().unwrap();
-        let (_, sem, flag) = q.retry(id).map_err(ApiError::from)?;
-        let item = q.items.iter().find(|i| i.id == id).cloned()
-            .ok_or_else(|| ApiError::not_found("Download not found"))?;
-        (item.ftp_path.clone(), item.local_path.clone(), sem, flag)
-    };
     let window = state.app_handle.get_webview_window("main");
-    crate::commands::spawn_download_job_pub(
-        state.db.clone(), state.queue.clone(), window, config,
-        id, ftp_path, local_path, semaphore, cancel_flag,
-    );
+    crate::commands::restart_download_item(&state.db, &state.queue, window, id).map_err(ApiError::from)?;
     Ok(Json(serde_json::json!({"ok": true})))
 }
 

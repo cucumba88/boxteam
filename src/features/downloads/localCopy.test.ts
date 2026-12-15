@@ -24,6 +24,8 @@ describe("localCopyOf", () => {
     expect(localCopyOf(undefined, { downloaded: true })).toBe("complete");
     expect(localCopyOf({ status: "cancelled" }, { downloaded: false })).toBe("none");
     expect(localCopyOf(undefined, undefined)).toBe("none");
+    // Paused: the download button is offered and resumes it.
+    expect(localCopyOf({ status: "paused" }, undefined)).toBe("none");
   });
 });
 

@@ -1,6 +1,6 @@
 [package]
 name = "boxteam"
-version = "0.24.2"
+version = "0.24.3"
 description = "BoxTeam — visual media library client for FTP servers"
 authors = ["you"]
 edition = "2021"

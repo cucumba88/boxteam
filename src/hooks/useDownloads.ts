@@ -12,10 +12,12 @@ export interface DownloadItem {
   filename: string;
   local_path: string;
   media_title?: string;
-  status: "queued" | "downloading" | "done" | "error" | "cancelled";
+  status: "queued" | "downloading" | "paused" | "done" | "error" | "cancelled";
   bytes_total: number;
   bytes_done: number;
   error?: string;
+  /** Automatic retries since the last byte arrived; 0 or absent = none. */
+  attempt?: number;
   added_at_ms?: number;
   started_at_ms?: number;
   completed_at_ms?: number;
@@ -97,6 +99,8 @@ export function useDownloads() {
   }, []);
 
   const cancelDownload = (id: number) => call("cancel_download", { id });
+  const pauseDownload = (id: number) => call("pause_download", { id });
+  /** Also resumes a paused one: it goes on from the partial file. */
   const retryDownload = (id: number) => call("retry_download", { id });
   const openDownloadFolder = (localPath: string) => {
     if (!isTauri()) {
@@ -118,6 +122,7 @@ export function useDownloads() {
   return {
     downloads,
     cancelDownload,
+    pauseDownload,
     clearCompleted,
     retryDownload,
     openDownloadFolder,

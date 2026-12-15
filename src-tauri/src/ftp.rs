@@ -103,6 +103,22 @@ pub fn is_transient_ftp_error(e: &str) -> bool {
     TRANSIENT_NEEDLES.iter().any(|n| s.contains(n))
 }
 
+/// Like [`is_transient_ftp_error`], for what [`download_file`] returns: also
+/// covers our own messages and a server or network that is down for a while.
+pub fn is_transient_download_error(e: &str) -> bool {
+    // First our own texts: their byte counts may look like FTP reply codes.
+    e.starts_with(DOWNLOAD_INCOMPLETE)
+        || e.starts_with(DOWNLOAD_SILENT)
+        || e.starts_with("Cannot connect to")
+        // The server can't resume: the next attempt starts from zero.
+        || e.starts_with(DOWNLOAD_NO_RESUME)
+        || is_transient_ftp_error(e)
+}
+
+const DOWNLOAD_INCOMPLETE: &str = "Descarga incompleta";
+const DOWNLOAD_NO_RESUME: &str = "Resume failed";
+const DOWNLOAD_SILENT: &str = "El servidor dejó de enviar datos";
+
 /// Translate a raw FTP/IO error string into a Spanish, user-facing message.
 /// Falls back to the original string when no rule matches.
 pub fn humanize_ftp_error(raw: &str) -> String {
@@ -816,13 +832,20 @@ async fn list_one_dir(
 /// unless `replace_existing` is set. One with any other size is broken and is
 /// replaced. Either way the old file stays until the new copy is complete.
 ///
-/// `on_progress(bytes_done, bytes_total)` returns `false` to cancel. While the
-/// server is silent it is called about once a second with the same numbers.
+/// `known_size` is the size the server gave on an earlier attempt (0 if none):
+/// if the file has changed since, the partial one is thrown away instead of
+/// glued to a different file.
+///
+/// `on_progress(bytes_done, bytes_total)` returns `false` to stop (error
+/// `"Cancelled"`). The `.part` stays: the caller deletes it or resumes later.
+/// While the server is silent it is called about once a second with the same
+/// numbers.
 pub async fn download_file(
     ep: &FtpEndpoint,
     remote_path: &str,
     local_path: &str,
     replace_existing: bool,
+    known_size: u64,
     on_progress: impl Fn(u64, u64) -> bool,
 ) -> Result<(), String> {
     reject_control_chars("Ruta remota", remote_path)?;
@@ -857,14 +880,14 @@ pub async fn download_file(
         .unwrap_or(0);
     // Everything had arrived but the app closed before giving the file its
     // name: nothing left to download.
-    if !replace_existing && size > 0 && existing_size == size {
+    let changed = known_size > 0 && size > 0 && known_size != size;
+    if !changed && size > 0 && existing_size == size {
         say_goodbye(&mut ftp).await;
         on_progress(size, size);
         return save_finished(&part_path, local_path).await;
     }
-    // A fresh copy was asked for, or the leftover can't be a prefix of this
-    // file: start over.
-    if existing_size > 0 && (replace_existing || (size > 0 && existing_size >= size)) {
+    // The leftover can't be a prefix of this file: start over.
+    if existing_size > 0 && (changed || (size > 0 && existing_size >= size)) {
         tokio::fs::remove_file(&part_path).await.ok();
         existing_size = 0;
     }
@@ -878,7 +901,7 @@ pub async fn download_file(
         .await?;
         if resumed.is_err() {
             tokio::fs::remove_file(&part_path).await.ok();
-            return Err("Resume failed and partial file was removed. Download will restart on retry.".to_string());
+            return Err(format!("{DOWNLOAD_NO_RESUME} and partial file was removed. Download will restart on retry."));
         }
     }
 
@@ -924,7 +947,7 @@ pub async fn download_file(
                 } else if silence >= DOWNLOAD_IDLE_TIMEOUT {
                     file.flush().await.ok();
                     return Err(format!(
-                        "El servidor dejó de enviar datos durante {} s. Reintenta para seguir por donde iba.",
+                        "{DOWNLOAD_SILENT} durante {} s. Al reanudar sigue por donde iba.",
                         DOWNLOAD_IDLE_TIMEOUT.as_secs()
                     ));
                 }
@@ -964,7 +987,6 @@ pub async fn download_file(
     say_goodbye(&mut ftp).await;
 
     if cancelled {
-        tokio::fs::remove_file(&part_path).await.ok();
         return Err("Cancelled".to_string());
     }
     if let Err(e) = flushed {
@@ -987,6 +1009,10 @@ pub async fn download_file(
         .map(|meta| meta.len())
         .unwrap_or(0);
     if let Some(problem) = size_problem(size, downloaded, on_disk) {
+        // Cut short but sound so far: a retry goes on from here.
+        if downloaded < size && on_disk == downloaded {
+            return Err(problem);
+        }
         tokio::fs::remove_file(&part_path).await.ok();
         return Err(problem);
     }
@@ -1012,7 +1038,7 @@ async fn save_finished(part_path: &str, local_path: &str) -> Result<(), String> 
 fn size_problem(expected: u64, received: u64, on_disk: u64) -> Option<String> {
     if expected > 0 && received < expected {
         return Some(format!(
-            "Descarga incompleta: llegaron {received} de {expected} bytes. Vuelve a intentarlo."
+            "{DOWNLOAD_INCOMPLETE}: llegaron {received} de {expected} bytes. Al reanudar sigue por donde iba."
         ));
     }
     if expected > 0 && on_disk != expected {
@@ -1623,7 +1649,7 @@ mod download_file_tests {
         let local = dir.join("Show S01E01.mkv");
         let local_s = local.to_string_lossy().to_string();
         let ep = serve(file(episode())).await;
-        download_file(&ep, "/Show S01E01.mkv", &local_s, false, |_, _| true).await.expect("download");
+        download_file(&ep, "/Show S01E01.mkv", &local_s, false, 0, |_, _| true).await.expect("download");
         assert_eq!(std::fs::read(&local).unwrap(), episode());
         assert!(!std::path::Path::new(&format!("{local_s}.part")).exists());
         std::fs::remove_dir_all(&dir).ok();
@@ -1639,11 +1665,11 @@ mod download_file_tests {
         let ep = serve(file(episode())).await;
 
         // Same size as the server: a normal download can't tell, keeps it.
-        download_file(&ep, "/Show S01E01.mkv", &local_s, false, |_, _| true).await.expect("skip");
+        download_file(&ep, "/Show S01E01.mkv", &local_s, false, 0, |_, _| true).await.expect("skip");
         assert_eq!(std::fs::read(&local).unwrap(), corrupt);
 
         // "Volver a descargar" fetches it again and replaces it.
-        download_file(&ep, "/Show S01E01.mkv", &local_s, true, |_, _| true).await.expect("replace");
+        download_file(&ep, "/Show S01E01.mkv", &local_s, true, 0, |_, _| true).await.expect("replace");
         assert_eq!(std::fs::read(&local).unwrap(), episode());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1655,7 +1681,7 @@ mod download_file_tests {
         let local_s = local.to_string_lossy().to_string();
         std::fs::write(&local, vec![1u8; 1234]).unwrap();
         let ep = serve(file(episode())).await;
-        download_file(&ep, "/Show S01E02.mkv", &local_s, false, |_, _| true).await.expect("download");
+        download_file(&ep, "/Show S01E02.mkv", &local_s, false, 0, |_, _| true).await.expect("download");
         assert_eq!(std::fs::read(&local).unwrap(), episode());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1667,12 +1693,13 @@ mod download_file_tests {
         let local_s = local.to_string_lossy().to_string();
         std::fs::write(&local, b"old copy").unwrap();
         let ep = serve(FakeFile { content: Arc::new(episode()), send_only: Some(50_000), hang: None }).await;
-        let err = download_file(&ep, "/Show S01E03.mkv", &local_s, true, |_, _| true)
+        let err = download_file(&ep, "/Show S01E03.mkv", &local_s, true, 0, |_, _| true)
             .await
             .expect_err("short transfer must fail");
         assert!(err.contains("50000 de 200000"), "{err}");
         assert_eq!(std::fs::read(&local).unwrap(), b"old copy", "old file untouched");
-        assert!(!std::path::Path::new(&format!("{local_s}.part")).exists(), "partial discarded");
+        assert_eq!(std::fs::metadata(format!("{local_s}.part")).unwrap().len(), 50_000, "kept to resume");
+        assert!(super::is_transient_download_error(&err));
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1685,7 +1712,7 @@ mod download_file_tests {
         std::fs::write(format!("{local_s}.part"), &content[..80_000]).unwrap();
         let ep = serve(file(content.clone())).await;
         let first_progress = std::sync::Mutex::new(None);
-        download_file(&ep, "/Show S01E04.mkv", &local_s, false, |done, _| {
+        download_file(&ep, "/Show S01E04.mkv", &local_s, false, 0, |done, _| {
             first_progress.lock().unwrap().get_or_insert(done);
             true
         })
@@ -1704,7 +1731,7 @@ mod download_file_tests {
     ) -> Result<(), String> {
         tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            download_file(ep, "/Film.mkv", local, false, on_progress),
+            download_file(ep, "/Film.mkv", local, false, 0, on_progress),
         )
         .await
         .expect("the download hung")
@@ -1766,8 +1793,31 @@ mod download_file_tests {
         .await
         .expect_err("cancelled");
         assert_eq!(err, "Cancelled");
-        assert!(!std::path::Path::new(&format!("{local_s}.part")).exists());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn partial_of_a_file_that_changed_on_the_server_is_not_reused() {
+        let dir = scratch("changed");
+        let local = dir.join("Film.mkv");
+        let local_s = local.to_string_lossy().to_string();
+        std::fs::write(format!("{local_s}.part"), vec![9u8; 80_000]).unwrap();
+        let ep = serve(file(episode())).await;
+        download_file(&ep, "/Film.mkv", &local_s, false, 150_000, |_, _| true).await.expect("download");
+        assert_eq!(std::fs::read(&local).unwrap(), episode());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn download_errors_worth_retrying() {
+        use super::is_transient_download_error as transient;
+        assert!(transient("Descarga incompleta: llegaron 5305 de 9999 bytes."));
+        assert!(transient("Cannot connect to ftp.example:21: network unreachable"));
+        assert!(transient("SIZE: timed out after 90s"));
+        assert!(!transient("[530] Login incorrect"));
+        assert!(!transient("[550] No such file"));
+        assert!(!transient("Write error: No space left on device"));
+        assert!(!transient("Cancelled"));
     }
 
     #[tokio::test]

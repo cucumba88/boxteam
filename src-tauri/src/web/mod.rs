@@ -153,6 +153,7 @@ fn build_router(state: AppState) -> Router {
         .route("/downloads/concurrency",   put(handlers::set_concurrency_handler))
         .route("/downloads/{id}",          delete(handlers::delete_download_handler))
         .route("/downloads/{id}/cancel",   post(handlers::cancel_download_handler))
+        .route("/downloads/{id}/pause",    post(handlers::pause_download_handler))
         .route("/downloads/{id}/retry",    post(handlers::retry_download_handler))
         .route("/uploads",                 get(handlers::get_uploads_handler))
         .route("/uploads/order",           put(handlers::reorder_uploads_handler))
