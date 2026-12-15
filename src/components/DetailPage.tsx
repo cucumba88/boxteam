@@ -205,6 +205,8 @@ export default function DetailPage({
       ? t(language, "detail.brokenCopy")
       : downloadError
       ? t(language, "downloads.retry" as never) || "Retry"
+      : downloadItem?.status === "paused"
+      ? t(language, "downloads.resume")
       : downloadItem?.status === "downloading"
         ? t(language, "downloads.downloading")
         : itemIsActive
