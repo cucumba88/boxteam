@@ -84,6 +84,7 @@ export const WEB_ROUTES: Record<
     },
   ],
   cancel_download: (a) => ["POST", `/downloads/${a.id}/cancel`],
+  pause_download: (a) => ["POST", `/downloads/${a.id}/pause`],
   delete_download: (a) => ["DELETE", `/downloads/${a.id}`],
   retry_download: (a) => ["POST", `/downloads/${a.id}/retry`],
   // Upload queue (the desktop app's queue, steered from the web GUI it serves)

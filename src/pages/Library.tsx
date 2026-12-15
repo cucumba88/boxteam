@@ -500,6 +500,7 @@ export default function Library({
   const {
     downloads,
     cancelDownload,
+    pauseDownload,
     clearCompleted,
     retryDownload,
     openDownloadFolder,
@@ -3804,6 +3805,7 @@ export default function Library({
                 language={language}
                 downloads={downloads}
                 cancelDownload={cancelDownload}
+                pauseDownload={pauseDownload}
                 clearCompleted={clearCompleted}
                 retryDownload={retryDownload}
                 openDownloadFolder={openDownloadFolder}

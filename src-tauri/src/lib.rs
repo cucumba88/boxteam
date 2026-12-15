@@ -180,6 +180,7 @@ pub fn run() {
             commands::queue_download,
             commands::get_downloads,
             commands::cancel_download,
+            commands::pause_download,
             commands::clear_completed,
             commands::delete_download,
             commands::set_max_concurrent,

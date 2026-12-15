@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub enum DownloadStatus {
     Queued,
     Downloading,
+    /// Stopped by the user; the partial file waits to be resumed.
+    Paused,
     Done,
     Error,
     Cancelled,
@@ -34,7 +36,18 @@ pub struct DownloadItem {
     /// file stays until the new one has been fully received and checked.
     #[serde(default)]
     pub replace_existing: bool,
+    /// Automatic retries since the last byte arrived (0 = none): the
+    /// connection was cut and the download is trying to go on by itself.
+    #[serde(default)]
+    pub attempt: u32,
 }
+
+/// Waits before each automatic retry of a cut download. The count starts
+/// again whenever new bytes arrive.
+#[cfg(not(test))]
+pub const RETRY_DELAYS_SECS: &[u64] = &[5, 15, 30, 60, 60];
+#[cfg(test)]
+pub const RETRY_DELAYS_SECS: &[u64] = &[0, 0];
 
 /// Where a download is written while it is in progress. The file only gets
 /// its real name once it has been received completely, so a half-written
@@ -70,7 +83,12 @@ pub struct DownloadQueue {
     pub next_id: u64,
     pub max_concurrent: usize,
     pub semaphore: Arc<tokio::sync::Semaphore>,
+    /// Set to stop the job of an item (cancelled or paused: the item's status
+    /// says which). Each job has its own flag, see [`DownloadQueue::is_current`].
     pub cancel_flags: std::collections::HashMap<u64, Arc<std::sync::atomic::AtomicBool>>,
+    /// One lock per local file, held while a job writes its partial file, so
+    /// a resumed download never overlaps the job that is still stopping.
+    file_locks: std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
 fn now_ms() -> u64 {
@@ -88,6 +106,7 @@ impl DownloadQueue {
             max_concurrent,
             semaphore: Arc::new(tokio::sync::Semaphore::new(max_concurrent)),
             cancel_flags: std::collections::HashMap::new(),
+            file_locks: std::collections::HashMap::new(),
         }
     }
 
@@ -117,6 +136,7 @@ impl DownloadQueue {
             completed_at_ms: None,
             requested_by: None,
             replace_existing: false,
+            attempt: 0,
         });
         (id, self.semaphore.clone(), cancel_flag)
     }
@@ -130,7 +150,55 @@ impl DownloadQueue {
     pub fn set_replace_existing(&mut self, id: u64, replace: bool) {
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
             item.replace_existing = replace;
+            if replace {
+                // Leftovers aren't part of the fresh copy; from here on the
+                // partial file is, and resumes like any other.
+                std::fs::remove_file(partial_path(&item.local_path)).ok();
+            }
         }
+    }
+
+    pub fn file_lock(&mut self, local_path: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.file_locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        self.file_locks.entry(local_path.to_string()).or_default().clone()
+    }
+
+    /// Whether `flag` belongs to the item's latest job. A job that was paused
+    /// and replaced by the resumed one must not touch the item any more.
+    pub fn is_current(&self, id: u64, flag: &Arc<std::sync::atomic::AtomicBool>) -> bool {
+        self.cancel_flags.get(&id).is_some_and(|f| Arc::ptr_eq(f, flag))
+    }
+
+    /// Stops a queued or running download, keeping what has arrived.
+    /// Returns false when there was nothing to pause.
+    pub fn pause(&mut self, id: u64) -> bool {
+        let Some(item) = self.items.iter_mut().find(|i| i.id == id) else { return false };
+        if !matches!(item.status, DownloadStatus::Queued | DownloadStatus::Downloading) {
+            return false;
+        }
+        item.status = DownloadStatus::Paused;
+        item.error = None;
+        item.attempt = 0;
+        if let Some(flag) = self.cancel_flags.get(&id) {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        true
+    }
+
+    /// The id of a paused download of this file, which asking for the file
+    /// again resumes.
+    pub fn find_paused_for(&self, ftp_path: &str, local_path: &str) -> Option<u64> {
+        self.items.iter()
+            .find(|i| i.status == DownloadStatus::Paused && (i.ftp_path == ftp_path || i.local_path == local_path))
+            .map(|i| i.id)
+    }
+
+    /// Whether the partial file of this path still belongs to a download that
+    /// may go on with it.
+    pub fn partial_wanted(&self, local_path: &str) -> bool {
+        self.items.iter().any(|i| {
+            i.local_path == local_path && !matches!(i.status, DownloadStatus::Cancelled | DownloadStatus::Done)
+        })
     }
 
     pub fn restore(&mut self, mut items: Vec<DownloadItem>) {
@@ -138,6 +206,10 @@ impl DownloadQueue {
         let mut next_id = 1;
 
         for item in &mut items {
+            item.attempt = 0;
+            if item.status == DownloadStatus::Paused {
+                item.bytes_done = bytes_on_disk(&item.local_path);
+            }
             if matches!(item.status, DownloadStatus::Queued | DownloadStatus::Downloading) {
                 item.status = DownloadStatus::Queued;
                 item.error = None;
@@ -161,14 +233,19 @@ impl DownloadQueue {
         // disk is replaced once the new one is complete.
         if item.status == DownloadStatus::Done {
             item.replace_existing = true;
+            std::fs::remove_file(partial_path(&item.local_path)).ok();
         }
+        item.attempt = 0;
         item.status = DownloadStatus::Queued;
         item.error = None;
         item.started_at_ms = None;
         item.completed_at_ms = None;
         item.bytes_done = bytes_on_disk(&item.local_path);
         let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.cancel_flags.insert(id, cancel_flag.clone());
+        // A previous job of this item, if one is still around, steps aside.
+        if let Some(old) = self.cancel_flags.insert(id, cancel_flag.clone()) {
+            old.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok((item.clone(), self.semaphore.clone(), cancel_flag))
     }
 
@@ -182,6 +259,7 @@ impl DownloadQueue {
     pub fn mark_done(&mut self, id: u64) {
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
             item.status = DownloadStatus::Done;
+            item.attempt = 0;
             item.completed_at_ms = Some(now_ms());
         }
     }
@@ -189,14 +267,8 @@ impl DownloadQueue {
     pub fn mark_error(&mut self, id: u64, error: String) {
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
             item.status = DownloadStatus::Error;
+            item.attempt = 0;
             item.error = Some(error);
-            item.completed_at_ms = Some(now_ms());
-        }
-    }
-
-    pub fn mark_cancelled(&mut self, id: u64) {
-        if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
-            item.status = DownloadStatus::Cancelled;
             item.completed_at_ms = Some(now_ms());
         }
     }
@@ -206,9 +278,14 @@ impl DownloadQueue {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
-            if matches!(item.status, DownloadStatus::Queued | DownloadStatus::Downloading) {
+            if matches!(
+                item.status,
+                DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Paused
+            ) {
                 item.status = DownloadStatus::Cancelled;
                 item.error = None;
+                item.attempt = 0;
+                item.bytes_done = 0;
                 item.completed_at_ms = Some(now_ms());
             }
         }

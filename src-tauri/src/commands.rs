@@ -169,25 +169,22 @@ pub(crate) fn spawn_download_job_pub(
             Err(_) => return,
         };
 
-        if cancel_flag.load(Ordering::SeqCst) {
-            {
-                let mut queue = queue_state.lock().unwrap();
-                queue.mark_cancelled(id);
-            }
-            persist_download_state(&db, &queue_state);
-            if let Some(ref w) = window {
-                w.emit("download:update", serde_json::json!({
-                    "id": id,
-                    "status": "cancelled",
-                })).ok();
-            }
-            return;
-        }
+        // A job of the same file that is still stopping (paused and resumed
+        // straight away) finishes with the partial file first.
+        let file_lock = queue_state.lock().unwrap().file_lock(&local_path);
+        let _file = file_lock.lock().await;
 
-        {
+        // Cancelled, paused or replaced while waiting: whoever stopped it has
+        // already updated the item.
+        let replace_existing = {
             let mut queue = queue_state.lock().unwrap();
+            if cancel_flag.load(Ordering::SeqCst) || !queue.is_current(id, &cancel_flag) {
+                return;
+            }
             queue.mark_started(id);
-        }
+            queue.items.iter().find(|i| i.id == id)
+                .is_some_and(|i| i.replace_existing)
+        };
         persist_download_state(&db, &queue_state);
         let started_at_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
@@ -199,46 +196,106 @@ pub(crate) fn spawn_download_job_pub(
             })).ok();
         }
 
-        let cancel_flag_clone = cancel_flag.clone();
-        let queue_for_progress = queue_state.clone();
-        let window_for_progress = window.clone();
-        let replace_existing = {
-            let queue = queue_state.lock().unwrap();
-            queue.items.iter().find(|i| i.id == id).map(|i| i.replace_existing).unwrap_or(false)
+        let endpoint = crate::ftp::FtpEndpoint::from_config(&config);
+        // Failures since the last new byte. A cut connection is tried again
+        // by itself and goes on from the partial file.
+        let mut failures = 0usize;
+        let result = loop {
+            let known_size = queue_state.lock().unwrap().items.iter()
+                .find(|i| i.id == id)
+                .map_or(0, |i| i.bytes_total);
+            // While the server is silent the callback repeats the same numbers
+            // just to ask about stopping; those repeats aren't progress events.
+            let last_done = std::sync::atomic::AtomicU64::new(u64::MAX);
+            let first_done = std::sync::atomic::AtomicU64::new(u64::MAX);
+            let advanced = std::sync::atomic::AtomicBool::new(false);
+            let result = crate::ftp::download_file(
+                &endpoint,
+                &ftp_path,
+                &local_path,
+                replace_existing,
+                known_size,
+                |done, total| {
+                    if cancel_flag.load(Ordering::SeqCst) {
+                        return false;
+                    }
+                    if last_done.swap(done, Ordering::SeqCst) == done {
+                        return true;
+                    }
+                    // The first report of a resumed download is what was
+                    // already on disk, not progress.
+                    let first = first_done
+                        .compare_exchange(u64::MAX, done, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok();
+                    let recovered = !first && !advanced.swap(true, Ordering::SeqCst);
+                    let mut was_retrying = false;
+                    {
+                        let mut queue = queue_state.lock().unwrap();
+                        if let Some(item) = queue.items.iter_mut().find(|i| i.id == id) {
+                            item.bytes_done = done;
+                            item.bytes_total = total;
+                            if recovered && item.attempt > 0 {
+                                item.attempt = 0;
+                                was_retrying = true;
+                            }
+                        }
+                    }
+                    if let Some(ref w) = window {
+                        if was_retrying {
+                            w.emit("download:update", serde_json::json!({ "id": id, "attempt": 0 })).ok();
+                        }
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                        w.emit("download:progress", serde_json::json!({
+                            "id": id,
+                            "bytes_done": done,
+                            "bytes_total": total,
+                            "timestamp_ms": now_ms,
+                        })).ok();
+                    }
+                    true
+                },
+            ).await;
+
+            let error = match result {
+                Err(e) if !cancel_flag.load(Ordering::SeqCst)
+                    && crate::ftp::is_transient_download_error(&e) => e,
+                other => break other,
+            };
+            if advanced.load(Ordering::SeqCst) {
+                failures = 0;
+            }
+            let Some(&delay) = crate::downloads::RETRY_DELAYS_SECS.get(failures) else {
+                break Err(error);
+            };
+            failures += 1;
+            eprintln!("[download {id}] {error} — retry {failures} in {delay}s");
+            {
+                let mut queue = queue_state.lock().unwrap();
+                if let Some(item) = queue.items.iter_mut().find(|i| i.id == id) {
+                    item.attempt = failures as u32;
+                }
+            }
+            if let Some(ref w) = window {
+                w.emit("download:update", serde_json::json!({ "id": id, "attempt": failures })).ok();
+            }
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(delay);
+            while std::time::Instant::now() < until && !cancel_flag.load(Ordering::SeqCst) {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            if cancel_flag.load(Ordering::SeqCst) {
+                break Err("Cancelled".to_string());
+            }
         };
 
-        // While the server is silent the callback repeats the same numbers just
-        // to ask about cancelling; those repeats aren't progress events.
-        let last_done = std::sync::atomic::AtomicU64::new(u64::MAX);
-        let result = crate::ftp::download_file(
-            &crate::ftp::FtpEndpoint::from_config(&config),
-            &ftp_path,
-            &local_path,
-            replace_existing,
-            move |done, total| {
-                if last_done.swap(done, Ordering::SeqCst) == done {
-                    return !cancel_flag_clone.load(Ordering::SeqCst);
-                }
-                {
-                    let mut queue = queue_for_progress.lock().unwrap();
-                    if let Some(item) = queue.items.iter_mut().find(|i| i.id == id) {
-                        item.bytes_done = done;
-                        item.bytes_total = total;
-                    }
-                }
-                let now_ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-                if let Some(ref w) = window_for_progress {
-                    w.emit("download:progress", serde_json::json!({
-                        "id": id,
-                        "bytes_done": done,
-                        "bytes_total": total,
-                        "timestamp_ms": now_ms,
-                    })).ok();
-                }
-                !cancel_flag_clone.load(Ordering::SeqCst)
-            },
-        ).await;
+        // Stopped: the item already says cancelled or paused, or belongs to a
+        // newer job. A file that got complete anyway still counts as done,
+        // unless that newer job is there to find out.
+        let current = queue_state.lock().unwrap().is_current(id, &cancel_flag);
+        if !current || (result.is_err() && cancel_flag.load(Ordering::SeqCst)) {
+            persist_download_state(&db, &queue_state);
+            return;
+        }
 
         let completed_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
@@ -267,17 +324,6 @@ pub(crate) fn spawn_download_job_pub(
                     })).ok();
                 }
             }
-            Err(ref e) if e == "Cancelled" => {
-                { queue_state.lock().unwrap().mark_cancelled(id); }
-                persist_download_state(&db, &queue_state);
-                if let Some(ref w) = window {
-                    w.emit("download:update", serde_json::json!({
-                        "id": id,
-                        "status": "cancelled",
-                        "completed_at_ms": completed_ms,
-                    })).ok();
-                }
-            }
             Err(e) => {
                 { queue_state.lock().unwrap().mark_error(id, e.clone()); }
                 persist_download_state(&db, &queue_state);
@@ -292,6 +338,108 @@ pub(crate) fn spawn_download_job_pub(
             }
         }
     });
+}
+
+/// Deletes the partial file of a cancelled or removed download once its job,
+/// if it was running, has let go of it.
+pub(crate) fn discard_partial(queue_state: &crate::downloads::SharedQueue, local_path: String) {
+    let queue_state = queue_state.clone();
+    tokio::spawn(async move {
+        let lock = queue_state.lock().unwrap().file_lock(&local_path);
+        let _file = lock.lock().await;
+        // Asked for again in the meantime: that download goes on with it.
+        if !queue_state.lock().unwrap().partial_wanted(&local_path) {
+            tokio::fs::remove_file(crate::downloads::partial_path(&local_path)).await.ok();
+        }
+    });
+}
+
+/// Stops a download and throws away what had arrived.
+pub(crate) fn cancel_download_item(
+    db: &crate::db::Db,
+    queue_state: &crate::downloads::SharedQueue,
+    window: Option<&WebviewWindow>,
+    id: u64,
+) {
+    let path = {
+        let mut queue = queue_state.lock().unwrap();
+        queue.cancel(id);
+        queue.items.iter().find(|i| i.id == id)
+            .filter(|i| i.status == crate::downloads::DownloadStatus::Cancelled)
+            .map(|i| i.local_path.clone())
+    };
+    persist_download_state(db, queue_state);
+    let Some(path) = path else { return };
+    discard_partial(queue_state, path);
+    if let Some(w) = window {
+        w.emit("download:update", serde_json::json!({
+            "id": id,
+            "status": "cancelled",
+            "attempt": 0,
+            "error": serde_json::Value::Null,
+            "completed_at_ms": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
+        })).ok();
+    }
+}
+
+/// Stops a download keeping what has arrived, to go on later.
+pub(crate) fn pause_download_item(
+    db: &crate::db::Db,
+    queue_state: &crate::downloads::SharedQueue,
+    window: Option<&WebviewWindow>,
+    id: u64,
+) {
+    if !queue_state.lock().unwrap().pause(id) {
+        return;
+    }
+    persist_download_state(db, queue_state);
+    if let Some(w) = window {
+        w.emit("download:update", serde_json::json!({
+            "id": id,
+            "status": "paused",
+            "attempt": 0,
+            "error": serde_json::Value::Null,
+        })).ok();
+    }
+}
+
+/// Puts a failed, cancelled, paused or finished download back in the queue.
+/// Goes on from the partial file when there is one.
+pub(crate) fn restart_download_item(
+    db: &crate::db::Db,
+    queue_state: &crate::downloads::SharedQueue,
+    window: Option<WebviewWindow>,
+    id: u64,
+) -> Result<u64, String> {
+    let config = db.load_config()?;
+    let (item, semaphore, cancel_flag) = queue_state.lock().unwrap().retry(id)?;
+    if let Some(parent) = std::path::Path::new(&item.local_path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    persist_download_state(db, queue_state);
+    if let Some(ref w) = window {
+        w.emit("download:update", serde_json::json!({
+            "id": item.id,
+            "status": "queued",
+            "attempt": 0,
+            "bytes_done": item.bytes_done,
+            "error": serde_json::Value::Null,
+            "started_at_ms": serde_json::Value::Null,
+            "completed_at_ms": serde_json::Value::Null,
+        })).ok();
+    }
+    spawn_download_job_pub(
+        db.clone(),
+        queue_state.clone(),
+        window,
+        config,
+        item.id,
+        item.ftp_path,
+        item.local_path,
+        semaphore,
+        cancel_flag,
+    );
+    Ok(item.id)
 }
 
 pub fn restore_download_queue(
@@ -2715,6 +2863,12 @@ pub async fn queue_download(
 
     let local_str = local_path.to_string_lossy().to_string();
 
+    // A paused download of this file goes on from where it was.
+    let paused = queue_state.lock().unwrap().find_paused_for(&ftp_path, &local_str);
+    if let Some(id) = paused {
+        return restart_download_item(&db, queue_state.inner(), Some(window), id);
+    }
+
     // Deduplicate: if this file (or another FTP file saved to the same local
     // file) is already Queued or Downloading, return the existing id.
     let existing_id = {
@@ -2807,17 +2961,18 @@ pub async fn cancel_download(
     queue: tauri::State<'_, crate::downloads::SharedQueue>,
     id: u64,
 ) -> Result<(), String> {
-    let mut queue = queue.lock().unwrap();
-    queue.cancel(id);
-    let snapshot = queue.items.clone();
-    drop(queue);
-    db.save_download_state(&snapshot).ok();
-    window.emit("download:update", serde_json::json!({
-        "id": id,
-        "status": "cancelled",
-        "error": serde_json::Value::Null,
-        "completed_at_ms": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
-    })).ok();
+    cancel_download_item(db.inner(), queue.inner(), Some(&window), id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn pause_download(
+    db: tauri::State<'_, crate::db::Db>,
+    window: WebviewWindow,
+    queue: tauri::State<'_, crate::downloads::SharedQueue>,
+    id: u64,
+) -> Result<(), String> {
+    pause_download_item(db.inner(), queue.inner(), Some(&window), id);
     Ok(())
 }
 
@@ -2840,6 +2995,7 @@ pub async fn delete_download(
     queue: tauri::State<'_, crate::downloads::SharedQueue>,
     id: u64,
 ) -> Result<(), String> {
+    let queue_state = queue.inner().clone();
     let local_path = {
         let mut queue = queue.lock().unwrap();
         // Cancel any in-progress transfer first so the file handle is released.
@@ -2854,6 +3010,7 @@ pub async fn delete_download(
     // Delete the file from disk. Ignore errors (file may not exist yet).
     if let Some(path) = local_path {
         std::fs::remove_file(crate::downloads::partial_path(&path)).ok();
+        discard_partial(&queue_state, path.clone());
         let path = std::path::PathBuf::from(&path);
         std::fs::remove_file(&path).ok();
         // Clean up the now-empty per-title (and alpha) folders so a deleted
@@ -2883,40 +3040,7 @@ pub async fn retry_download(
     window: WebviewWindow,
     id: u64,
 ) -> Result<u64, String> {
-    let db = db_state.inner().clone();
-    let config = db.load_config()?;
-    let (item, semaphore, cancel_flag) = {
-        let mut queue = queue_state.lock().unwrap();
-        queue.retry(id)?
-    };
-
-    let local_path_buf = std::path::PathBuf::from(&item.local_path);
-    if let Some(parent) = local_path_buf.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    persist_download_state(&db, queue_state.inner());
-    window.emit("download:update", serde_json::json!({
-        "id": item.id,
-        "status": "queued",
-        "bytes_done": item.bytes_done,
-        "error": serde_json::Value::Null,
-        "started_at_ms": serde_json::Value::Null,
-        "completed_at_ms": serde_json::Value::Null,
-    })).ok();
-
-    spawn_download_job_pub(
-        db,
-        queue_state.inner().clone(),
-        Some(window.clone()),
-        config,
-        item.id,
-        item.ftp_path.clone(),
-        item.local_path.clone(),
-        semaphore,
-        cancel_flag,
-    );
-
-    Ok(item.id)
+    restart_download_item(db_state.inner(), queue_state.inner(), Some(window), id)
 }
 
 #[tauri::command]
@@ -4039,7 +4163,9 @@ pub async fn trigger_watchlist_auto_downloads(
         // folder that saves to the same local file).
         {
             let q = queue.lock().unwrap();
-            if q.find_active_for(&item.ftp_path, &local_str).is_some() {
+            if q.find_active_for(&item.ftp_path, &local_str).is_some()
+                || q.find_paused_for(&item.ftp_path, &local_str).is_some()
+            {
                 println!("[watchlist] auto-download: '{}' already in queue, skipping", item.filename);
                 continue;
             }
@@ -6926,5 +7052,223 @@ mod upload_queue_tests {
         uploads_set_queue_mode(&r2.db, &r2.queue, &r2.events, false).unwrap();
         r2.wait("done", |r| r.status(a) == UploadStatus::Done).await;
         assert!(!r2.db.load_upload_queue_mode().unwrap());
+    }
+}
+
+/// The whole download job against an in-process FTP server: pause, resume,
+/// cancel and recovering from a cut connection.
+#[cfg(test)]
+mod download_job_tests {
+    use super::*;
+    use crate::downloads::{DownloadQueue, DownloadStatus, SharedQueue};
+    use crate::test_ftp::{Behaviour, FakeFtp};
+    use std::time::Duration;
+
+    const REMOTE: &str = "/Peliculas/Film.mkv";
+
+    struct Rig {
+        db: crate::db::Db,
+        queue: SharedQueue,
+        ftp: FakeFtp,
+        dir: std::path::PathBuf,
+        local: String,
+    }
+
+    fn film() -> Vec<u8> {
+        (0..4 * 1024 * 1024usize).map(|i| (i % 251) as u8).collect()
+    }
+
+    async fn rig(name: &str, behaviour: Behaviour, max: usize) -> Rig {
+        let ftp = FakeFtp::start(behaviour).await;
+        ftp.put(REMOTE, film());
+        let db = crate::db::Db::in_memory_for_tests();
+        for (k, v) in [
+            ("ftp_host", ftp.endpoint.host.clone()),
+            ("ftp_port", ftp.endpoint.port.to_string()),
+            ("ftp_user", "user".to_string()),
+            ("ftp_pass", "pass".to_string()),
+            ("tmdb_api_key", String::new()),
+        ] {
+            db.set_config_for_tests(k, &v);
+        }
+        let dir = std::env::temp_dir().join(format!("boxteam-dljob-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let local = dir.join("Film.mkv").to_string_lossy().to_string();
+        Rig { db, queue: Arc::new(Mutex::new(DownloadQueue::new(max))), ftp, dir, local }
+    }
+
+    fn slow() -> Behaviour {
+        Behaviour { slow: Some(Duration::from_millis(20)), ..Behaviour::default() }
+    }
+
+    impl Rig {
+        fn start(&self, remote: &str, local: &str) -> u64 {
+            let (id, sem, flag) = self.queue.lock().unwrap()
+                .add(remote.into(), "Film.mkv".into(), local.into(), None);
+            let config = self.db.load_config().unwrap();
+            spawn_download_job_pub(
+                self.db.clone(), self.queue.clone(), None, config, id, remote.into(), local.into(), sem, flag,
+            );
+            id
+        }
+        fn film(&self) -> u64 {
+            self.start(REMOTE, &self.local)
+        }
+        fn pause(&self, id: u64) {
+            pause_download_item(&self.db, &self.queue, None, id);
+        }
+        fn resume(&self, id: u64) {
+            restart_download_item(&self.db, &self.queue, None, id).expect("resume");
+        }
+        fn item(&self, id: u64) -> crate::downloads::DownloadItem {
+            self.queue.lock().unwrap().items.iter().find(|i| i.id == id).cloned().expect("item")
+        }
+        fn part(&self) -> Option<u64> {
+            std::fs::metadata(crate::downloads::partial_path(&self.local)).ok().map(|m| m.len())
+        }
+        async fn until(&self, what: &str, cond: impl Fn() -> bool) {
+            for _ in 0..1000 {
+                if cond() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("timed out waiting for {what}");
+        }
+        async fn some_data(&self, id: u64) {
+            self.until("some data", || self.item(id).bytes_done > 500_000).await;
+        }
+        async fn done(&self, id: u64) {
+            self.until("done", || self.item(id).status == DownloadStatus::Done).await;
+            assert!(std::fs::read(&self.local).unwrap() == film(), "content differs");
+            assert_eq!(self.part(), None);
+        }
+        fn offsets(&self) -> Vec<String> {
+            self.ftp.log().into_iter().filter(|l| l.starts_with("REST")).collect()
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.dir).ok();
+        }
+    }
+
+    #[tokio::test]
+    async fn pause_keeps_the_partial_file_and_resume_goes_on_from_it() {
+        let r = rig("pause", slow(), 1).await;
+        let id = r.film();
+        r.some_data(id).await;
+        r.pause(id);
+        assert_eq!(r.item(id).status, DownloadStatus::Paused);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let kept = r.part().expect("partial file kept");
+        assert!(kept > 500_000 && kept < film().len() as u64);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(r.part(), Some(kept), "nothing more arrives while paused");
+        assert_eq!(r.item(id).status, DownloadStatus::Paused);
+
+        r.resume(id);
+        r.done(id).await;
+        assert_eq!(r.offsets(), vec![format!("REST {kept}")]);
+    }
+
+    #[tokio::test]
+    async fn pausing_and_resuming_straight_away_does_not_mix_two_transfers() {
+        let r = rig("quick", slow(), 3).await;
+        let id = r.film();
+        r.some_data(id).await;
+        for _ in 0..4 {
+            r.pause(id);
+            r.resume(id);
+        }
+        r.done(id).await;
+    }
+
+    #[tokio::test]
+    async fn a_paused_download_survives_closing_the_app() {
+        let r = rig("restart", slow(), 1).await;
+        let id = r.film();
+        r.some_data(id).await;
+        r.pause(id);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let kept = r.part().unwrap();
+
+        let reopened: SharedQueue = Arc::new(Mutex::new(DownloadQueue::new(1)));
+        restore_download_queue(r.db.clone(), reopened.clone());
+        resume_pending_downloads(r.db.clone(), reopened.clone(), None).await.unwrap();
+        let item = reopened.lock().unwrap().items[0].clone();
+        assert_eq!((item.status, item.bytes_done), (DownloadStatus::Paused, kept), "still paused");
+    }
+
+    #[tokio::test]
+    async fn pausing_frees_the_slot_for_the_next_download() {
+        let r = rig("slot", slow(), 1).await;
+        r.ftp.put("/Peliculas/Other.mkv", vec![7; 1000]);
+        let first = r.film();
+        r.some_data(first).await;
+        let other = r.start("/Peliculas/Other.mkv", &r.dir.join("Other.mkv").to_string_lossy());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(r.item(other).status, DownloadStatus::Queued);
+        r.pause(first);
+        r.until("the other one", || r.item(other).status == DownloadStatus::Done).await;
+        assert_eq!(r.item(first).status, DownloadStatus::Paused);
+    }
+
+    #[tokio::test]
+    async fn a_queued_download_can_be_paused_and_resumed() {
+        let r = rig("queued", slow(), 1).await;
+        r.ftp.put("/Peliculas/Other.mkv", vec![7; 1_000_000]);
+        let other = r.start("/Peliculas/Other.mkv", &r.dir.join("Other.mkv").to_string_lossy());
+        r.until("started", || r.item(other).status == DownloadStatus::Downloading).await;
+        let id = r.film();
+        r.pause(id);
+        r.until("the other one", || r.item(other).status == DownloadStatus::Done).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(r.item(id).status, DownloadStatus::Paused, "doesn't start by itself");
+        r.resume(id);
+        r.done(id).await;
+    }
+
+    #[tokio::test]
+    async fn cancelling_deletes_the_partial_file() {
+        let r = rig("cancel", slow(), 1).await;
+        let id = r.film();
+        r.some_data(id).await;
+        cancel_download_item(&r.db, &r.queue, None, id);
+        r.until("no partial file", || r.part().is_none()).await;
+        assert_eq!(r.item(id).status, DownloadStatus::Cancelled);
+
+        // Also when it was paused, with no job running.
+        r.resume(id);
+        r.some_data(id).await;
+        r.pause(id);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(r.part().is_some());
+        cancel_download_item(&r.db, &r.queue, None, id);
+        r.until("no partial file", || r.part().is_none()).await;
+    }
+
+    #[tokio::test]
+    async fn a_cut_connection_is_retried_from_the_same_byte() {
+        let r = rig("cut", Behaviour { cut_after: Some(1_000_000), cuts_left: 1, ..slow() }, 1).await;
+        let id = r.film();
+        r.done(id).await;
+        assert_eq!(r.offsets().len(), 1, "resumed once: {:?}", r.offsets());
+        assert_eq!(r.item(id).attempt, 0);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_stays_down_ends_in_an_error_that_can_be_resumed() {
+        let r = rig("down", Behaviour { cut_after: Some(0), cuts_left: 99, ..Behaviour::default() }, 1).await;
+        std::fs::write(crate::downloads::partial_path(&r.local), &film()[..700_000]).unwrap();
+        let id = r.film();
+        r.until("error", || r.item(id).status == DownloadStatus::Error).await;
+        assert_eq!(r.offsets().len(), crate::downloads::RETRY_DELAYS_SECS.len() + 1);
+        assert_eq!(r.part(), Some(700_000));
+        r.ftp.with(|b| b.cuts_left = 0);
+        r.resume(id);
+        r.done(id).await;
     }
 }

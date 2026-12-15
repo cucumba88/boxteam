@@ -1,4 +1,4 @@
-//! Small in-process FTP server for upload tests. Keeps files in memory and
+//! Small in-process FTP server for transfer tests. Keeps files in memory and
 //! can misbehave on purpose: drop the connection mid-transfer, lack `APPE`,
 //! `REST` or `SIZE`, or receive slowly so a test can pause or cancel while a
 //! transfer is running.
@@ -19,8 +19,8 @@ pub struct Behaviour {
     pub no_rest: bool,
     /// Reply 502 to `SIZE`.
     pub no_size: bool,
-    /// Cut the next N uploads after they received this many bytes (the
-    /// server keeps what it got, like a dropped connection).
+    /// Cut the next N transfers after this many bytes (on uploads the server
+    /// keeps what it got, like a dropped connection).
     pub cut_after: Option<usize>,
     pub cuts_left: usize,
     /// Pause this long after each 64 KiB received, so the client sees a
@@ -176,6 +176,16 @@ async fn session(socket: TcpStream, state: Arc<Mutex<State>>) {
                 state.lock().unwrap().receiving -= 1;
                 reply
             }
+            "RETR" => {
+                let Some(l) = data.take() else { break };
+                let offset = std::mem::take(&mut rest);
+                let Some(content) = state.lock().unwrap().files.get(&resolve(&cwd, &arg)).cloned() else {
+                    write.write_all(b"550 no such file\r\n").await.ok();
+                    continue;
+                };
+                write.write_all(b"150 sending\r\n").await.ok();
+                send(&l, &state, &content[offset.min(content.len())..]).await
+            }
             "LIST" => {
                 let Some(l) = data.take() else { break };
                 let dir = if arg.is_empty() { cwd.clone() } else { resolve(&cwd, &arg) };
@@ -229,6 +239,39 @@ async fn session(socket: TcpStream, state: Arc<Mutex<State>>) {
         if write.write_all(reply.as_bytes()).await.is_err() {
             break;
         }
+    }
+}
+
+/// Send one download, honouring `cut_after` and `slow`. Returns the reply.
+async fn send(listener: &TcpListener, state: &Arc<Mutex<State>>, content: &[u8]) -> String {
+    let Ok(Ok((mut conn, _))) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await else {
+        return "425 no data connection\r\n".into();
+    };
+    let (cut_at, slow) = {
+        let mut st = state.lock().unwrap();
+        let cut = match st.behaviour.cut_after {
+            Some(n) if st.behaviour.cuts_left > 0 => {
+                st.behaviour.cuts_left -= 1;
+                Some(n)
+            }
+            _ => None,
+        };
+        (cut, st.behaviour.slow)
+    };
+    let end = cut_at.unwrap_or(content.len()).min(content.len());
+    for chunk in content[..end].chunks(64 * 1024) {
+        if conn.write_all(chunk).await.is_err() {
+            return "426 Connection closed; transfer aborted.\r\n".into();
+        }
+        if let Some(d) = slow {
+            tokio::time::sleep(d).await;
+        }
+    }
+    conn.shutdown().await.ok();
+    if cut_at.is_some() {
+        "426 Connection closed; transfer aborted.\r\n".into()
+    } else {
+        "226 done\r\n".into()
     }
 }
 
