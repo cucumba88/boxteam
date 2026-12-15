@@ -207,12 +207,18 @@ pub(crate) fn spawn_download_job_pub(
             queue.items.iter().find(|i| i.id == id).map(|i| i.replace_existing).unwrap_or(false)
         };
 
+        // While the server is silent the callback repeats the same numbers just
+        // to ask about cancelling; those repeats aren't progress events.
+        let last_done = std::sync::atomic::AtomicU64::new(u64::MAX);
         let result = crate::ftp::download_file(
             &crate::ftp::FtpEndpoint::from_config(&config),
             &ftp_path,
             &local_path,
             replace_existing,
             move |done, total| {
+                if last_done.swap(done, Ordering::SeqCst) == done {
+                    return !cancel_flag_clone.load(Ordering::SeqCst);
+                }
                 {
                     let mut queue = queue_for_progress.lock().unwrap();
                     if let Some(item) = queue.items.iter_mut().find(|i| i.id == id) {

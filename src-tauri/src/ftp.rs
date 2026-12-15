@@ -1,3 +1,7 @@
+#[cfg(unix)]
+use std::os::fd::AsFd as AsSock;
+#[cfg(windows)]
+use std::os::windows::io::AsSocket as AsSock;
 use std::sync::{Arc, OnceLock};
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
 use suppaftp::types::FileType;
@@ -16,6 +20,20 @@ const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// that was replaced by a new FTP, for instance) keeps the crawl, and with it
 /// the indexing lock, waiting forever: every later index pass is skipped.
 const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Longest silence accepted in the middle of a download before giving up on
+/// the connection. The partial file stays, so a retry resumes from there.
+const DOWNLOAD_IDLE_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 3 } else { 90 });
+/// Longest wait for the goodbyes after the last byte of a download: the
+/// server closing the data channel, its 226 reply and the QUIT reply (each).
+/// They may never come: on a long transfer a router can forget the idle
+/// control connection. The size check, not the reply, says whether the file
+/// is complete.
+const DOWNLOAD_FINISH_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+/// How often a silent download checks whether it was cancelled.
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Run `fut`, failing with "<what>: timed out after Ns" when it takes longer
 /// than `limit`. The message contains "timed out" so
@@ -123,26 +141,14 @@ pub fn humanize_ftp_error(raw: &str) -> String {
 
 /// Best-effort: enable TCP keepalive on a stream so a half-dead FTP connection
 /// surfaces as an error promptly instead of hanging until the OS default
-/// (~2 hours on Linux). Errors are silently ignored — a failed keepalive isn't
+/// (~2 hours), and so routers don't drop the control connection, idle for as
+/// long as a transfer lasts. Errors are silently ignored — a failed keepalive isn't
 /// worth aborting the upload over.
-#[cfg(unix)]
-fn apply_keepalive<S: std::os::unix::io::AsRawFd>(stream: &S) {
-    use std::os::unix::io::BorrowedFd;
-    let raw = stream.as_raw_fd();
-    // SAFETY: `stream` is borrowed for the lifetime of this call and owns the
-    // fd, so the BorrowedFd we construct here can't outlive it.
-    let borrowed = unsafe { BorrowedFd::borrow_raw(raw) };
-    let sock = socket2::SockRef::from(&borrowed);
+fn apply_keepalive<S: AsSock>(stream: &S) {
     let ka = socket2::TcpKeepalive::new()
         .with_time(std::time::Duration::from_secs(30))
         .with_interval(std::time::Duration::from_secs(10));
-    let _ = sock.set_tcp_keepalive(&ka);
-}
-
-#[cfg(not(unix))]
-fn apply_keepalive<S>(_stream: &S) {
-    // Non-Unix targets fall through silently; the desktop and docker
-    // deployments are macOS/Linux so this is acceptable.
+    let _ = socket2::SockRef::from(stream).set_tcp_keepalive(&ka);
 }
 
 /// Like [`clean_ftp_error`] but also scrubs the FTP password from the message
@@ -809,6 +815,9 @@ async fn list_one_dir(
 /// A file already at `local_path` with the server's size counts as done,
 /// unless `replace_existing` is set. One with any other size is broken and is
 /// replaced. Either way the old file stays until the new copy is complete.
+///
+/// `on_progress(bytes_done, bytes_total)` returns `false` to cancel. While the
+/// server is silent it is called about once a second with the same numbers.
 pub async fn download_file(
     ep: &FtpEndpoint,
     remote_path: &str,
@@ -818,11 +827,13 @@ pub async fn download_file(
 ) -> Result<(), String> {
     reject_control_chars("Ruta remota", remote_path)?;
     let mut ftp = connect(ep).await?;
-    ftp.transfer_type(FileType::Binary)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let size = ftp.size(remote_path).await.unwrap_or(0) as u64;
+    let size = with_timeout(COMMAND_TIMEOUT, "SIZE", async {
+        ftp.transfer_type(FileType::Binary)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(ftp.size(remote_path).await.unwrap_or(0) as u64)
+    })
+    .await?;
     let part_path = crate::downloads::partial_path(local_path);
 
     if !replace_existing {
@@ -834,7 +845,7 @@ pub async fn download_file(
             None => false,
         };
         if already_complete {
-            ftp.quit().await.ok();
+            say_goodbye(&mut ftp).await;
             on_progress(size, size);
             return Ok(());
         }
@@ -844,6 +855,13 @@ pub async fn download_file(
         .await
         .map(|meta| meta.len())
         .unwrap_or(0);
+    // Everything had arrived but the app closed before giving the file its
+    // name: nothing left to download.
+    if !replace_existing && size > 0 && existing_size == size {
+        say_goodbye(&mut ftp).await;
+        on_progress(size, size);
+        return save_finished(&part_path, local_path).await;
+    }
     // A fresh copy was asked for, or the leftover can't be a prefix of this
     // file: start over.
     if existing_size > 0 && (replace_existing || (size > 0 && existing_size >= size)) {
@@ -852,19 +870,22 @@ pub async fn download_file(
     }
 
     if existing_size > 0 {
-        if let Err(_) = ftp.resume_transfer(existing_size as usize).await {
+        // A server that doesn't answer keeps the partial file; one that
+        // refuses to resume doesn't.
+        let resumed = with_timeout(COMMAND_TIMEOUT, "REST", async {
+            Ok(ftp.resume_transfer(existing_size as usize).await)
+        })
+        .await?;
+        if resumed.is_err() {
             tokio::fs::remove_file(&part_path).await.ok();
-            ftp.transfer_type(FileType::Binary)
-                .await
-                .map_err(|e| e.to_string())?;
             return Err("Resume failed and partial file was removed. Download will restart on retry.".to_string());
         }
     }
 
-    let mut reader = ftp
-        .retr_as_stream(remote_path)
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut reader = with_timeout(COMMAND_TIMEOUT, "RETR", async {
+        ftp.retr_as_stream(remote_path).await.map_err(|e| e.to_string())
+    })
+    .await?;
     let mut file = if existing_size > 0 {
         tokio::fs::OpenOptions::new()
             .create(true)
@@ -880,16 +901,40 @@ pub async fn download_file(
     let mut downloaded = existing_size;
     let mut buf = vec![0u8; 65536];
     let mut cancelled = false;
+    // False when every byte arrived but the server left the channel open.
+    let mut closed = true;
+    let mut last_data = std::time::Instant::now();
 
     if downloaded > 0 && !on_progress(downloaded, size) {
         cancelled = true;
     }
 
     while !cancelled {
-        let n = reader.read(&mut buf).await.map_err(|e| e.to_string())?;
+        let n = match tokio::time::timeout(CANCEL_POLL, reader.read(&mut buf)).await {
+            Ok(read) => read.map_err(|e| e.to_string())?,
+            Err(_) => {
+                let silence = last_data.elapsed();
+                if !on_progress(downloaded, size) {
+                    cancelled = true;
+                } else if size > 0 && downloaded >= size {
+                    if silence >= DOWNLOAD_FINISH_TIMEOUT {
+                        closed = false;
+                        break;
+                    }
+                } else if silence >= DOWNLOAD_IDLE_TIMEOUT {
+                    file.flush().await.ok();
+                    return Err(format!(
+                        "El servidor dejó de enviar datos durante {} s. Reintenta para seguir por donde iba.",
+                        DOWNLOAD_IDLE_TIMEOUT.as_secs()
+                    ));
+                }
+                continue;
+            }
+        };
         if n == 0 {
             break;
         }
+        last_data = std::time::Instant::now();
         if let Err(e) = file.write_all(&buf[..n]).await {
             drop(file);
             tokio::fs::remove_file(&part_path).await.ok();
@@ -904,15 +949,19 @@ pub async fn download_file(
     let flushed = file.flush().await;
     drop(file);
 
-    // Close the data channel and read the 226 reply. A dropped (cancelled)
-    // stream defers that reply; quit() consumes it.
-    let finish_err = if cancelled {
+    // Close the data channel and read the 226 reply. A dropped stream defers
+    // that reply; quit() consumes it.
+    let finish_err = if cancelled || !closed {
         drop(reader);
         None
     } else {
-        reader.finish().await.err().map(clean_ftp_error)
+        with_timeout(DOWNLOAD_FINISH_TIMEOUT, "226", async {
+            reader.finish().await.map_err(clean_ftp_error)
+        })
+        .await
+        .err()
     };
-    ftp.quit().await.ok();
+    say_goodbye(&mut ftp).await;
 
     if cancelled {
         tokio::fs::remove_file(&part_path).await.ok();
@@ -942,10 +991,19 @@ pub async fn download_file(
         return Err(problem);
     }
 
-    tokio::fs::rename(&part_path, local_path)
+    save_finished(&part_path, local_path).await
+}
+
+/// QUIT, without waiting long for a server that no longer answers.
+async fn say_goodbye(ftp: &mut FtpConn) {
+    tokio::time::timeout(DOWNLOAD_FINISH_TIMEOUT, ftp.quit()).await.ok();
+}
+
+/// Gives a complete `.part` its final name.
+async fn save_finished(part_path: &str, local_path: &str) -> Result<(), String> {
+    tokio::fs::rename(part_path, local_path)
         .await
-        .map_err(|e| format!("No se pudo guardar el archivo descargado: {e}"))?;
-    Ok(())
+        .map_err(|e| format!("No se pudo guardar el archivo descargado: {e}"))
 }
 
 /// Checks a finished transfer: `expected` is the server's SIZE (0 when the
@@ -1458,6 +1516,18 @@ mod download_file_tests {
     struct FakeFile {
         content: Arc<Vec<u8>>,
         send_only: Option<usize>,
+        hang: Option<Hang>,
+    }
+
+    /// Where the server goes silent, connections still open.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Hang {
+        /// Every byte sent, data channel never closed.
+        BeforeClose,
+        /// Data channel closed, "226 done" never sent.
+        BeforeReply,
+        /// After this many bytes.
+        MidFile(usize),
     }
 
     async fn serve(file: FakeFile) -> FtpEndpoint {
@@ -1505,11 +1575,20 @@ mod download_file_tests {
                     let Some(l) = data.take() else { break };
                     write.write_all(b"150 sending\r\n").await.ok();
                     let (mut conn, _) = l.accept().await.expect("data accept");
-                    let end = file.send_only.unwrap_or(file.content.len()).min(file.content.len());
+                    let mut end = file.send_only.unwrap_or(file.content.len()).min(file.content.len());
+                    if let Some(Hang::MidFile(n)) = file.hang {
+                        end = end.min(n);
+                    }
                     let start = offset.min(end);
                     conn.write_all(&file.content[start..end]).await.ok();
+                    if matches!(file.hang, Some(Hang::BeforeClose | Hang::MidFile(_))) {
+                        std::future::pending::<()>().await;
+                    }
                     conn.shutdown().await.ok();
                     drop(conn);
+                    if file.hang == Some(Hang::BeforeReply) {
+                        std::future::pending::<()>().await;
+                    }
                     offset = 0;
                     "226 done\r\n".to_string()
                 }
@@ -1535,7 +1614,7 @@ mod download_file_tests {
     }
 
     fn file(content: Vec<u8>) -> FakeFile {
-        FakeFile { content: Arc::new(content), send_only: None }
+        FakeFile { content: Arc::new(content), send_only: None, hang: None }
     }
 
     #[tokio::test]
@@ -1587,7 +1666,7 @@ mod download_file_tests {
         let local = dir.join("Show S01E03.mkv");
         let local_s = local.to_string_lossy().to_string();
         std::fs::write(&local, b"old copy").unwrap();
-        let ep = serve(FakeFile { content: Arc::new(episode()), send_only: Some(50_000) }).await;
+        let ep = serve(FakeFile { content: Arc::new(episode()), send_only: Some(50_000), hang: None }).await;
         let err = download_file(&ep, "/Show S01E03.mkv", &local_s, true, |_, _| true)
             .await
             .expect_err("short transfer must fail");
@@ -1614,6 +1693,94 @@ mod download_file_tests {
         .expect("resume");
         assert_eq!(*first_progress.lock().unwrap(), Some(80_000), "started from the partial file");
         assert_eq!(std::fs::read(&local).unwrap(), content);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Runs a download that must end by itself, whatever the server does.
+    async fn must_end(
+        ep: &FtpEndpoint,
+        local: &str,
+        on_progress: impl Fn(u64, u64) -> bool,
+    ) -> Result<(), String> {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            download_file(ep, "/Film.mkv", local, false, on_progress),
+        )
+        .await
+        .expect("the download hung")
+    }
+
+    #[tokio::test]
+    async fn complete_file_is_saved_when_the_data_channel_never_closes() {
+        let dir = scratch("noclose");
+        let local = dir.join("Film.mkv");
+        let ep = serve(FakeFile { hang: Some(Hang::BeforeClose), ..file(episode()) }).await;
+        must_end(&ep, &local.to_string_lossy(), |_, _| true).await.expect("download");
+        assert_eq!(std::fs::read(&local).unwrap(), episode());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn complete_file_is_saved_when_the_final_reply_never_comes() {
+        let dir = scratch("noreply");
+        let local = dir.join("Film.mkv");
+        let ep = serve(FakeFile { hang: Some(Hang::BeforeReply), ..file(episode()) }).await;
+        must_end(&ep, &local.to_string_lossy(), |_, _| true).await.expect("download");
+        assert_eq!(std::fs::read(&local).unwrap(), episode());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn silence_mid_file_is_an_error_and_the_retry_resumes() {
+        let dir = scratch("midfile");
+        let local = dir.join("Film.mkv");
+        let local_s = local.to_string_lossy().to_string();
+        let ep = serve(FakeFile { hang: Some(Hang::MidFile(120_000)), ..file(episode()) }).await;
+        must_end(&ep, &local_s, |_, _| true).await.expect_err("must not count as done");
+        assert!(!local.exists());
+        assert_eq!(std::fs::metadata(format!("{local_s}.part")).unwrap().len(), 120_000);
+
+        let first = std::sync::Mutex::new(None);
+        let ep = serve(file(episode())).await;
+        must_end(&ep, &local_s, |done, _| {
+            first.lock().unwrap().get_or_insert(done);
+            true
+        })
+        .await
+        .expect("retry");
+        assert_eq!(*first.lock().unwrap(), Some(120_000));
+        assert_eq!(std::fs::read(&local).unwrap(), episode());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn cancel_works_while_the_server_is_silent() {
+        let dir = scratch("cancelsilent");
+        let local_s = dir.join("Film.mkv").to_string_lossy().to_string();
+        let ep = serve(FakeFile { hang: Some(Hang::MidFile(120_000)), ..file(episode()) }).await;
+        // Cancelled only once the server has already gone quiet.
+        let quiet_calls = std::sync::atomic::AtomicUsize::new(0);
+        let err = must_end(&ep, &local_s, |done, _| {
+            done < 120_000 || quiet_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 1
+        })
+        .await
+        .expect_err("cancelled");
+        assert_eq!(err, "Cancelled");
+        assert!(!std::path::Path::new(&format!("{local_s}.part")).exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn complete_partial_file_is_kept_not_downloaded_again() {
+        let dir = scratch("fullpart");
+        let local = dir.join("Film.mkv");
+        let local_s = local.to_string_lossy().to_string();
+        std::fs::write(format!("{local_s}.part"), episode()).unwrap();
+        // A server that sends nothing: only the partial file can provide it.
+        let ep = serve(FakeFile { hang: Some(Hang::MidFile(0)), ..file(episode()) }).await;
+        must_end(&ep, &local_s, |_, _| true).await.expect("finished from disk");
+        assert_eq!(std::fs::read(&local).unwrap(), episode());
+        assert!(!std::path::Path::new(&format!("{local_s}.part")).exists());
         std::fs::remove_dir_all(&dir).ok();
     }
 }
