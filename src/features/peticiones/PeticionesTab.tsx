@@ -36,6 +36,7 @@ import { usePeticionesAccount } from "./usePeticionesAccount";
 import { canAutodl, usePeticionAutodl } from "./autodl";
 import PeticionAutodlDialog from "./PeticionAutodlDialog";
 import {
+  filterRequests,
   isOpen,
   isStaffRole,
   type AskResult,
@@ -92,7 +93,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
       /* storage off */
     }
   };
-  const pet = usePeticiones(filter, connected, sort);
+  const pet = usePeticiones(connected, sort);
   const autodl = usePeticionAutodl(connected);
   const [autodlFor, setAutodlFor] = useState<Peticion | null>(null);
   const saveAutodl = async (r: Peticion, profileId: number | null) => {
@@ -136,14 +137,16 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
     pushToast({ kind: result.outcome === "already_voted" ? "info" : "success", title: text, subject: title });
   };
 
+  const inTab = useMemo(() => filterRequests(pet.requests, filter), [pet.requests, filter]);
   const shown = useMemo(() => {
     const q = query.trim().toLocaleLowerCase();
-    if (!q) return pet.requests;
-    return pet.requests.filter(
+    if (!q) return inTab;
+    return inTab.filter(
       (r) => r.title.toLocaleLowerCase().includes(q) || r.created_by.toLocaleLowerCase().includes(q),
     );
-  }, [pet.requests, query]);
-  const counts = pet.requests.length;
+  }, [inTab, query]);
+  const count = (f: PeticionesFilter) =>
+    pet.loaded ? filterRequests(pet.requests, f).length : undefined;
 
   if (account.loading) return null;
 
@@ -203,9 +206,9 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
             active={filter}
             onChange={setFilter}
             chips={[
-              { id: "open", label: es ? "Abiertas" : "Open", count: filter === "open" ? counts : undefined },
-              { id: "mine", label: es ? "Mis votos" : "My votes", count: filter === "mine" ? counts : undefined },
-              { id: "all", label: es ? "Todas" : "All", count: filter === "all" ? counts : undefined },
+              { id: "open", label: es ? "Abiertas" : "Open", count: count("open") },
+              { id: "mine", label: es ? "Mis votos" : "My votes", count: count("mine") },
+              { id: "all", label: es ? "Todas" : "All", count: count("all") },
             ]}
           />
         }
@@ -287,7 +290,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
             {pet.error}
           </div>
         )}
-        {!pet.loading && pet.requests.length > 0 && shown.length === 0 ? (
+        {!pet.loading && inTab.length > 0 && shown.length === 0 ? (
           <TransferEmpty
             icon={Search}
             title={es ? "Nada coincide con el filtro" : "Nothing matches the filter"}
@@ -298,7 +301,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
               </Button>
             }
           />
-        ) : !pet.loading && pet.requests.length === 0 && !pet.error ? (
+        ) : !pet.loading && inTab.length === 0 && !pet.error ? (
           <TransferEmpty
             icon={Inbox}
             title={
@@ -330,7 +333,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
                 key={r.id}
                 r={r}
                 // Position in the open list (in the chosen order), not after filtering by text.
-                rank={filter === "open" ? pet.requests.indexOf(r) + 1 : null}
+                rank={filter === "open" ? inTab.indexOf(r) + 1 : null}
                 es={es}
                 staff={staff}
                 busy={pet.busyId === r.id}

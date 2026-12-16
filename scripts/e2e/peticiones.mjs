@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Peticiones tab in web mode against a mocked API (same harness as
-// redownload.mjs): order (votes / oldest / newest), rank, staff notes.
+// Peticiones tab and its number in the menu, in web mode against a mocked API (same harness as
+// redownload.mjs): tab counts, order (votes / oldest / newest), rank, staff notes.
 //
 // Usage:
 //   npm run build
@@ -118,7 +118,8 @@ await page.route(/\/api\//, (route) => {
   const path = url.pathname;
   const json = (body) => route.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
   if (path === "/api/peticiones" && r.method() === "GET") {
-    lists.push(url.searchParams.get("sort"));
+    // The menu's own count asks for the open ones; the tab loads them all.
+    if (url.searchParams.get("filter") === "all") lists.push(url.searchParams.get("sort"));
     return json(listFor(url.searchParams.get("filter"), url.searchParams.get("sort")));
   }
   const m = /^\/api\/peticiones\/(\d+)\/note$/.exec(path);
@@ -127,6 +128,12 @@ await page.route(/\/api\//, (route) => {
     const note = (r.postDataJSON()?.note ?? "").trim();
     notes.push({ id, note });
     requests = requests.map((x) => (x.id === id ? { ...x, admin_note: note || null, admin_note_at: note ? t0 : null } : x));
+    return json(requests.find((x) => x.id === id));
+  }
+  const s = /^\/api\/peticiones\/(\d+)\/status$/.exec(path);
+  if (s && r.method() === "POST") {
+    const id = Number(s[1]);
+    requests = requests.map((x) => (x.id === id ? { ...x, status: r.postDataJSON().status } : x));
     return json(requests.find((x) => x.id === id));
   }
   return json(STATIC[path] ?? []);
@@ -157,10 +164,36 @@ const titles = () =>
   );
 
 try {
+  // Desktop: the sidebar item. Phone: the same item inside the top menu.
+  const menuItem = () => page.getByRole("button", { name: /^Peticiones/ });
+  const openMenu = async () => {
+    if (mobile) await page.locator("button:has(svg.lucide-menu)").first().click();
+  };
+  await page.goto(`http://localhost:${port}/`);
+  await page.waitForTimeout(1500);
+  await check("the menu shows the open requests before opening the tab", async () => {
+    assert.equal(lists.length, 0);
+    await openMenu();
+    assert.equal((await menuItem().first().innerText()).replace(/\D/g, ""), "4");
+  });
+  await shot("00-menu");
+
   await page.goto(`http://localhost:${port}/peticiones`);
   await page.getByText("Dune: Parte dos").first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);
   await shot("01-votadas");
+
+  const chip = (name) => page.getByRole("button", { name: new RegExp(`^${name}\\s*\\d*$`) });
+  const counts = async () =>
+    Promise.all(["Abiertas", "Mis votos", "Todas"].map(async (n) => (await chip(n).innerText()).replace(/\D/g, "")));
+  await check("every tab shows its count before opening it", async () => {
+    assert.deepEqual(await counts(), ["4", "3", "5"]);
+    for (const [name, n] of [["Mis votos", 3], ["Todas", 5], ["Abiertas", 4]]) {
+      await chip(name).click();
+      assert.equal((await titles()).length, n);
+    }
+    assert.deepEqual(await counts(), ["4", "3", "5"]);
+  });
 
   await check("most voted first, ranked", async () => {
     assert.deepEqual(await titles(), ["La casa del dragón", "Dune: Parte dos", "Juego de tronos", "Oppenheimer"]);
@@ -190,6 +223,19 @@ try {
   });
   await page.waitForTimeout(300);
   await shot("04-nota-guardada");
+
+  await check("marking one uploaded updates the tabs and the menu", async () => {
+    const card = page.locator("article.media-card", { hasText: "Oppenheimer" });
+    const done = card.getByRole("button", { name: /subida/i }).first();
+    // On a phone the toast and the bottom bar would cover it.
+    await done.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.locator(".ui-toast-subject").first().waitFor({ state: "detached", timeout: 10_000 });
+    await done.click();
+    await card.waitFor({ state: "detached" });
+    assert.deepEqual(await counts(), ["3", "3", "5"]);
+    await openMenu();
+    assert.equal((await menuItem().first().innerText()).replace(/\D/g, ""), "3");
+  });
 } catch (e) {
   failed = true;
   console.log(`FAIL ${e.message.split("\n")[0]}`);

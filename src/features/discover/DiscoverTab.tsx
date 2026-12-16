@@ -74,7 +74,7 @@ export default function DiscoverTab({
   const [openItem, setOpenItem] = useState<DiscoverItem | null>(null);
   const [asking, setAsking] = useState<DiscoverItem | null>(null);
   const today = useMemo(() => todayIso(), []);
-  const peticiones = usePeticiones("all", peticionesConnected);
+  const peticiones = usePeticiones(peticionesConnected);
   const recent = useDiscoverRow({ kind: "recent", mediaType: media, provider: platform }, true);
   const tmdbProviders = useDiscoverProviders();
 
