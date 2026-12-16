@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "../../lib/transport";
 import type { TmdbSeason } from "../watchlist/types";
 import { announcePeticionesAccountChange } from "./usePeticionesAccount";
+import { announceOpenCount } from "./usePeticionesOpenCount";
 import { pushToast } from "../../components/Toaster";
 import { setPeticionAutodl } from "./autodl";
 import {
   errorMessage,
+  filterRequests,
   type AskResult,
   type Peticion,
   type PeticionStatus,
@@ -91,6 +93,11 @@ export function usePeticiones(
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // The navigation menu shows how many are open.
+  useEffect(() => {
+    if (loaded) announceOpenCount(filterRequests(requests, "open").length);
+  }, [loaded, requests]);
 
   // Keep the list current while the tab is open: every minute when the
   // page is visible, and right away when the window comes back.

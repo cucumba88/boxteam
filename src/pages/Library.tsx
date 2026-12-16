@@ -92,6 +92,7 @@ import UploadsTab from "../features/uploads/UploadsTab";
 import PeticionesTab from "../features/peticiones/PeticionesTab";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
 import { usePeticionesAccount } from "../features/peticiones/usePeticionesAccount";
+import { usePeticionesOpenCount } from "../features/peticiones/usePeticionesOpenCount";
 import { useUploads } from "../features/uploads/useUploads";
 import { useAuth } from "../lib/AuthContext";
 import Toaster, { pushToast } from "../components/Toaster";
@@ -1177,6 +1178,7 @@ export default function Library({
   // Peticiones only shows once a request server is set up in Settings.
   const peticionesAccount = usePeticionesAccount();
   const peticionesTabVisible = Boolean(peticionesAccount.status?.server_url);
+  const peticionesOpen = usePeticionesOpenCount(Boolean(peticionesAccount.status?.connected));
   const visibleTabs = useMemo(
     () =>
       TABS.filter(
@@ -1249,12 +1251,15 @@ export default function Library({
             case "watchlist":
               acc[t.id] = watchlist.items.length;
               break;
+            case "peticiones":
+              acc[t.id] = peticionesOpen ?? 0;
+              break;
           }
           return acc;
         },
         {} as Record<TabId, number>,
       ),
-    [downloads, uploads, libraryTabCounts, watchlist.items.length],
+    [visibleTabs, downloads, uploads, libraryTabCounts, watchlist.items.length, peticionesOpen],
   );
 
   const tabItems = useMemo(
@@ -1936,9 +1941,10 @@ export default function Library({
       // before the first load lands, or every section would flash "0".
       showZero:
         libraryIds.includes(tab.id) &&
-        tab.id !== "peticiones" &&
         tab.id !== "discover" &&
-        !(tab.id === "watchlist" ? watchlist.loading : initialLoading),
+        (tab.id === "peticiones"
+          ? peticionesOpen !== null
+          : !(tab.id === "watchlist" ? watchlist.loading : initialLoading)),
     });
     return [
       {
@@ -1951,7 +1957,7 @@ export default function Library({
       },
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, tabCounts, visibleTabs, initialLoading, watchlist.loading]);
+  }, [language, tabCounts, visibleTabs, initialLoading, watchlist.loading, peticionesOpen]);
 
   // ─── Command palette items ────────────────────────────────────────────
   // Library item search for the palette, in its own memo: folding 4 000
