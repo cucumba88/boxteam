@@ -220,7 +220,7 @@ export const WEB_ROUTES: Record<
   ask_peticion: (a) => [
     "POST",
     "/peticiones",
-    { media_type: a.mediaType, tmdb_id: a.tmdbId, season: a.season },
+    { media_type: a.mediaType, tmdb_id: a.tmdbId, season: a.season, quality: a.quality ?? null, note: a.note ?? null },
   ],
   unvote_peticion: (a) => ["DELETE", `/peticiones/${a.id}/vote`],
   set_peticion_status: (a) => [

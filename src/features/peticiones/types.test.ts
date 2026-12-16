@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorMessage, filterRequests, isOpen, isStaffRole } from "./types";
+import { errorMessage, filterRequests, isOpen, isStaffRole, qualityBadges } from "./types";
 
 describe("peticiones helpers", () => {
   it("only admin and owner are staff", () => {
@@ -27,6 +27,14 @@ describe("peticiones helpers", () => {
     expect(ids("open")).toEqual([1, 2]);
     expect(ids("mine")).toEqual([2, 3]);
     expect(ids("all")).toEqual([1, 2, 3, 4]);
+  });
+
+  it("shows one quality when everyone agrees and the counts when they don't", () => {
+    const labels = (votes_hd?: number, votes_uhd?: number) => qualityBadges({ votes_hd, votes_uhd }).map((b) => b.label);
+    expect(labels(0, 3)).toEqual(["UHD"]);
+    expect(labels(1, 0)).toEqual(["HD"]);
+    expect(labels(1, 2)).toEqual(["UHD 2", "HD 1"]);
+    expect(labels()).toEqual([]);
   });
 
   it("errors read the same on desktop (string) and web (Error)", () => {

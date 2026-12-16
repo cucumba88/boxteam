@@ -1952,7 +1952,7 @@ pub async fn ask_peticion_handler(
     State(state): State<AppState>,
     Json(body): Json<PeticionAskRequest>,
 ) -> ApiResult<Json<crate::peticiones::AskResult>> {
-    crate::peticiones::ask(&state.db, user.id, &body.media_type, body.tmdb_id, body.season)
+    crate::peticiones::ask(&state.db, user.id, &body.media_type, body.tmdb_id, body.season, body.quality, body.note)
         .await
         .map(Json)
         .map_err(pet_error)
