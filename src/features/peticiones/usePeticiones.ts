@@ -35,6 +35,7 @@ export interface UsePeticionesReturn {
   /** False until the first list arrives: there is nothing to count yet. */
   loaded: boolean;
   error: string;
+  clearError: () => void;
   /** Id of the request an action is running on. */
   busyId: number | null;
   refresh: () => Promise<void>;
@@ -69,6 +70,8 @@ export function usePeticiones(
     if (message.includes("Ajustes")) announcePeticionesAccountChange();
     return message;
   }, []);
+
+  const clearError = useCallback(() => setError(""), []);
 
   const refresh = useCallback(async () => {
     if (!enabled) {
@@ -235,5 +238,5 @@ export function usePeticiones(
     [],
   );
 
-  return { requests, loading, loaded, error, busyId, refresh, ask, vote, unvote, setStatus, setNote, search, seasons };
+  return { requests, loading, loaded, error, clearError, busyId, refresh, ask, vote, unvote, setStatus, setNote, search, seasons };
 }

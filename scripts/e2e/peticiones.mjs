@@ -222,8 +222,24 @@ try {
     assert.deepEqual(await titles(), ["La casa del dragón", "Dune: Parte dos", "Juego de tronos", "Oppenheimer"]);
     await page.getByTitle("Puesto 1").first().waitFor();
   });
-  await check("members see the staff note", async () => {
-    await page.getByText("No hay versión en 4K todavía", { exact: false }).first().waitFor();
+  const cardOf = (title) => page.locator("article.media-card", { hasText: title });
+  const dialog = page.getByRole("dialog");
+  const openDetails = (title) => cardOf(title).getByRole("button", { name: /^Ver la petición/ }).click();
+  const closeDetails = async () => {
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+  };
+  await check("every card is the same size, whatever it has", async () => {
+    const sizes = await page.locator("article.media-card").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+    assert.equal(new Set(sizes).size, 1, `heights ${sizes}`);
+  });
+  await check("the details show the staff note, the votes and the members' notes", async () => {
+    await openDetails("Dune: Parte dos");
+    await dialog.getByText("No hay versión en 4K todavía", { exact: false }).waitFor();
+    await dialog.getByText("En castellano, por favor").waitFor();
+    await page.waitForTimeout(300);
+    await shot("08-ficha");
+    await closeDetails();
   });
 
   await check("order: oldest, and it is remembered", async () => {
@@ -236,26 +252,23 @@ try {
   await shot("02-antiguas");
 
   await check("staff add a note", async () => {
-    const card = page.locator("article.media-card", { hasText: "Oppenheimer" });
-    await card.getByRole("button", { name: "Añadir nota" }).click();
-    await card.getByLabel("Nota de la petición").fill("  Sale en Blu-ray el mes que viene ");
+    await openDetails("Oppenheimer");
+    await dialog.getByRole("button", { name: "Añadir nota" }).click();
+    await dialog.getByLabel("Nota de la petición").fill("  Sale en Blu-ray el mes que viene ");
     await shot("03-editar-nota");
-    await card.getByRole("button", { name: "Guardar nota" }).click();
-    await card.getByText("Sale en Blu-ray el mes que viene").waitFor();
+    await dialog.getByRole("button", { name: "Guardar nota" }).click();
+    await dialog.getByRole("button", { name: "Editar nota" }).waitFor();
+    await dialog.getByText("Sale en Blu-ray el mes que viene").waitFor();
+    await closeDetails();
     assert.deepEqual(notes.at(-1), { id: 3, note: "Sale en Blu-ray el mes que viene" });
   });
   await page.waitForTimeout(300);
   await shot("04-nota-guardada");
 
-  const cardOf = (title) => page.locator("article.media-card", { hasText: title });
-  const dialog = page.getByRole("dialog");
   await check("a card says the quality, split when people differ", async () => {
     await cardOf("Dune: Parte dos").getByText("UHD 2", { exact: true }).waitFor();
     await cardOf("Dune: Parte dos").getByText("HD 1", { exact: true }).waitFor();
     await cardOf("Juego de tronos").getByText("HD", { exact: true }).waitFor();
-  });
-  await check("staff see the members' notes", async () => {
-    await cardOf("Dune: Parte dos").getByText("En castellano, por favor").waitFor();
   });
   await check("voting asks for the quality and a note", async () => {
     await cardOf("Juego de tronos").getByRole("button", { name: /^Votar/ }).click();
@@ -270,7 +283,8 @@ try {
     await cardOf("Juego de tronos").getByText("UHD 1", { exact: true }).waitFor();
   });
   await check("changing my vote starts from what I chose", async () => {
-    await cardOf("Juego de tronos").getByRole("button", { name: /^Cambiar mi voto/ }).click();
+    await openDetails("Juego de tronos");
+    await dialog.getByRole("button", { name: "Cambiar mi voto" }).click();
     assert.equal(await dialog.getByRole("radio", { name: /UHD/ }).getAttribute("aria-checked"), "true");
     assert.equal(await dialog.getByLabel("Nota (opcional)").inputValue(), "Con extras");
     assert.equal(await dialog.getByRole("button", { name: "Guardar" }).isDisabled(), true);
@@ -281,6 +295,8 @@ try {
     assert.deepEqual([asks.at(-1).quality, asks.at(-1).note], ["hd", ""]);
     await page.getByText("Cambios guardados").first().waitFor();
   });
+  // Without the toasts on top.
+  await page.locator(".ui-toast-subject").first().waitFor({ state: "detached", timeout: 10_000 });
   await shot("06-tarjetas");
   await check("asking for a title has the quality and the note too", async () => {
     await page.getByRole("button", { name: /^Pedir/ }).first().click();
@@ -299,13 +315,9 @@ try {
   });
 
   await check("marking one uploaded updates the tabs and the menu", async () => {
-    const card = page.locator("article.media-card", { hasText: "Oppenheimer" });
-    const done = card.getByRole("button", { name: /subida/i }).first();
-    // On a phone the toast and the bottom bar would cover it.
-    await done.evaluate((el) => el.scrollIntoView({ block: "center" }));
-    await page.locator(".ui-toast-subject").first().waitFor({ state: "detached", timeout: 10_000 });
-    await done.click();
-    await card.waitFor({ state: "detached" });
+    await openDetails("Oppenheimer");
+    await dialog.getByRole("button", { name: "Marcar subida" }).click();
+    await cardOf("Oppenheimer").waitFor({ state: "detached" });
     // Two more of mine: voted and asked for above.
     assert.deepEqual(await counts(), ["3", "5", "5"]);
     await openMenu();
