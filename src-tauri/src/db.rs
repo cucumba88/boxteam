@@ -3989,17 +3989,17 @@ impl Db {
     #[allow(clippy::type_complexity)]
     pub fn tagged_library_rows(
         &self,
-    ) -> Result<Vec<(String, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<i64>)>, String> {
+    ) -> Result<Vec<crate::peticiones::TaggedRow>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT ftp_path, filename, tmdb_id, imdb_id, tmdb_type, season, episode, episode_end
+                "SELECT ftp_path, filename, tmdb_id, imdb_id, tmdb_type, season, episode, episode_end, resolution
                  FROM media_items WHERE ftp_path LIKE '%tmdb%' OR ftp_path LIKE '%imdb%'",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?))
             })
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())

@@ -1,3 +1,21 @@
+/** hd = 1080p, uhd = 2160p. */
+export type PeticionQuality = "hd" | "uhd";
+
+/** What someone wants beyond the title; it belongs to their vote. */
+export interface PeticionWish {
+  quality: PeticionQuality;
+  /** For the owner and admins ("" = none). */
+  note: string;
+}
+
+export interface PeticionVoter {
+  username: string;
+  quality: PeticionQuality | null;
+  note: string | null;
+}
+
+export const MAX_WISH_NOTE = 300;
+
 export type PeticionStatus = "pending" | "accepted" | "uploaded" | "rejected";
 
 /** One request as the request server lists it. */
@@ -22,6 +40,13 @@ export interface Peticion {
   admin_note_at?: number | null;
   /** Unix seconds it was marked uploaded (only while uploaded). */
   uploaded_at?: number | null;
+  /** Votes for each quality. Votes from older apps count in neither. */
+  votes_hd?: number;
+  votes_uhd?: number;
+  my_quality?: PeticionQuality | null;
+  my_note?: string | null;
+  /** Only the owner and admins get it. */
+  voters?: PeticionVoter[];
 }
 
 /** The caller's link to the request server (Settings → Peticiones). */
@@ -34,7 +59,7 @@ export interface PeticionesStatus {
 }
 
 export interface AskResult {
-  outcome: "created" | "voted" | "already_voted";
+  outcome: "created" | "voted" | "already_voted" | "updated";
   request: Peticion;
 }
 
@@ -50,6 +75,20 @@ export function isStaffRole(role: string | null | undefined): boolean {
 
 export function isOpen(status: PeticionStatus): boolean {
   return status === "pending" || status === "accepted";
+}
+
+/** What people chose, as badges: "UHD" when they agree, "UHD 2" and "HD 1"
+ *  when they don't, nothing when nobody said. */
+export function qualityBadges(
+  r: Pick<Peticion, "votes_hd" | "votes_uhd">,
+): { quality: PeticionQuality; count: number; label: string }[] {
+  const all = (
+    [
+      { quality: "uhd", count: r.votes_uhd ?? 0 },
+      { quality: "hd", count: r.votes_hd ?? 0 },
+    ] as const
+  ).filter((b) => b.count > 0);
+  return all.map((b) => ({ ...b, label: `${b.quality.toUpperCase()}${all.length > 1 ? ` ${b.count}` : ""}` }));
 }
 
 /** The requests one tab shows, same rules as the request server's filters. */

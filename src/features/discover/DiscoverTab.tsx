@@ -372,7 +372,9 @@ export default function DiscoverTab({
               title:
                 result.outcome === "created"
                   ? es ? "Petición enviada" : "Request sent"
-                  : es ? "Voto añadido" : "Vote added",
+                  : result.outcome === "updated"
+                    ? es ? "Cambios guardados" : "Changes saved"
+                    : es ? "Voto añadido" : "Vote added",
               subject: result.request.title,
             });
           }}

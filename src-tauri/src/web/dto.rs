@@ -319,6 +319,8 @@ pub struct PeticionAskRequest {
     pub media_type: String,
     pub tmdb_id: i64,
     pub season: Option<i64>,
+    pub quality: Option<String>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

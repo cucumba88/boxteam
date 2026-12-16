@@ -35,15 +35,19 @@ import { usePeticiones } from "./usePeticiones";
 import { usePeticionesAccount } from "./usePeticionesAccount";
 import { canAutodl, usePeticionAutodl } from "./autodl";
 import PeticionAutodlDialog from "./PeticionAutodlDialog";
+import PeticionVoteDialog from "./PeticionVoteDialog";
+import { rememberQuality } from "./WishFields";
 import {
   filterRequests,
   isOpen,
   isStaffRole,
+  qualityBadges,
   type AskResult,
   type Peticion,
   type PeticionStatus,
   type PeticionesFilter,
   type PeticionesSort,
+  type PeticionWish,
 } from "./types";
 
 const SORT_KEY = "boxteam.peticiones.sort";
@@ -124,6 +128,8 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const [reason, setReason] = useState("");
   const [noting, setNoting] = useState<number | null>(null);
   const [note, setNote] = useState("");
+  const [votingId, setVotingId] = useState<number | null>(null);
+  const votingOn = votingId != null ? pet.requests.find((r) => r.id === votingId) ?? null : null;
   const [query, setQuery] = useState("");
 
   const onAsked = (result: AskResult) => {
@@ -133,7 +139,9 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
         ? es ? "Petición creada" : "Request created"
         : result.outcome === "voted"
           ? es ? "Ya estaba pedida: has sumado tu voto" : "Already requested: your vote was added"
-          : es ? "Ya la habías pedido" : "You had already asked for it";
+          : result.outcome === "updated"
+            ? es ? "Cambios guardados" : "Changes saved"
+            : es ? "Ya la habías pedido" : "You had already asked for it";
     pushToast({ kind: result.outcome === "already_voted" ? "info" : "success", title: text, subject: title });
   };
 
@@ -175,6 +183,19 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
       </div>
     );
   }
+
+  const saveVote = async (r: Peticion, wish: PeticionWish) => {
+    const result = await pet.vote(r, wish);
+    // On an error the dialog closes too: the message shows above the list.
+    setVotingId(null);
+    if (!result) return;
+    rememberQuality(wish.quality);
+    pushToast({
+      kind: "success",
+      title: r.voted_by_me ? (es ? "Cambios guardados" : "Changes saved") : es ? "Voto sumado" : "Vote added",
+      subject: r.title,
+    });
+  };
 
   const saveNote = async (r: Peticion) => {
     if (await pet.setNote(r, note)) {
@@ -343,7 +364,8 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
                 rejecting={rejecting === r.id}
                 reason={reason}
                 onReason={setReason}
-                onVote={() => void (r.voted_by_me ? pet.unvote(r) : pet.vote(r))}
+                onVote={() => (r.voted_by_me ? void pet.unvote(r) : setVotingId(r.id))}
+                onEditVote={() => setVotingId(r.id)}
                 onStatus={(s) => void pet.setStatus(r, s)}
                 onStartReject={() => {
                   setRejecting(r.id);
@@ -376,6 +398,15 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
           onClose={() => setAutodlFor(null)}
         />
       )}
+      {votingOn && (
+        <PeticionVoteDialog
+          language={language}
+          request={votingOn}
+          busy={pet.busyId === votingOn.id}
+          onSave={(wish) => void saveVote(votingOn, wish)}
+          onClose={() => setVotingId(null)}
+        />
+      )}
       {asking && (
         <PeticionAskModal
           language={language}
@@ -405,6 +436,8 @@ interface PeticionCardProps {
   reason: string;
   onReason: (v: string) => void;
   onVote: () => void;
+  /** Change the quality or note of my vote. */
+  onEditVote: () => void;
   onStatus: (s: PeticionStatus) => void;
   onStartReject: () => void;
   onCancelReject: () => void;
@@ -455,6 +488,7 @@ function PeticionCard({
   reason,
   onReason,
   onVote,
+  onEditVote,
   onStatus,
   onStartReject,
   onCancelReject,
@@ -490,6 +524,9 @@ function PeticionCard({
     if (lastVote) setConfirmWithdraw(true);
     else onVote();
   };
+  const badges = qualityBadges(r);
+  const memberNotes = (r.voters ?? []).filter((v) => v.note);
+  const canEditVote = open && r.voted_by_me;
   const autodlLabel = autodl
     ? es
       ? "Se descargará sola cuando esté en el FTP. Pulsa para cambiar el perfil o desactivarlo."
@@ -686,6 +723,68 @@ function PeticionCard({
           {r.year ? `${r.year} · ` : ""}
           {r.created_by} · {date}
         </div>
+        {(badges.length > 0 || canEditVote) && (
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5, marginTop: 3 }}>
+            {badges.map((b) => (
+              <span
+                key={b.quality}
+                title={`${b.count} ${b.count === 1 ? (es ? "voto" : "vote") : es ? "votos" : "votes"} · ${b.quality === "uhd" ? "2160p" : "1080p"}`}
+                style={{
+                  padding: "2px 7px",
+                  borderRadius: 5,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  lineHeight: 1.35,
+                  color: b.quality === "uhd" ? "#fff" : "var(--color-text)",
+                  background: b.quality === "uhd" ? "var(--color-primary)" : "var(--color-surface-2)",
+                  border: `1px solid ${b.quality === "uhd" ? "transparent" : "var(--color-border)"}`,
+                }}
+              >
+                {b.label}
+              </span>
+            ))}
+            {canEditVote && (
+              <button
+                type="button"
+                onClick={onEditVote}
+                disabled={busy}
+                aria-label={es ? `Cambiar mi voto en ${r.title}` : `Change my vote on ${r.title}`}
+                style={{
+                  background: "none",
+                  border: "none",
+                  padding: "2px 2px",
+                  fontFamily: "inherit",
+                  fontSize: 12,
+                  color: "var(--color-primary)",
+                  cursor: "pointer",
+                  transition: "color 0.15s ease",
+                }}
+              >
+                {es ? "Cambiar" : "Change"}
+              </button>
+            )}
+          </div>
+        )}
+        {memberNotes.map((v) => (
+          <div
+            key={v.username}
+            title={`${v.username}: ${v.note}`}
+            style={{
+              marginTop: 4,
+              padding: "5px 8px",
+              borderRadius: "var(--radius)",
+              fontSize: 12,
+              lineHeight: 1.35,
+              color: "var(--color-text)",
+              background: "color-mix(in srgb, var(--color-primary) 12%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--color-primary) 30%, transparent)",
+              overflowWrap: "anywhere",
+            }}
+          >
+            <strong>{v.username}</strong>
+            {v.quality ? ` (${v.quality.toUpperCase()})` : ""}: {v.note}
+          </div>
+        ))}
         {r.status === "rejected" && r.reject_reason && (
           <div
             title={r.reject_reason}

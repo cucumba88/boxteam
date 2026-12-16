@@ -45,6 +45,26 @@ pub struct Peticion {
     /// When it was marked uploaded (only while "uploaded").
     #[serde(default)]
     pub uploaded_at: Option<i64>,
+    /// Votes for 1080p and for 2160p (servers before qualities send neither).
+    #[serde(default)]
+    pub votes_hd: i64,
+    #[serde(default)]
+    pub votes_uhd: i64,
+    /// What this user chose: "hd" or "uhd", and their note for the staff.
+    #[serde(default)]
+    pub my_quality: Option<String>,
+    #[serde(default)]
+    pub my_note: Option<String>,
+    /// Who voted, with their notes. The server only sends it to staff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voters: Option<Vec<PeticionVoter>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeticionVoter {
+    pub username: String,
+    pub quality: Option<String>,
+    pub note: Option<String>,
 }
 
 /// What the account section in Settings shows.
@@ -60,7 +80,8 @@ pub struct PeticionesStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AskResult {
-    /// "created", "voted" or "already_voted".
+    /// "created", "voted", "already_voted" or "updated" (had voted; changed
+    /// the quality or the note).
     pub outcome: String,
     pub request: Peticion,
 }
@@ -369,16 +390,26 @@ pub async fn list(db: &Db, user_id: i64, filter: &str, sort: &str) -> Result<Vec
     Ok(list.requests)
 }
 
-/// Asks for a title, or adds a vote when someone already asked for it.
+/// Asks for a title, or adds a vote when someone already asked for it. On a
+/// title already voted it changes the quality or the note; `None` leaves them
+/// as they are and an empty note clears it.
 pub async fn ask(
     db: &Db,
     user_id: i64,
     media_type: &str,
     tmdb_id: i64,
     season: Option<i64>,
+    quality: Option<String>,
+    note: Option<String>,
 ) -> Result<AskResult, PetError> {
     check_ask(media_type, tmdb_id, season)?;
-    let body = serde_json::json!({ "media_type": media_type, "tmdb_id": tmdb_id, "season": season });
+    if quality.as_deref().is_some_and(|q| !matches!(q, "hd" | "uhd")) {
+        return Err(PetError::Invalid("Calidad no válida.".to_string()));
+    }
+    let note = note.map(|n| n.trim().chars().take(300).collect::<String>());
+    let body = serde_json::json!({
+        "media_type": media_type, "tmdb_id": tmdb_id, "season": season, "quality": quality, "note": note
+    });
     required(with_session(db, user_id, Method::POST, "/api/requests", Some(body)).await?)
 }
 
@@ -445,6 +476,9 @@ pub async fn set_note(db: &Db, user_id: i64, request_id: i64, note: &str) -> Res
 pub struct LibraryReport {
     pub movies: Vec<i64>,
     pub tv: Vec<LibrarySeason>,
+    /// The films above that are there in 2160p: a request for UHD stays open
+    /// while there is only a 1080p copy.
+    pub movies_uhd: Vec<i64>,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -452,11 +486,21 @@ pub struct LibrarySeason {
     pub tmdb_id: i64,
     pub season: i64,
     pub episodes: Vec<i64>,
+    /// The ones above that are there in 2160p.
+    pub episodes_uhd: Vec<i64>,
 }
 
 /// One library row: (ftp_path, filename, stored tmdb_id, stored imdb_id,
-/// stored tmdb_type, season, episode, episode_end).
-pub type TaggedRow = (String, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<i64>);
+/// stored tmdb_type, season, episode, episode_end, resolution).
+pub type TaggedRow =
+    (String, String, Option<i64>, Option<String>, Option<String>, Option<i64>, Option<i64>, Option<i64>, Option<String>);
+
+fn is_uhd(resolution: Option<&str>) -> bool {
+    resolution.is_some_and(|r| {
+        let r = r.to_ascii_uppercase();
+        r.contains("2160") || r == "4K" || r == "UHD"
+    })
+}
 
 /// Builds the report from rows whose name carries an id tag. Only ids the
 /// file names itself count, never title-search matches:
@@ -466,8 +510,10 @@ pub type TaggedRow = (String, String, Option<i64>, Option<String>, Option<String
 pub fn library_report(rows: &[TaggedRow]) -> LibraryReport {
     use std::collections::{BTreeMap, BTreeSet};
     let mut movies = BTreeSet::new();
-    let mut seasons: BTreeMap<(i64, i64), BTreeSet<i64>> = BTreeMap::new();
-    for (path, filename, stored_tmdb, stored_imdb, tmdb_type, season, episode, episode_end) in rows {
+    let mut movies_uhd = BTreeSet::new();
+    // (every episode, the 2160p ones)
+    let mut seasons: BTreeMap<(i64, i64), (BTreeSet<i64>, BTreeSet<i64>)> = BTreeMap::new();
+    for (path, filename, stored_tmdb, stored_imdb, tmdb_type, season, episode, episode_end, resolution) in rows {
         let parsed = crate::parser::parse_media_path(path, filename);
         let id = match (parsed.tmdb_id, parsed.imdb_id.as_deref()) {
             (Some(id), _) => Some(id),
@@ -481,8 +527,12 @@ pub fn library_report(rows: &[TaggedRow]) -> LibraryReport {
             _ if season.is_some() || parsed.season.is_some() => "tv",
             _ => "movie",
         };
+        let uhd = is_uhd(resolution.as_deref().or(parsed.resolution.as_deref()));
         if kind == "movie" {
             movies.insert(id);
+            if uhd {
+                movies_uhd.insert(id);
+            }
             continue;
         }
         let Some(s) = season.or(parsed.season.map(i64::from)) else { continue };
@@ -491,7 +541,10 @@ pub fn library_report(rows: &[TaggedRow]) -> LibraryReport {
         let entry = seasons.entry((id, s)).or_default();
         if let (Some(a), Some(b)) = (first, last) {
             if a <= b && b - a < 100 {
-                entry.extend(a..=b);
+                entry.0.extend(a..=b);
+                if uhd {
+                    entry.1.extend(a..=b);
+                }
             }
         }
     }
@@ -499,8 +552,14 @@ pub fn library_report(rows: &[TaggedRow]) -> LibraryReport {
         movies: movies.into_iter().collect(),
         tv: seasons
             .into_iter()
-            .map(|((tmdb_id, season), eps)| LibrarySeason { tmdb_id, season, episodes: eps.into_iter().collect() })
+            .map(|((tmdb_id, season), (all, uhd))| LibrarySeason {
+                tmdb_id,
+                season,
+                episodes: all.into_iter().collect(),
+                episodes_uhd: uhd.into_iter().collect(),
+            })
             .collect(),
+        movies_uhd: movies_uhd.into_iter().collect(),
     }
 }
 
@@ -553,7 +612,7 @@ mod tests {
 
     fn row(path: &str, tmdb: Option<i64>, imdb: Option<&str>, kind: Option<&str>, s: Option<i64>, e: Option<i64>, e2: Option<i64>) -> TaggedRow {
         let filename = path.rsplit('/').next().unwrap_or(path).to_string();
-        (path.to_string(), filename, tmdb, imdb.map(String::from), kind.map(String::from), s, e, e2)
+        (path.to_string(), filename, tmdb, imdb.map(String::from), kind.map(String::from), s, e, e2, None)
     }
 
     #[test]
@@ -577,12 +636,32 @@ mod tests {
         assert_eq!(
             r.tv,
             vec![
-                LibrarySeason { tmdb_id: 1399, season: 1, episodes: vec![1, 2, 3] },
-                LibrarySeason { tmdb_id: 1399, season: 2, episodes: vec![1] },
+                LibrarySeason { tmdb_id: 1399, season: 1, episodes: vec![1, 2, 3], episodes_uhd: vec![] },
+                LibrarySeason { tmdb_id: 1399, season: 2, episodes: vec![1], episodes_uhd: vec![] },
             ]
         );
         let json = serde_json::to_value(&r).expect("json");
         assert_eq!(json["tv"][0]["episodes"], serde_json::json!([1, 2, 3]));
+    }
+
+    #[test]
+    fn report_says_what_is_there_in_2160p() {
+        let mut stored = row("/Peliculas/Heat (1995) {tmdb-949}.mkv", Some(949), None, Some("movie"), None, None, None);
+        stored.8 = Some("2160P".into());
+        let rows = vec![
+            stored,
+            // Two copies of the same film: one in 4K is enough.
+            row("/Peliculas/Dune (2021) (BluRay.1080P) {tmdb-438631}.mkv", Some(438631), None, Some("movie"), None, None, None),
+            row("/Peliculas/Dune (2021) (WEB-DL.2160P) {tmdb-438631}.mkv", Some(438631), None, Some("movie"), None, None, None),
+            row("/Peliculas/Her (2013) (1080P) {tmdb-152601}.mkv", Some(152601), None, Some("movie"), None, None, None),
+            row("/Series/Show/Show S01E01 (1080P) {tmdb-1399}.mkv", Some(1399), None, Some("tv"), Some(1), Some(1), None),
+            row("/Series/Show/Show S01E02 (2160P) {tmdb-1399}.mkv", Some(1399), None, Some("tv"), Some(1), Some(2), None),
+        ];
+        let r = library_report(&rows);
+        assert_eq!(r.movies, vec![949, 152601, 438631]);
+        assert_eq!(r.movies_uhd, vec![949, 438631]);
+        assert_eq!(r.tv, vec![LibrarySeason { tmdb_id: 1399, season: 1, episodes: vec![1, 2], episodes_uhd: vec![2] }]);
+        assert!(is_uhd(Some("4k")) && is_uhd(Some("UHD")) && !is_uhd(Some("1080P")) && !is_uhd(None));
     }
 
     #[test]

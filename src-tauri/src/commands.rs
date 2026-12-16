@@ -5926,8 +5926,10 @@ pub async fn ask_peticion(
     media_type: String,
     tmdb_id: i64,
     season: Option<i64>,
+    quality: Option<String>,
+    note: Option<String>,
 ) -> Result<crate::peticiones::AskResult, String> {
-    crate::peticiones::ask(&state, 0, &media_type, tmdb_id, season).await.map_err(String::from)
+    crate::peticiones::ask(&state, 0, &media_type, tmdb_id, season, quality, note).await.map_err(String::from)
 }
 
 #[tauri::command]

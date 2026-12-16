@@ -11,6 +11,7 @@ import {
   type AskResult,
   type Peticion,
   type PeticionStatus,
+  type PeticionWish,
   type PeticionesSort,
 } from "./types";
 
@@ -37,8 +38,9 @@ export interface UsePeticionesReturn {
   /** Id of the request an action is running on. */
   busyId: number | null;
   refresh: () => Promise<void>;
-  ask: (mediaType: "movie" | "tv", tmdbId: number, season: number | null) => Promise<AskResult>;
-  vote: (r: Peticion) => Promise<void>;
+  ask: (mediaType: "movie" | "tv", tmdbId: number, season: number | null, wish: PeticionWish) => Promise<AskResult>;
+  /** Votes it, or changes the quality and note of the vote already there. */
+  vote: (r: Peticion, wish: PeticionWish) => Promise<AskResult | null>;
   unvote: (r: Peticion) => Promise<void>;
   setStatus: (r: Peticion, status: PeticionStatus, reason?: string) => Promise<boolean>;
   /** Staff: sets (or with "" clears) the note everyone sees. */
@@ -124,11 +126,13 @@ export function usePeticiones(
   }, []);
 
   const ask = useCallback(
-    async (mediaType: "movie" | "tv", tmdbId: number, season: number | null) => {
+    async (mediaType: "movie" | "tv", tmdbId: number, season: number | null, wish: PeticionWish) => {
       const result = await call<AskResult>("ask_peticion", {
         mediaType,
         tmdbId,
         season,
+        quality: wish.quality,
+        note: wish.note,
       });
       await refresh();
       return result;
@@ -137,17 +141,21 @@ export function usePeticiones(
   );
 
   const vote = useCallback(
-    async (r: Peticion) => {
+    async (r: Peticion, wish: PeticionWish) => {
       setBusyId(r.id);
       try {
         const result = await call<AskResult>("ask_peticion", {
           mediaType: r.media_type,
           tmdbId: r.tmdb_id,
           season: r.season,
+          quality: wish.quality,
+          note: wish.note,
         });
         replace(result.request);
+        return result;
       } catch (e) {
         fail(e);
+        return null;
       } finally {
         setBusyId(null);
       }
@@ -166,7 +174,8 @@ export function usePeticiones(
           void setPeticionAutodl(r, false).catch(() => undefined);
           pushToast({ kind: "info", title: "Petición retirada", subject: r.title });
         } else {
-          replace({ ...r, votes: Math.max(0, r.votes - 1), voted_by_me: false });
+          // Who is left in each quality comes from the server.
+          await refresh();
         }
       } catch (e) {
         fail(e);
@@ -174,7 +183,7 @@ export function usePeticiones(
         setBusyId(null);
       }
     },
-    [replace, fail],
+    [refresh, fail],
   );
 
   const setStatus = useCallback(

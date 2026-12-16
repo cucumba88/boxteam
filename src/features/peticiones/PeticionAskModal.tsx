@@ -9,7 +9,8 @@ import { formInputStandard, formSelectStandard } from "../../lib/formStyles";
 import { call } from "../../lib/transport";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import type { TmdbSeason } from "../watchlist/types";
-import { errorMessage, isOpen, type AskResult, type Peticion, type PeticionStatus } from "./types";
+import { errorMessage, isOpen, type AskResult, type Peticion, type PeticionStatus, type PeticionWish } from "./types";
+import WishFields, { initialWish, rememberQuality, wishChanged } from "./WishFields";
 import type { TmdbSearchResult } from "./usePeticiones";
 import { canAutodl, saveAutodlDefault, savedAutodlDefault, setPeticionAutodl } from "./autodl";
 import AutodlProfileField from "./AutodlProfileField";
@@ -37,7 +38,7 @@ interface PeticionAskModalProps {
   language: AppLanguage;
   search: (query: string, mediaType: "movie" | "tv") => Promise<TmdbSearchResult[]>;
   seasons: (tmdbId: number) => Promise<TmdbSeason[]>;
-  onAsk: (mediaType: "movie" | "tv", tmdbId: number, season: number | null) => Promise<AskResult>;
+  onAsk: (mediaType: "movie" | "tv", tmdbId: number, season: number | null, wish: PeticionWish) => Promise<AskResult>;
   onDone: (result: AskResult) => void;
   onClose: () => void;
   /** Opens straight on this title (Descubrir): no search step, and going
@@ -71,6 +72,7 @@ export default function PeticionAskModal({
   const [selected, setSelected] = useState<TmdbSearchResult | null>(null);
   const [seasonList, setSeasonList] = useState<TmdbSeason[] | null>(null);
   const [season, setSeason] = useState<number>(1);
+  const [wish, setWish] = useState<PeticionWish>(() => initialWish(null));
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -161,7 +163,8 @@ export default function PeticionAskModal({
     setSending(true);
     setError("");
     try {
-      const result = await onAsk(mediaType, selected.id, mediaType === "tv" ? season : null);
+      const result = await onAsk(mediaType, selected.id, mediaType === "tv" ? season : null, wish);
+      rememberQuality(wish.quality);
       onDone(result);
       if (autodlActive && autodlProfile != null && canAutodl(result.request)) {
         // The request already exists: a failure here only loses the mark,
@@ -190,6 +193,14 @@ export default function PeticionAskModal({
     ? requestsFor(mediaType, selected.id).find((p) => (mediaType === "tv" ? p.season === season : true)) ?? null
     : null;
   const alreadyVoted = !!match && isOpen(match.status) && match.voted_by_me;
+  // On a title already voted the form shows that vote, and saving changes it.
+  const votedMatch = alreadyVoted ? match : null;
+  const votedId = votedMatch?.id ?? null;
+  useEffect(() => {
+    setWish(initialWish(votedMatch));
+    // Another title or season; a reload of the same one keeps what's typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [votedId, selected?.id]);
   const willVote = !!match && isOpen(match.status) && !match.voted_by_me;
   const offerAutodl = !alreadyVoted && match?.status !== "rejected";
   const autodlActive = autodl && offerAutodl;
@@ -341,7 +352,7 @@ export default function PeticionAskModal({
                 <span>
                   {describe(match, es)}.{" "}
                   {alreadyVoted
-                    ? es ? "No hace falta pedirla otra vez." : "No need to ask again."
+                    ? es ? "Puedes cambiar la calidad o la nota." : "You can change the quality or the note."
                     : willVote
                       ? es ? "Al pulsar Votar sumas tu voto." : "Press Vote to add yours."
                       : match.status === "uploaded"
@@ -358,6 +369,8 @@ export default function PeticionAskModal({
                   : "If someone already asked for it, your vote is added to theirs."}
               </p>
             )}
+
+            <WishFields language={language} value={wish} onChange={setWish} />
 
             {offerAutodl && (
               <div
@@ -400,13 +413,13 @@ export default function PeticionAskModal({
               </Button>
               <Button
                 variant="primary"
-                disabled={sending || tvNeedsSeason || alreadyVoted || (autodlActive && autodlProfile == null)}
+                disabled={sending || tvNeedsSeason || (votedMatch != null && !wishChanged(votedMatch, wish)) || (autodlActive && autodlProfile == null)}
                 onClick={() => void confirm()}
               >
                 {sending
                   ? es ? "Enviando…" : "Sending…"
                   : alreadyVoted
-                    ? es ? "Ya la has votado" : "Already voted"
+                    ? es ? "Guardar cambios" : "Save changes"
                     : willVote
                       ? es ? "Votar" : "Vote"
                       : es ? "Pedir" : "Request"}

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Peticiones tab and its number in the menu, in web mode against a mocked API (same harness as
-// redownload.mjs): tab counts, order (votes / oldest / newest), rank, staff notes.
+// redownload.mjs): tab counts, order (votes / oldest / newest), rank, staff notes, HD/UHD and the members' notes.
 //
 // Usage:
 //   npm run build
@@ -64,12 +64,18 @@ const t0 = Math.floor(Date.now() / 1000);
 const req = (id, media_type, title, year, season, status, by, daysAgo, votes, voted, extra = {}) => ({
   id, media_type, tmdb_id: 1000 + id, season, title, year, poster_path: `/p${id}.jpg`, status,
   reject_reason: null, created_by: by, created_at: t0 - daysAgo * DAY, updated_at: t0, votes, voted_by_me: voted,
-  admin_note: null, admin_note_at: null, uploaded_at: null, ...extra,
+  admin_note: null, admin_note_at: null, uploaded_at: null,
+  votes_hd: 0, votes_uhd: 0, my_quality: null, my_note: null, voters: [], ...extra,
 });
 let requests = [
-  req(1, "movie", "Dune: Parte dos", 2024, null, "pending", "laura", 12, 3, true, { admin_note: "No hay versión en 4K todavía; la subimos en 1080p si nadie dice nada.", admin_note_at: t0 }),
-  req(2, "tv", "Juego de tronos", 2011, 4, "accepted", "javi", 30, 2, false, { admin_note: "Esperando al pack completo." }),
-  req(3, "movie", "Oppenheimer", 2023, null, "pending", "marta", 2, 1, false),
+  req(1, "movie", "Dune: Parte dos", 2024, null, "pending", "laura", 12, 3, true, { admin_note: "No hay versión en 4K todavía; la subimos en 1080p si nadie dice nada.", admin_note_at: t0,
+    votes_hd: 1, votes_uhd: 2, my_quality: "uhd", voters: [
+      { username: "laura", quality: "uhd", note: "En castellano, por favor" },
+      { username: "pablo", quality: "uhd", note: null },
+      { username: "javi", quality: "hd", note: null },
+    ] }),
+  req(2, "tv", "Juego de tronos", 2011, 4, "accepted", "javi", 30, 2, false, { admin_note: "Esperando al pack completo.", votes_hd: 1 }),
+  req(3, "movie", "Oppenheimer", 2023, null, "pending", "marta", 2, 1, false, { votes_uhd: 1 }),
   req(4, "tv", "La casa del dragón", 2022, 2, "pending", "laura", 5, 4, true),
   req(5, "movie", "Del revés 2", 2024, null, "uploaded", "javi", 20, 1, true, { uploaded_at: t0 - 17 * DAY }),
 ];
@@ -85,6 +91,7 @@ const listFor = (filter, sort) => {
 };
 const lists = [];
 const notes = [];
+const asks = [];
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
   "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
@@ -121,6 +128,22 @@ await page.route(/\/api\//, (route) => {
     // The menu's own count asks for the open ones; the tab loads them all.
     if (url.searchParams.get("filter") === "all") lists.push(url.searchParams.get("sort"));
     return json(listFor(url.searchParams.get("filter"), url.searchParams.get("sort")));
+  }
+  if (path === "/api/peticiones" && r.method() === "POST") {
+    const body = r.postDataJSON();
+    asks.push(body);
+    const old = requests.find((x) => x.tmdb_id === body.tmdb_id);
+    const outcome = old.voted_by_me ? "updated" : "voted";
+    const key = (q) => (q === "uhd" ? "votes_uhd" : "votes_hd");
+    const next = { ...old, voted_by_me: true, votes: old.votes + (old.voted_by_me ? 0 : 1), my_quality: body.quality, my_note: body.note.trim() || null };
+    if (old.my_quality) next[key(old.my_quality)] -= 1;
+    next[key(body.quality)] += 1;
+    next.voters = [...old.voters.filter((v) => v.username !== "pablo"), { username: "pablo", quality: body.quality, note: next.my_note }];
+    requests = requests.map((x) => (x === old ? next : x));
+    return json({ outcome, request: next });
+  }
+  if (path === "/api/tmdb/search") {
+    return json([{ id: 1003, media_type: "movie", title: "Oppenheimer", title_en: "Oppenheimer", release_date: "2023-07-19", poster_path: "/p3.jpg" }]);
   }
   const m = /^\/api\/peticiones\/(\d+)\/note$/.exec(path);
   if (m && r.method() === "POST") {
@@ -224,6 +247,57 @@ try {
   await page.waitForTimeout(300);
   await shot("04-nota-guardada");
 
+  const cardOf = (title) => page.locator("article.media-card", { hasText: title });
+  const dialog = page.getByRole("dialog");
+  await check("a card says the quality, split when people differ", async () => {
+    await cardOf("Dune: Parte dos").getByText("UHD 2", { exact: true }).waitFor();
+    await cardOf("Dune: Parte dos").getByText("HD 1", { exact: true }).waitFor();
+    await cardOf("Juego de tronos").getByText("HD", { exact: true }).waitFor();
+  });
+  await check("staff see the members' notes", async () => {
+    await cardOf("Dune: Parte dos").getByText("En castellano, por favor").waitFor();
+  });
+  await check("voting asks for the quality and a note", async () => {
+    await cardOf("Juego de tronos").getByRole("button", { name: /^Votar/ }).click();
+    await dialog.getByRole("radio", { name: /UHD/ }).click();
+    await dialog.getByLabel("Nota (opcional)").fill(" Con extras ");
+    await page.waitForTimeout(300);
+    await shot("05-votar");
+    await dialog.getByRole("button", { name: "Votar", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(asks.at(-1).quality, "uhd");
+    assert.equal(asks.at(-1).note.trim(), "Con extras");
+    await cardOf("Juego de tronos").getByText("UHD 1", { exact: true }).waitFor();
+  });
+  await check("changing my vote starts from what I chose", async () => {
+    await cardOf("Juego de tronos").getByRole("button", { name: /^Cambiar mi voto/ }).click();
+    assert.equal(await dialog.getByRole("radio", { name: /UHD/ }).getAttribute("aria-checked"), "true");
+    assert.equal(await dialog.getByLabel("Nota (opcional)").inputValue(), "Con extras");
+    assert.equal(await dialog.getByRole("button", { name: "Guardar" }).isDisabled(), true);
+    await dialog.getByRole("radio", { name: /1080p/ }).click();
+    await dialog.getByLabel("Nota (opcional)").fill("");
+    await dialog.getByRole("button", { name: "Guardar" }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual([asks.at(-1).quality, asks.at(-1).note], ["hd", ""]);
+    await page.getByText("Cambios guardados").first().waitFor();
+  });
+  await shot("06-tarjetas");
+  await check("asking for a title has the quality and the note too", async () => {
+    await page.getByRole("button", { name: /^Pedir/ }).first().click();
+    await dialog.getByRole("textbox").first().fill("oppen");
+    await page.keyboard.press("Enter");
+    await dialog.getByText("Oppenheimer").first().click();
+    // The last quality chosen comes selected.
+    assert.equal(await dialog.getByRole("radio", { name: /1080p/ }).getAttribute("aria-checked"), "true");
+    await dialog.getByRole("radio", { name: /2160p/ }).click();
+    await dialog.getByLabel("Nota (opcional)").fill("Si hay versión IMAX, mejor esa");
+    await page.waitForTimeout(400);
+    await shot("07-pedir");
+    await dialog.getByRole("button", { name: /^(Sumar|Votar|Pedir|Añadir)/ }).last().click();
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual([asks.at(-1).tmdb_id, asks.at(-1).quality, asks.at(-1).note], [1003, "uhd", "Si hay versión IMAX, mejor esa"]);
+  });
+
   await check("marking one uploaded updates the tabs and the menu", async () => {
     const card = page.locator("article.media-card", { hasText: "Oppenheimer" });
     const done = card.getByRole("button", { name: /subida/i }).first();
@@ -232,7 +306,8 @@ try {
     await page.locator(".ui-toast-subject").first().waitFor({ state: "detached", timeout: 10_000 });
     await done.click();
     await card.waitFor({ state: "detached" });
-    assert.deepEqual(await counts(), ["3", "3", "5"]);
+    // Two more of mine: voted and asked for above.
+    assert.deepEqual(await counts(), ["3", "5", "5"]);
     await openMenu();
     assert.equal((await menuItem().first().innerText()).replace(/\D/g, ""), "3");
   });
