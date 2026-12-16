@@ -22,6 +22,7 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   IMAGE: ghcr.io/${{ github.repository_owner }}/boxteam
+  BUILDER: boxteam-ci
 
 jobs:
   build-docker:
@@ -36,7 +37,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
+      # Self-hosted: one BuildKit builder that stays on the Unraid host between
+      # runs (both runners talk to the same Docker daemon, so they share it).
+      # Its layers are already on disk, so a release only compiles the app
+      # itself. A throwaway builder with a registry cache moved ~2 GB down and
+      # back up on every run, which was over half of the job's time.
+      # The GC limits keep it from filling the host's Docker disk.
+      - name: Persistent BuildKit builder (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if ! docker buildx inspect "$BUILDER" >/dev/null 2>&1; then
+            cat > "$RUNNER_TEMP/buildkitd.toml" <<'EOF'
+          [worker.oci]
+            gc = true
+            maxUsedSpace = "15GB"
+            minFreeSpace = "10GB"
+          EOF
+            docker buildx create --name "$BUILDER" --driver docker-container \
+              --buildkitd-config "$RUNNER_TEMP/buildkitd.toml"
+          fi
+          docker buildx inspect "$BUILDER" --bootstrap
+          docker buildx du --builder "$BUILDER" | tail -4
+
+      - name: Set up Docker Buildx (GitHub-hosted)
+        id: buildx
+        if: runner.environment != 'self-hosted'
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
@@ -68,8 +93,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # Registry cache: the rust-cache stage (all dep crates) is stored in
-          # a dedicated cache image and reused as long as Cargo.toml/Cargo.lock
-          # haven't changed — no matter which CI runner picks up the job.
-          cache-from: type=registry,ref=${{ env.IMAGE }}-buildcache
-          cache-to: type=registry,ref=${{ env.IMAGE }}-buildcache,mode=max
+          builder: ${{ runner.environment == 'self-hosted' && env.BUILDER || steps.buildx.outputs.name }}
+          # Registry cache only on GitHub-hosted runners, which start empty;
+          # the self-hosted builder keeps its layers locally (see above).
+          cache-from: ${{ runner.environment != 'self-hosted' && format('type=registry,ref={0}-buildcache', env.IMAGE) || '' }}
+          cache-to: ${{ runner.environment != 'self-hosted' && format('type=registry,ref={0}-buildcache,mode=max', env.IMAGE) || '' }}

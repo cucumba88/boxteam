@@ -1,7 +1,12 @@
 # syntax=docker/dockerfile:1.7
 
 # ─── Base: system deps + Rust toolchain (shared by planner & cacher) ─────────
-FROM ubuntu:22.04 AS base
+# Pinned by digest: when Ubuntu republishes the 22.04 tag, every build layer
+# below is thrown away and the next release waits for apt + all the crates
+# again (v0.24.4: 21 min). Update the digest by hand to refresh the build
+# tools and Rust. The runtime stage follows the tag, so the image that ships
+# still gets Ubuntu's fixes.
+FROM ubuntu:22.04@sha256:bac26e1aea1b05d776ee5ea7e107282e40418d3c44270a0e736f12554c5213a1 AS base
 
 ARG NODE_MAJOR=22
 ENV DEBIAN_FRONTEND=noninteractive
