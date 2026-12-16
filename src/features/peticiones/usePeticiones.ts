@@ -9,7 +9,6 @@ import {
   type AskResult,
   type Peticion,
   type PeticionStatus,
-  type PeticionesFilter,
   type PeticionesSort,
 } from "./types";
 
@@ -27,8 +26,11 @@ export interface TmdbSearchResult {
 }
 
 export interface UsePeticionesReturn {
+  /** Every request, in the chosen order (open ones first). */
   requests: Peticion[];
   loading: boolean;
+  /** False until the first list arrives: there is nothing to count yet. */
+  loaded: boolean;
   error: string;
   /** Id of the request an action is running on. */
   busyId: number | null;
@@ -43,14 +45,15 @@ export interface UsePeticionesReturn {
   seasons: (tmdbId: number) => Promise<TmdbSeason[]>;
 }
 
-/** Requests of the linked server, for one filter and order. */
+/** Every request of the linked server, in one order. The tabs (open, my votes,
+ * all) are filtered from this list, so each one's count is known up front. */
 export function usePeticiones(
-  filter: PeticionesFilter,
   enabled: boolean,
   sort: PeticionesSort = "votes",
 ): UsePeticionesReturn {
   const [requests, setRequests] = useState<Peticion[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
   const latest = useRef(0);
@@ -66,22 +69,24 @@ export function usePeticiones(
   const refresh = useCallback(async () => {
     if (!enabled) {
       setRequests([]);
+      setLoaded(false);
       setLoading(false);
       return;
     }
     const id = ++latest.current;
     setLoading(true);
     try {
-      const list = await call<Peticion[]>("list_peticiones", { filter, sort });
+      const list = await call<Peticion[]>("list_peticiones", { filter: "all", sort });
       if (id !== latest.current) return;
       setRequests(list);
+      setLoaded(true);
       setError("");
     } catch (e) {
       if (id === latest.current) fail(e);
     } finally {
       if (id === latest.current) setLoading(false);
     }
-  }, [enabled, filter, sort, fail]);
+  }, [enabled, sort, fail]);
 
   useEffect(() => {
     void refresh();
@@ -153,8 +158,6 @@ export function usePeticiones(
           // A withdrawn request will never be uploaded: drop its mark too.
           void setPeticionAutodl(r, false).catch(() => undefined);
           pushToast({ kind: "info", title: "Petición retirada", subject: r.title });
-        } else if (filter === "mine") {
-          setRequests((prev) => prev.filter((x) => x.id !== r.id));
         } else {
           replace({ ...r, votes: Math.max(0, r.votes - 1), voted_by_me: false });
         }
@@ -164,7 +167,7 @@ export function usePeticiones(
         setBusyId(null);
       }
     },
-    [filter, replace, fail],
+    [replace, fail],
   );
 
   const setStatus = useCallback(
@@ -216,5 +219,5 @@ export function usePeticiones(
     [],
   );
 
-  return { requests, loading, error, busyId, refresh, ask, vote, unvote, setStatus, setNote, search, seasons };
+  return { requests, loading, loaded, error, busyId, refresh, ask, vote, unvote, setStatus, setNote, search, seasons };
 }

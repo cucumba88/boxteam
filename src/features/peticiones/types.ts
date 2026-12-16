@@ -52,6 +52,16 @@ export function isOpen(status: PeticionStatus): boolean {
   return status === "pending" || status === "accepted";
 }
 
+/** The requests one tab shows, same rules as the request server's filters. */
+export function filterRequests<T extends Pick<Peticion, "status" | "voted_by_me">>(
+  requests: T[],
+  filter: PeticionesFilter,
+): T[] {
+  if (filter === "open") return requests.filter((r) => isOpen(r.status));
+  if (filter === "mine") return requests.filter((r) => r.voted_by_me);
+  return requests;
+}
+
 export function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
   if (typeof err === "string") return err;

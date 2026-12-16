@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorMessage, isOpen, isStaffRole } from "./types";
+import { errorMessage, filterRequests, isOpen, isStaffRole } from "./types";
 
 describe("peticiones helpers", () => {
   it("only admin and owner are staff", () => {
@@ -14,6 +14,19 @@ describe("peticiones helpers", () => {
     expect(isOpen("accepted")).toBe(true);
     expect(isOpen("uploaded")).toBe(false);
     expect(isOpen("rejected")).toBe(false);
+  });
+
+  it("splits one list into open, my votes and all, keeping the order", () => {
+    const list = [
+      { id: 1, status: "pending" as const, voted_by_me: false },
+      { id: 2, status: "accepted" as const, voted_by_me: true },
+      { id: 3, status: "uploaded" as const, voted_by_me: true },
+      { id: 4, status: "rejected" as const, voted_by_me: false },
+    ];
+    const ids = (f: "open" | "mine" | "all") => filterRequests(list, f).map((r) => r.id);
+    expect(ids("open")).toEqual([1, 2]);
+    expect(ids("mine")).toEqual([2, 3]);
+    expect(ids("all")).toEqual([1, 2, 3, 4]);
   });
 
   it("errors read the same on desktop (string) and web (Error)", () => {

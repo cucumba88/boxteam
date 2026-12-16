@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Peticiones tab in web mode against a mocked API (same harness as
-// redownload.mjs): order (votes / oldest / newest), rank, staff notes.
+// redownload.mjs): tab counts, order (votes / oldest / newest), rank, staff notes.
 //
 // Usage:
 //   npm run build
@@ -161,6 +161,18 @@ try {
   await page.getByText("Dune: Parte dos").first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);
   await shot("01-votadas");
+
+  const chip = (name) => page.getByRole("button", { name: new RegExp(`^${name}\\s*\\d*$`) });
+  const counts = async () =>
+    Promise.all(["Abiertas", "Mis votos", "Todas"].map(async (n) => (await chip(n).innerText()).replace(/\D/g, "")));
+  await check("every tab shows its count before opening it", async () => {
+    assert.deepEqual(await counts(), ["4", "3", "5"]);
+    for (const [name, n] of [["Mis votos", 3], ["Todas", 5], ["Abiertas", 4]]) {
+      await chip(name).click();
+      assert.equal((await titles()).length, n);
+    }
+    assert.deepEqual(await counts(), ["4", "3", "5"]);
+  });
 
   await check("most voted first, ranked", async () => {
     assert.deepEqual(await titles(), ["La casa del dragón", "Dune: Parte dos", "Juego de tronos", "Oppenheimer"]);
