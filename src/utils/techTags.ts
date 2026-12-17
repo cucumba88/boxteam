@@ -112,6 +112,37 @@ export function isPremiumHdr(raw: string | null | undefined): boolean {
   return dv || base === "HDR10+";
 }
 
+export interface UhdBadge {
+  /** "4K" or "8K". */
+  label: "4K" | "8K";
+  /** Premium HDR merged into the badge: Dolby Vision (any layer) or HDR10+. */
+  extra: "DV" | "HDR10+" | null;
+  /** Full wording for title / aria-label: "4K · Dolby Vision · HDR10". */
+  aria: string;
+}
+
+/**
+ * The gold "4K" poster badge: shown when the version a card displays is
+ * 2160p/4K/UHD (the library stores both "2160P" and "4K") or 8K. Dolby
+ * Vision or HDR10+ join it ("4K | DV"); plain HDR10/HLG/HDR don't, same rule
+ * as the violet badge on 1080p cards. Mirrored in Rust by
+ * `poster_badge::uhd_badge` for the Telegram poster band.
+ */
+export function uhdBadge(
+  resolution: string | null | undefined,
+  hdr: string | null | undefined,
+): UhdBadge | null {
+  const r = (resolution ?? "").trim().toUpperCase();
+  let label: UhdBadge["label"];
+  if (r.includes("4320") || r === "8K") label = "8K";
+  else if (r.includes("2160") || r === "4K" || r === "UHD") label = "4K";
+  else return null;
+  const { dv, base } = parseHdr(hdr);
+  const extra: UhdBadge["extra"] = dv ? "DV" : base === "HDR10+" ? "HDR10+" : null;
+  const notable = isNotableHdr(hdr) ? hdrLabel(hdr) : "";
+  return { label, extra, aria: [label, notable].filter(Boolean).join(" · ") };
+}
+
 /** Plain HDR/SDR adds nothing to a summary line; everything else does. */
 export function isNotableHdr(raw: string | null | undefined): boolean {
   const { dv, base } = parseHdr(raw);

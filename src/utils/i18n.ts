@@ -1432,6 +1432,19 @@ const messages = {
     es: "Siempre usa modo claro independientemente del ajuste del SO.",
     en: "Always use light mode regardless of OS setting.",
   },
+  "settings.mark4kPosters": { es: "Marcar pósters 4K", en: "Mark 4K posters" },
+  "settings.mark4kPostersDesc": {
+    es: "Muestra un distintivo dorado «4K» arriba a la izquierda de los pósters, con DV o HDR10+ si los tiene. Solo en este dispositivo.",
+    en: "Shows a gold “4K” badge at the top left of posters, with DV or HDR10+ when they have it. This device only.",
+  },
+  "settings.telegramMark4k": {
+    es: "Marcar el póster de los 4K",
+    en: "Mark the poster of 4K uploads",
+  },
+  "settings.telegramMark4kDesc": {
+    es: "Los avisos de subidas en 4K llevan una franja «4K ULTRA HD» encima de la carátula, con Dolby Vision o HDR10+ si los tiene. El texto del aviso no cambia.",
+    en: "4K upload announcements get a “4K ULTRA HD” band above the poster, with Dolby Vision or HDR10+ when they have it. The message text doesn't change.",
+  },
   "settings.preferencesTitle": { es: "Preferencias", en: "Preferences" },
   "settings.preferencesDescription": {
     es: "Elige la pestaña inicial, el orden por defecto de cada pestaña y la vista predeterminada de Películas y Series.",
