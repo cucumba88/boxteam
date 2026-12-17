@@ -73,6 +73,10 @@ pub struct AppConfig {
     pub telegram_bot_token: String,      // "" = disabled
     #[serde(default)]
     pub telegram_chat_id: String,        // "" = disabled
+    /// Upload announcements of 4K files get a "4K ULTRA HD" band above the
+    /// poster (see `poster_badge`). Default true.
+    #[serde(default = "default_telegram_mark_4k")]
+    pub telegram_mark_4k: bool,
     #[serde(default)]
     pub omdb_api_key: String,            // "" = IMDb ratings disabled
     #[serde(default)]
@@ -93,6 +97,10 @@ fn default_alphabetical_subfolders() -> bool {
 }
 
 fn default_close_to_tray() -> bool {
+    true
+}
+
+fn default_telegram_mark_4k() -> bool {
     true
 }
 
@@ -1996,6 +2004,10 @@ impl Db {
             ),
             ("telegram_bot_token", config.telegram_bot_token.as_str()),
             ("telegram_chat_id", config.telegram_chat_id.as_str()),
+            (
+                "telegram_mark_4k",
+                if config.telegram_mark_4k { "1" } else { "0" },
+            ),
             ("omdb_api_key", config.omdb_api_key.as_str()),
             ("tvdb_api_key", config.tvdb_api_key.as_str()),
             ("rating_source_order", config.rating_source_order.as_str()),
@@ -2549,6 +2561,10 @@ impl Db {
                 .unwrap_or(true),
             telegram_bot_token: get("telegram_bot_token").unwrap_or_default(),
             telegram_chat_id: get("telegram_chat_id").unwrap_or_default(),
+            telegram_mark_4k: get("telegram_mark_4k")
+                .ok()
+                .map(|v| !matches!(v.as_str(), "0" | "false" | "FALSE" | "False"))
+                .unwrap_or(true),
             omdb_api_key: get("omdb_api_key").unwrap_or_default(),
             tvdb_api_key: get("tvdb_api_key").unwrap_or_default(),
             rating_source_order: get("rating_source_order")

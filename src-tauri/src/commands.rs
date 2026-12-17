@@ -5310,7 +5310,14 @@ fn spawn_upload_job(
                         // back to sendMessage with the same text so the
                         // announcement still goes out, just without the cover.
                         let notify_result = if let Some(ref url) = poster_url {
-                            match crate::telegram::send_photo(&tg_token, &tg_chat, url, &msg).await {
+                            // 4K uploads: "4K ULTRA HD" band above the poster
+                            // (Ajustes › Telegram, on by default). Text unchanged.
+                            let band = if config.telegram_mark_4k {
+                                crate::poster_badge::uhd_band(resolution.as_deref(), hdr.as_deref())
+                            } else {
+                                None
+                            };
+                            match crate::telegram::send_photo(&tg_token, &tg_chat, url, &msg, band).await {
                                 Ok(()) => Ok(()),
                                 Err(photo_err) => {
                                     eprintln!("[upload] sendPhoto failed, falling back to text-only: {photo_err}");

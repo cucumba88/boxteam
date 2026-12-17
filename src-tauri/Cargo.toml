@@ -47,3 +47,5 @@ async-trait = "0.1"
 socket2 = "0.5"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# Telegram 4K poster band (poster_badge.rs): decode TMDB JPEGs + the band PNGs.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
