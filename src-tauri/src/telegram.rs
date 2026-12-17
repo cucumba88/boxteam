@@ -469,10 +469,19 @@ fn truncate_caption(caption: &str) -> String {
 /// we don't depend on Telegram's servers being able to reach the source URL
 /// (which fails intermittently for image.tmdb.org with `WEBPAGE_CURL_FAILED`).
 ///
+/// With `band`, the poster gets the "4K ULTRA HD" band of `poster_badge`
+/// above it; if that fails the original poster goes out instead.
+///
 /// Caption is auto-trimmed to Telegram's 1024-char limit. On non-2xx response
 /// the Telegram error `description` is logged and returned as `Err` so the
 /// caller can choose a fallback (e.g. send the full text as a plain message).
-pub async fn send_photo(token: &str, chat_id: &str, photo_url: &str, caption: &str) -> Result<(), String> {
+pub async fn send_photo(
+    token: &str,
+    chat_id: &str,
+    photo_url: &str,
+    caption: &str,
+    band: Option<crate::poster_badge::UhdBand>,
+) -> Result<(), String> {
     if token.is_empty() || chat_id.is_empty() {
         return Err("Telegram token and chat_id must not be empty".to_string());
     }
@@ -488,9 +497,32 @@ pub async fn send_photo(token: &str, chat_id: &str, photo_url: &str, caption: &s
         .await
         .map_err(|e| format!("Poster body read failed: {e}"))?;
 
+    let image_bytes: Vec<u8> = match band {
+        Some(band) => {
+            let original = image_bytes.to_vec();
+            let input = original.clone();
+            match tokio::task::spawn_blocking(move || {
+                crate::poster_badge::stamp_uhd_band(&input, band)
+            })
+            .await
+            {
+                Ok(Ok(stamped)) => stamped,
+                Ok(Err(e)) => {
+                    eprintln!("[telegram] 4K band skipped, sending the plain poster: {e}");
+                    original
+                }
+                Err(e) => {
+                    eprintln!("[telegram] 4K band task failed, sending the plain poster: {e}");
+                    original
+                }
+            }
+        }
+        None => image_bytes.to_vec(),
+    };
+
     let caption_trimmed = truncate_caption(caption);
 
-    let part = reqwest::multipart::Part::bytes(image_bytes.to_vec())
+    let part = reqwest::multipart::Part::bytes(image_bytes)
         .file_name("poster.jpg")
         .mime_str("image/jpeg")
         .map_err(|e| format!("Multipart part init failed: {e}"))?;

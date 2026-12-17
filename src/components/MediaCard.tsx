@@ -1,4 +1,5 @@
-import { hdrLabel, isPremiumHdr, parseHdr } from "../utils/techTags";
+import { hdrLabel, isPremiumHdr, parseHdr, uhdBadge } from "../utils/techTags";
+import { useMark4kPosters } from "../lib/posterBadges";
 import { memo, useState } from "react";
 import { Check, Clapperboard, Download, Tv2 } from "lucide-react";
 import { MediaItem } from "../hooks/useIndexing";
@@ -64,7 +65,7 @@ const RELEASE_TYPE_COLORS: Record<string, string> = {
   CAM: "#7f1d1d",
 };
 
-type BadgeTone = "neutral" | "success" | "info" | "violet" | "release";
+type BadgeTone = "neutral" | "success" | "info" | "violet" | "release" | "uhd";
 
 function badgeSurface(
   tone: BadgeTone,
@@ -77,7 +78,11 @@ function badgeSurface(
     info: "color-mix(in srgb, var(--color-info) 72%, black 12%)",
     violet: "color-mix(in srgb, #7c3aed 74%, black 10%)",
     release: releaseColor ?? "color-mix(in srgb, #1e293b 80%, black 10%)",
+    // Gold "4K" badge: the one light badge on the poster, so 4K titles stand
+    // out in a grid at a glance.
+    uhd: "linear-gradient(135deg, #f7d774 0%, #e3b23c 55%, #c9950c 100%)",
   }[tone];
+  const isUhd = tone === "uhd";
 
   return {
     display: "inline-flex",
@@ -91,15 +96,19 @@ function badgeSurface(
         ? "0.12rem 0.38rem"
         : "0.16rem 0.48rem",
     borderRadius: 999,
-    border: "1px solid color-mix(in srgb, white 16%, transparent)",
+    border: isUhd
+      ? "1px solid rgba(255, 236, 170, 0.65)"
+      : "1px solid color-mix(in srgb, white 16%, transparent)",
     background,
-    color: "#fff",
+    color: isUhd ? "#1a1300" : "#fff",
     boxShadow:
       options?.shadow === false
         ? "none"
-        : "0 2px 8px color-mix(in srgb, black 40%, transparent)",
+        : isUhd
+          ? "0 2px 8px color-mix(in srgb, black 45%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.45)"
+          : "0 2px 8px color-mix(in srgb, black 40%, transparent)",
     fontSize: options?.compact ? "0.56rem" : "0.62rem",
-    fontWeight: 800,
+    fontWeight: isUhd ? 900 : 800,
     lineHeight: 1,
     letterSpacing: "0.07em",
     // No forced uppercase: quality labels keep their canonical spelling
@@ -172,6 +181,16 @@ function MediaCard({
   const inPlex = badges?.plexInLibrary === true;
   const inEmby = badges?.embyInLibrary === true;
   const hasCombinedLibraryFlag = badges?.inEmby === true;
+  const mark4k = useMark4kPosters();
+  // Gold "4K | DV" badge top-left. When it shows, the bottom quality chip
+  // drops its "· 4K" and the violet DV/HDR10+ badge, which it already says.
+  const uhd = mark4k ? uhdBadge(item.resolution, item.hdr) : null;
+  const showEpisodeBadge = !hideEpisodeBadge && item.season != null;
+  const qualityText = formatQuality(
+    item.release_type,
+    uhd ? null : item.resolution,
+  );
+  const showPremiumHdr = !uhd && !!item.hdr && isPremiumHdr(item.hdr);
   const showLibraryFallback = hasCombinedLibraryFlag && !inPlex && !inEmby;
 
   const langs =
@@ -275,24 +294,52 @@ function MediaCard({
           }}
         />
 
-        {/* S/E badge top-left — "T01E05" in Spanish, same as the show page */}
-        {!hideEpisodeBadge && item.season != null && (
+        {/* Top-left: S/E badge ("T01E05" in Spanish, same as the show page)
+            and the gold 4K badge right after it. */}
+        {(showEpisodeBadge || uhd) && (
           <div
             style={{
               position: "absolute",
               top: selectionMode ? "0.55rem" : "0.4rem",
               left: selectionMode ? "calc(0.4rem + 36px)" : "0.4rem",
               zIndex: 4,
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
               maxWidth: selectionMode
                 ? "calc(100% - 3.4rem - 36px)"
                 : "calc(100% - 3.4rem)",
             }}
           >
-            <OverlayBadge
-              title={episodeCode}
-            >
-              {episodeCode}
-            </OverlayBadge>
+            {showEpisodeBadge && (
+              <OverlayBadge title={episodeCode} style={{ minWidth: 0 }}>
+                {episodeCode}
+              </OverlayBadge>
+            )}
+            {uhd && (
+              <OverlayBadge
+                tone="uhd"
+                title={uhd.aria}
+                style={{ flexShrink: 0, overflow: "visible" }}
+              >
+                <span role="img" aria-label={uhd.aria} style={{ display: "inline-flex", alignItems: "center" }}>
+                  {uhd.label}
+                  {uhd.extra && (
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        marginLeft: 5,
+                        paddingLeft: 5,
+                        borderLeft: "1px solid rgba(26, 19, 0, 0.35)",
+                        fontWeight: 800,
+                      }}
+                    >
+                      {uhd.extra}
+                    </span>
+                  )}
+                </span>
+              </OverlayBadge>
+            )}
           </div>
         )}
 
@@ -387,9 +434,7 @@ function MediaCard({
             default for modern releases. DV releases almost always carry an
             HDR10 layer too ("DV+HDR10"); those used to get no badge at all
             because only the bare "DV" value matched. */}
-        {(item.release_type ||
-          item.resolution ||
-          (item.hdr && isPremiumHdr(item.hdr))) && (
+        {(qualityText || showPremiumHdr) && (
           <div
             style={{
               position: "absolute",
@@ -408,7 +453,7 @@ function MediaCard({
             }}
           >
             <div style={{ minWidth: 0, maxWidth: "100%", display: "flex" }}>
-              {(item.release_type || item.resolution) && (
+              {qualityText && (
                 <OverlayBadge
                   tone={item.release_type ? "release" : "neutral"}
                   releaseColor={
@@ -416,13 +461,13 @@ function MediaCard({
                       ? RELEASE_TYPE_COLORS[item.release_type] || "#1e293b"
                       : undefined
                   }
-                  title={formatQuality(item.release_type, item.resolution)}
+                  title={qualityText}
                 >
-                  {formatQuality(item.release_type, item.resolution)}
+                  {qualityText}
                 </OverlayBadge>
               )}
             </div>
-            {item.hdr && isPremiumHdr(item.hdr) && (
+            {showPremiumHdr && item.hdr && (
               <div style={{ flexShrink: 0, display: "flex", marginLeft: "auto" }}>
                 <OverlayBadge tone="violet" title={hdrLabel(item.hdr)}>
                   {parseHdr(item.hdr).dv ? "DV" : "HDR10+"}

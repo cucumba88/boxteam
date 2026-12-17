@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import AppIcon from "../components/AppIcon";
 import Toggle from "../components/Toggle";
+import { setMark4kPosters, useMark4kPosters } from "../lib/posterBadges";
 import { useQualityProfiles } from "../features/watchlist/useQualityProfiles";
 import type { QualityProfile } from "../features/watchlist/types";
 import {
@@ -124,6 +125,7 @@ interface Config {
   alphabetical_subfolders: boolean;
   genre_destinations: string; // JSON: GenreDestRule[]
   close_to_tray: boolean;
+  telegram_mark_4k: boolean;
   telegram_bot_token: string;
   telegram_chat_id: string;
   omdb_api_key: string;
@@ -194,6 +196,46 @@ const subtextStyle: React.CSSProperties = {
   lineHeight: 1.5,
   color: "var(--color-text-muted)",
 };
+
+/** Ajustes › Apariencia: per-device switch for the gold 4K poster badge. */
+function Mark4kPostersRow({ language }: { language: AppLanguage }) {
+  const mark4k = useMark4kPosters();
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 16,
+        marginTop: 16,
+        paddingTop: 14,
+        borderTop:
+          "1px solid color-mix(in srgb, var(--color-border) 70%, transparent)",
+      }}
+    >
+      <div>
+        <div
+          style={{
+            fontSize: 14,
+            fontWeight: 600,
+            color: "var(--color-text)",
+            marginBottom: 2,
+          }}
+        >
+          {t(language, "settings.mark4kPosters")}
+        </div>
+        <div style={subtextStyle}>{t(language, "settings.mark4kPostersDesc")}</div>
+      </div>
+      <Toggle
+        label={t(language, "settings.mark4kPosters")}
+        checked={mark4k}
+        onChange={setMark4kPosters}
+      />
+    </div>
+  );
+}
+
+
 
 const sectionCardStyle: React.CSSProperties = {
   borderRadius: "var(--radius-lg)",
@@ -1113,6 +1155,7 @@ export default function Settings({
           alphabetical_subfolders: cfg.alphabetical_subfolders ?? true,
           genre_destinations: cfg.genre_destinations ?? "[]",
           close_to_tray: cfg.close_to_tray ?? true,
+          telegram_mark_4k: cfg.telegram_mark_4k ?? true,
         };
         setForm(normalized);
         setSavedForm(normalized);
@@ -1968,6 +2011,7 @@ export default function Settings({
                     ? t(language, "settings.themeDarkDesc")
                     : t(language, "settings.themeLightDesc")}
               </div>
+              <Mark4kPostersRow language={language} />
             </SectionCard>
 
             {/* ── Preferences (default tab/sort/view) ───────────────────────── */}
@@ -4264,6 +4308,39 @@ export default function Settings({
                             )
                           }
                         />
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 16,
+                          }}
+                        >
+                          <div>
+                            <div
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                color: "var(--color-text)",
+                                marginBottom: 2,
+                              }}
+                            >
+                              {t(language, "settings.telegramMark4k")}
+                            </div>
+                            <div style={subtextStyle}>
+                              {t(language, "settings.telegramMark4kDesc")}
+                            </div>
+                          </div>
+                          <Toggle
+                            label={t(language, "settings.telegramMark4k")}
+                            checked={form.telegram_mark_4k ?? true}
+                            onChange={(value) =>
+                              setForm((f) =>
+                                f ? { ...f, telegram_mark_4k: value } : f,
+                              )
+                            }
+                          />
+                        </div>
                       </>
                     )}
                   </div>

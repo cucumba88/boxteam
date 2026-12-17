@@ -13,6 +13,7 @@ import {
   isPremiumAudio,
   isPremiumHdr,
   matchesHdrFilter,
+  uhdBadge,
   mergeHdrValues,
   parseHdr,
 } from "./techTags";
@@ -195,5 +196,34 @@ describe("videoFormatLabel", () => {
     expect(videoFormatLabel("HEVC", null, 8)).toBe("HEVC");
     expect(videoFormatLabel("X265", "x265", 10)).toBe("X265 10 bits");
     expect(videoFormatLabel(null, null, null)).toBe("");
+  });
+});
+
+describe("uhdBadge", () => {
+  it("marks 2160p and 4K, the two spellings stored in the library", () => {
+    expect(uhdBadge("2160P", "DV+HDR")).toEqual({
+      label: "4K",
+      extra: "DV",
+      aria: "4K · Dolby Vision · HDR",
+    });
+    expect(uhdBadge("4K", "DV")?.extra).toBe("DV");
+    expect(uhdBadge("uhd", null)?.label).toBe("4K");
+  });
+
+  it("joins HDR10+ but not plain HDR10, HLG or HDR", () => {
+    expect(uhdBadge("2160P", "HDR10+")?.extra).toBe("HDR10+");
+    expect(uhdBadge("2160P", "HDR10")).toEqual({
+      label: "4K",
+      extra: null,
+      aria: "4K · HDR10",
+    });
+    expect(uhdBadge("2160P", "HDR")?.extra).toBeNull();
+    expect(uhdBadge("2160P", "")?.aria).toBe("4K");
+  });
+
+  it("labels 8K and ignores anything below 2160p", () => {
+    expect(uhdBadge("4320P", null)?.label).toBe("8K");
+    expect(uhdBadge("1080P", "DV")).toBeNull();
+    expect(uhdBadge(null, "DV")).toBeNull();
   });
 });
