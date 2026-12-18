@@ -1445,6 +1445,14 @@ const messages = {
     es: "Los avisos de subidas en 4K llevan una franja «4K ULTRA HD» encima de la carátula, con Dolby Vision o HDR10+ si los tiene. El texto del aviso no cambia.",
     en: "4K upload announcements get a “4K ULTRA HD” band above the poster, with Dolby Vision or HDR10+ when they have it. The message text doesn't change.",
   },
+  "settings.telegramSeasonFinale": {
+    es: "Avisar del final de temporada",
+    en: "Announce season finales",
+  },
+  "settings.telegramSeasonFinaleDesc": {
+    es: "Al subir el último episodio de una temporada, el bot responde al aviso con una tarjeta «Final de temporada». Lo detecta con TMDB y también puedes marcarlo tú al preparar la subida.",
+    en: "When the last episode of a season is uploaded, the bot replies to the announcement with a “Final de temporada” card. It's detected with TMDB, and you can also mark it yourself when preparing the upload.",
+  },
   "settings.preferencesTitle": { es: "Preferencias", en: "Preferences" },
   "settings.preferencesDescription": {
     es: "Elige la pestaña inicial, el orden por defecto de cada pestaña y la vista predeterminada de Películas y Series.",

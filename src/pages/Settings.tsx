@@ -126,6 +126,7 @@ interface Config {
   genre_destinations: string; // JSON: GenreDestRule[]
   close_to_tray: boolean;
   telegram_mark_4k: boolean;
+  telegram_season_finale: boolean;
   telegram_bot_token: string;
   telegram_chat_id: string;
   omdb_api_key: string;
@@ -1156,6 +1157,7 @@ export default function Settings({
           genre_destinations: cfg.genre_destinations ?? "[]",
           close_to_tray: cfg.close_to_tray ?? true,
           telegram_mark_4k: cfg.telegram_mark_4k ?? true,
+          telegram_season_finale: cfg.telegram_season_finale ?? true,
         };
         setForm(normalized);
         setSavedForm(normalized);
@@ -4337,6 +4339,39 @@ export default function Settings({
                             onChange={(value) =>
                               setForm((f) =>
                                 f ? { ...f, telegram_mark_4k: value } : f,
+                              )
+                            }
+                          />
+                        </div>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: 16,
+                          }}
+                        >
+                          <div>
+                            <div
+                              style={{
+                                fontSize: 14,
+                                fontWeight: 600,
+                                color: "var(--color-text)",
+                                marginBottom: 2,
+                              }}
+                            >
+                              {t(language, "settings.telegramSeasonFinale")}
+                            </div>
+                            <div style={subtextStyle}>
+                              {t(language, "settings.telegramSeasonFinaleDesc")}
+                            </div>
+                          </div>
+                          <Toggle
+                            label={t(language, "settings.telegramSeasonFinale")}
+                            checked={form.telegram_season_finale ?? true}
+                            onChange={(value) =>
+                              setForm((f) =>
+                                f ? { ...f, telegram_season_finale: value } : f,
                               )
                             }
                           />

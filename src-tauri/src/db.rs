@@ -77,6 +77,10 @@ pub struct AppConfig {
     /// poster (see `poster_badge`). Default true.
     #[serde(default = "default_telegram_mark_4k")]
     pub telegram_mark_4k: bool,
+    /// The last episode of a season gets a second Telegram message, the
+    /// season finale card (see `finale_card`). Default true.
+    #[serde(default = "default_telegram_season_finale")]
+    pub telegram_season_finale: bool,
     #[serde(default)]
     pub omdb_api_key: String,            // "" = IMDb ratings disabled
     #[serde(default)]
@@ -101,6 +105,10 @@ fn default_close_to_tray() -> bool {
 }
 
 fn default_telegram_mark_4k() -> bool {
+    true
+}
+
+fn default_telegram_season_finale() -> bool {
     true
 }
 
@@ -2008,6 +2016,10 @@ impl Db {
                 "telegram_mark_4k",
                 if config.telegram_mark_4k { "1" } else { "0" },
             ),
+            (
+                "telegram_season_finale",
+                if config.telegram_season_finale { "1" } else { "0" },
+            ),
             ("omdb_api_key", config.omdb_api_key.as_str()),
             ("tvdb_api_key", config.tvdb_api_key.as_str()),
             ("rating_source_order", config.rating_source_order.as_str()),
@@ -2562,6 +2574,10 @@ impl Db {
             telegram_bot_token: get("telegram_bot_token").unwrap_or_default(),
             telegram_chat_id: get("telegram_chat_id").unwrap_or_default(),
             telegram_mark_4k: get("telegram_mark_4k")
+                .ok()
+                .map(|v| !matches!(v.as_str(), "0" | "false" | "FALSE" | "False"))
+                .unwrap_or(true),
+            telegram_season_finale: get("telegram_season_finale")
                 .ok()
                 .map(|v| !matches!(v.as_str(), "0" | "false" | "FALSE" | "False"))
                 .unwrap_or(true),

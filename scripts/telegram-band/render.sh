@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Renders the Telegram 4K bands (1040x140, 2x of the 520x70 design) from
-# band.html with headless Chrome or Brave (macOS fonts: Arial Black).
+# band.html, and the season finale lettering (684x592, transparent) from
+# finale.html, with headless Chrome or Brave (macOS fonts: Arial Black, Avenir
+# Next Condensed). "render.sh finale" renders only the lettering.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$(cd "$here/../../src-tauri/assets" && pwd)/telegram"
@@ -20,8 +22,17 @@ render() {
     --force-device-scale-factor=2 --window-size=520,70 \
     --screenshot="$out/$name.png" "file://$html" >/dev/null 2>&1
 }
+render_finale() {
+  "$browser" --headless=new --disable-gpu --hide-scrollbars \
+    --default-background-color=00000000 \
+    --force-device-scale-factor=2 --window-size=342,296 \
+    --screenshot="$out/finale-title.png" "file://$here/finale.html" >/dev/null 2>&1
+}
 mkdir -p "$out"
-render band-4k ""
-render band-4k-dv "DOLBY VISION"
-render band-4k-hdr10plus "HDR10+"
+if [ "${1:-}" != "finale" ]; then
+  render band-4k ""
+  render band-4k-dv "DOLBY VISION"
+  render band-4k-hdr10plus "HDR10+"
+fi
+render_finale
 ls -l "$out"

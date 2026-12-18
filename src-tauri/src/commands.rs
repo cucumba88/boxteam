@@ -5318,18 +5318,31 @@ fn spawn_upload_job(
                                 None
                             };
                             match crate::telegram::send_photo(&tg_token, &tg_chat, url, &msg, band).await {
-                                Ok(()) => Ok(()),
+                                Ok(message_id) => Ok(message_id),
                                 Err(photo_err) => {
                                     eprintln!("[upload] sendPhoto failed, falling back to text-only: {photo_err}");
-                                    crate::telegram::send_message(&tg_token, &tg_chat, &msg).await
+                                    crate::telegram::send_message_replying(&tg_token, &tg_chat, &msg, None).await
                                 }
                             }
                         } else {
-                            crate::telegram::send_message(&tg_token, &tg_chat, &msg).await
+                            crate::telegram::send_message_replying(&tg_token, &tg_chat, &msg, None).await
                         };
 
-                        if let Err(e) = notify_result {
-                            eprintln!("[upload] Telegram notify failed: {e}");
+                        match notify_result {
+                            Ok(message_id) => {
+                                let marked = {
+                                    let q = upload_queue.lock().unwrap();
+                                    q.items.iter().any(|i| i.id == id && i.season_finale)
+                                };
+                                if config.telegram_season_finale
+                                    && is_finale_upload(&config.tmdb_api_key, &notice, marked).await
+                                {
+                                    send_season_finale(
+                                        &tg_token, &tg_chat, &notice, poster_url.as_deref(), message_id,
+                                    ).await;
+                                }
+                            }
+                            Err(e) => eprintln!("[upload] Telegram notify failed: {e}"),
                         }
 
                         // Personal subscribers who asked for "nuevo contenido".
@@ -5368,6 +5381,58 @@ fn spawn_upload_job(
     });
 }
 
+/// Whether this upload closes its season: marked in the upload form, or TMDB
+/// says so. Only single episodes count; a whole season folder already
+/// announces itself as the season.
+async fn is_finale_upload(
+    tmdb_api_key: &str,
+    notice: &crate::upload_notify::UploadNotice,
+    marked: bool,
+) -> bool {
+    use crate::upload_notify::{MediaKind, Scope};
+    let Scope::Episode { season, episode, episode_end } = &notice.scope else {
+        return false;
+    };
+    if marked {
+        return true;
+    }
+    let (Some(tmdb_id), Some(season), Some(last)) =
+        (notice.tmdb_id, *season, (*episode_end).max(*episode))
+    else {
+        return false;
+    };
+    if notice.kind != MediaKind::Tv || season == 0 || tmdb_api_key.is_empty() {
+        return false;
+    }
+    crate::tmdb::is_season_finale(tmdb_api_key, tmdb_id, season, last)
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("[upload] season finale lookup failed: {e}");
+            false
+        })
+}
+
+/// Season finale card, as a reply to the episode's announcement. Without a
+/// poster, or if the card fails, the same text goes out on its own.
+async fn send_season_finale(
+    token: &str,
+    chat_id: &str,
+    notice: &crate::upload_notify::UploadNotice,
+    poster_url: Option<&str>,
+    reply_to: Option<i64>,
+) {
+    let text = crate::upload_notify::build_season_finale(notice);
+    if let Some(url) = poster_url {
+        match crate::telegram::send_finale_card(token, chat_id, url, &text, reply_to).await {
+            Ok(_) => return,
+            Err(e) => eprintln!("[upload] season finale card failed, sending text only: {e}"),
+        }
+    }
+    if let Err(e) = crate::telegram::send_message_replying(token, chat_id, &text, reply_to).await {
+        eprintln!("[upload] season finale notify failed: {e}");
+    }
+}
+
 #[tauri::command]
 pub async fn queue_upload(
     local_path: String,
@@ -5389,6 +5454,7 @@ pub async fn queue_upload(
     media_type: Option<String>,
     video_encoder: Option<String>,
     bit_depth: Option<u8>,
+    season_finale: Option<bool>,
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
     db: tauri::State<'_, crate::db::Db>,
     app: tauri::AppHandle,
@@ -5421,6 +5487,7 @@ pub async fn queue_upload(
             .map(|e| e.trim().to_ascii_lowercase())
             .filter(|e| !e.is_empty());
         item.bit_depth = bit_depth.filter(|&b| (8..=16).contains(&b));
+        item.season_finale = season_finale.unwrap_or(false);
         q.place_new(id);
         q.items.iter().find(|i| i.id == id).cloned().ok_or("Upload not found")?
     };

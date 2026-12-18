@@ -10,6 +10,7 @@ mod parser;
 #[cfg(test)]
 mod perf_bench;
 mod peticiones;
+mod finale_card;
 mod poster_badge;
 mod season_folder;
 mod telegram;

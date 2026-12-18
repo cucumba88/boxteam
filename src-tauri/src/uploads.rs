@@ -68,6 +68,10 @@ pub struct UploadItem {
     /// Bits per colour sample (8, 10, 12) of the video stream.
     #[serde(default)]
     pub bit_depth: Option<u8>,
+    /// Marked in the upload form as the last episode of its season. False
+    /// leaves it to TMDB (see `tmdb::is_season_finale`).
+    #[serde(default)]
+    pub season_finale: bool,
     /// The app quit while this upload was running. Its saved byte count may
     /// lag behind what the server got, so the next start resumes from any
     /// prefix of this file the server kept (see `ftp::upload_file`).
@@ -235,6 +239,7 @@ impl UploadQueue {
             media_type: None,
             video_encoder: None,
             bit_depth: None,
+            season_finale: false,
             interrupted: false,
             series_key: None,
             season: None,
