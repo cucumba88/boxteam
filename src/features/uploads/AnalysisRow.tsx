@@ -338,6 +338,8 @@ interface AnalysisRowProps {
   ) => void;
   /** Season folder to rename on the server before uploading, or null. */
   onFolderRenameChange?: (path: string, rename: SeasonFolderRename | null) => void;
+  /** A single episode marked by hand as the last one of its season. */
+  onSeasonFinaleChange?: (path: string, seasonFinale: boolean) => void;
 }
 
 const MEDIA_TYPE_LABELS: Record<MediaType, string> = {
@@ -363,6 +365,7 @@ export default function AnalysisRow({
   onQualityChange,
   onEpisodePlanChange,
   onFolderRenameChange,
+  onSeasonFinaleChange,
 }: AnalysisRowProps) {
   const { path, filename, info, error } = result;
 
@@ -381,6 +384,13 @@ export default function AnalysisRow({
     isDirectory || suggestion?.detected_episode == null ? "season" : "episode",
   );
   const [rename, setRename] = useState(true);
+  const [seasonFinale, setSeasonFinale] = useState(false);
+  const isSingleEpisode =
+    !isDirectory && mediaType === "tv" && tvUploadMode === "episode";
+  // Switching to film or whole season drops the mark.
+  useEffect(() => {
+    onSeasonFinaleChange?.(path, isSingleEpisode && seasonFinale);
+  }, [path, isSingleEpisode, seasonFinale]); // eslint-disable-line react-hooks/exhaustive-deps
   const [expanded, setExpanded] = useState(true);
   const [showBrowser, setShowBrowser] = useState(false);
 
@@ -1585,6 +1595,34 @@ export default function AnalysisRow({
                   </div>
                 )}
               </div>
+
+              {isSingleEpisode && (
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 13, color: "var(--color-text)" }}>
+                      Es el final de temporada
+                    </div>
+                    <div
+                      style={{ fontSize: 12, color: "var(--color-text-muted)" }}
+                    >
+                      Si TMDB ya lo marca como final, el aviso de Telegram sale
+                      solo. Actívalo si TMDB aún no lo sabe.
+                    </div>
+                  </div>
+                  <Toggle
+                    label="Es el final de temporada"
+                    checked={seasonFinale}
+                    onChange={setSeasonFinale}
+                  />
+                </div>
+              )}
 
               {/* Quality selects — used to build flat folder name + renamed filenames for all TV content */}
               {mediaType === "tv" && (

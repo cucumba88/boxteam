@@ -548,6 +548,20 @@ pub fn build_new_content_line(n: &UploadNotice) -> String {
     )
 }
 
+/// Caption of the season finale card, sent as a reply to the episode's card.
+pub fn build_season_finale(n: &UploadNotice) -> String {
+    let (season, last) = match &n.scope {
+        Scope::Episode { season, episode, episode_end } => (*season, (*episode_end).max(*episode)),
+        _ => (None, None),
+    };
+    let season = season.map(|s| format!(" · Temporada {s}")).unwrap_or_default();
+    let line = match last {
+        Some(e) => format!("Con el episodio {e} termina la temporada."),
+        None => "Con este episodio termina la temporada.".to_string(),
+    };
+    format!("🏁 <b>{}</b>{season}\n{line}", html_escape(&n.title))
+}
+
 /// Personal notice when one of *your* downloads finishes.
 pub fn build_download_done(media_title: Option<&str>, filename: &str, bytes: u64) -> String {
     let title = media_title.map(str::trim).filter(|t| !t.is_empty());
@@ -1021,6 +1035,24 @@ mod tests {
         assert_eq!(
             build_new_content_line(&n),
             "🆕 Nuevo en la biblioteca: <b>Fargo &amp; Co</b> (2014)\nTemporada 5 · 10 episodios · 1080p"
+        );
+    }
+
+    #[test]
+    fn season_finale_caption() {
+        let mut n = sample_notice();
+        n.title = "Fargo & Co".into();
+        n.scope = Scope::Episode { season: Some(1), episode: Some(6), episode_end: None };
+        assert_eq!(
+            build_season_finale(&n),
+            "🏁 <b>Fargo &amp; Co</b> · Temporada 1\nCon el episodio 6 termina la temporada."
+        );
+        n.scope = Scope::Episode { season: Some(2), episode: Some(9), episode_end: Some(10) };
+        assert!(build_season_finale(&n).ends_with("Con el episodio 10 termina la temporada."));
+        n.scope = Scope::Episode { season: None, episode: None, episode_end: None };
+        assert_eq!(
+            build_season_finale(&n),
+            "🏁 <b>Fargo &amp; Co</b>\nCon este episodio termina la temporada."
         );
     }
 

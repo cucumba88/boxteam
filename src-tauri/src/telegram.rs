@@ -16,16 +16,30 @@ static TELEGRAM_CLIENT: once_cell::sync::Lazy<reqwest::Client> =
 /// `chat_id` — channel username (e.g. `@mychannel`) or numeric chat id
 /// `text`    — message body (plain text, up to 4096 chars)
 pub async fn send_message(token: &str, chat_id: &str, text: &str) -> Result<(), String> {
+    send_message_replying(token, chat_id, text, None).await.map(|_| ())
+}
+
+/// Same as `send_message`, optionally as a reply. Returns the id of the new
+/// message (None if Telegram's answer couldn't be read).
+pub async fn send_message_replying(
+    token: &str,
+    chat_id: &str,
+    text: &str,
+    reply_to: Option<i64>,
+) -> Result<Option<i64>, String> {
     if token.is_empty() || chat_id.is_empty() {
         return Err("Telegram token and chat_id must not be empty".to_string());
     }
 
     let url = format!("https://api.telegram.org/bot{token}/sendMessage");
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "chat_id": chat_id,
         "text": text,
         "parse_mode": "HTML",
     });
+    if let Some(id) = reply_to {
+        body["reply_parameters"] = reply_parameters(id);
+    }
 
     let response = TELEGRAM_CLIENT
         .post(&url)
@@ -49,7 +63,17 @@ pub async fn send_message(token: &str, chat_id: &str, text: &str) -> Result<(), 
         return Err(humanize_send_error(status.as_u16(), &description, chat_id, migrate_to));
     }
 
-    Ok(())
+    Ok(sent_message_id(&response.text().await.unwrap_or_default()))
+}
+
+/// Reply to a message, but still send if it was deleted meanwhile.
+fn reply_parameters(message_id: i64) -> serde_json::Value {
+    serde_json::json!({ "message_id": message_id, "allow_sending_without_reply": true })
+}
+
+/// Id of the message in a successful send response.
+fn sent_message_id(body: &str) -> Option<i64> {
+    serde_json::from_str::<serde_json::Value>(body).ok()?["result"]["message_id"].as_i64()
 }
 
 /// Turns Telegram's API errors into something an admin can act on (shown in
@@ -475,31 +499,24 @@ fn truncate_caption(caption: &str) -> String {
 /// Caption is auto-trimmed to Telegram's 1024-char limit. On non-2xx response
 /// the Telegram error `description` is logged and returned as `Err` so the
 /// caller can choose a fallback (e.g. send the full text as a plain message).
+///
+/// Returns the id of the new message, to reply to it later.
 pub async fn send_photo(
     token: &str,
     chat_id: &str,
     photo_url: &str,
     caption: &str,
     band: Option<crate::poster_badge::UhdBand>,
-) -> Result<(), String> {
+) -> Result<Option<i64>, String> {
     if token.is_empty() || chat_id.is_empty() {
         return Err("Telegram token and chat_id must not be empty".to_string());
     }
 
-    let image_bytes = TELEGRAM_CLIENT
-        .get(photo_url)
-        .send()
-        .await
-        .map_err(|e| format!("Poster download failed ({photo_url}): {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("Poster download non-2xx ({photo_url}): {e}"))?
-        .bytes()
-        .await
-        .map_err(|e| format!("Poster body read failed: {e}"))?;
+    let image_bytes = download_poster(photo_url).await?;
 
     let image_bytes: Vec<u8> = match band {
         Some(band) => {
-            let original = image_bytes.to_vec();
+            let original = image_bytes;
             let input = original.clone();
             match tokio::task::spawn_blocking(move || {
                 crate::poster_badge::stamp_uhd_band(&input, band)
@@ -517,20 +534,63 @@ pub async fn send_photo(
                 }
             }
         }
-        None => image_bytes.to_vec(),
+        None => image_bytes,
     };
 
+    upload_photo(token, chat_id, image_bytes, caption, None).await
+}
+
+/// Sends the season finale card (`finale_card`) built from the poster, as a
+/// reply to the episode's announcement.
+pub async fn send_finale_card(
+    token: &str,
+    chat_id: &str,
+    poster_url: &str,
+    caption: &str,
+    reply_to: Option<i64>,
+) -> Result<Option<i64>, String> {
+    let poster = download_poster(poster_url).await?;
+    let card = tokio::task::spawn_blocking(move || crate::finale_card::render(&poster))
+        .await
+        .map_err(|e| format!("Finale card task failed: {e}"))??;
+    upload_photo(token, chat_id, card, caption, reply_to).await
+}
+
+async fn download_poster(url: &str) -> Result<Vec<u8>, String> {
+    let bytes = TELEGRAM_CLIENT
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Poster download failed ({url}): {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Poster download non-2xx ({url}): {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("Poster body read failed: {e}"))?;
+    Ok(bytes.to_vec())
+}
+
+async fn upload_photo(
+    token: &str,
+    chat_id: &str,
+    image_bytes: Vec<u8>,
+    caption: &str,
+    reply_to: Option<i64>,
+) -> Result<Option<i64>, String> {
     let caption_trimmed = truncate_caption(caption);
 
     let part = reqwest::multipart::Part::bytes(image_bytes)
         .file_name("poster.jpg")
         .mime_str("image/jpeg")
         .map_err(|e| format!("Multipart part init failed: {e}"))?;
-    let form = reqwest::multipart::Form::new()
+    let mut form = reqwest::multipart::Form::new()
         .text("chat_id", chat_id.to_string())
         .text("caption", caption_trimmed.clone())
         .text("parse_mode", "HTML".to_string())
         .part("photo", part);
+    if let Some(id) = reply_to {
+        form = form.text("reply_parameters", reply_parameters(id).to_string());
+    }
 
     let url = format!("https://api.telegram.org/bot{token}/sendPhoto");
     let response = TELEGRAM_CLIENT
@@ -557,7 +617,7 @@ pub async fn send_photo(
         return Err(format!("Telegram sendPhoto {status}: {description}"));
     }
 
-    Ok(())
+    Ok(sent_message_id(&response.text().await.unwrap_or_default()))
 }
 
 #[cfg(test)]
@@ -661,6 +721,13 @@ mod tests {
         });
         let c = chat_from_update(&upd).expect("chat");
         assert_eq!((c.id.as_str(), c.kind.as_str()), ("-1004242", "supergroup"));
+    }
+
+    #[test]
+    fn reads_the_id_of_the_sent_message() {
+        assert_eq!(sent_message_id(r#"{"ok":true,"result":{"message_id":42}}"#), Some(42));
+        assert_eq!(sent_message_id("not json"), None);
+        assert_eq!(reply_parameters(42)["message_id"], 42);
     }
 
     #[test]

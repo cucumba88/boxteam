@@ -1205,6 +1205,59 @@ pub async fn fetch_tv_seasons(api_key: &str, tmdb_id: i64) -> Result<Vec<TmdbSea
     Ok(seasons)
 }
 
+#[derive(Debug, Deserialize)]
+struct FinaleEpisode {
+    episode_number: i64,
+    /// "standard" | "mid_season" | "finale".
+    #[serde(default)]
+    episode_type: Option<String>,
+}
+
+/// Whether `episode` closes the season, from TMDB's episode list.
+///
+/// It has to be the last one listed. That alone proves nothing while a show
+/// is on air (TMDB often lists only the next few episodes), so it also needs
+/// TMDB's "finale" mark or a show that is over. Better to miss a finale
+/// than to announce a false one.
+fn finale_verdict(episodes: &[FinaleEpisode], show_status: &str, episode: i64) -> bool {
+    let Some(last) = episodes.iter().max_by_key(|e| e.episode_number) else {
+        return false;
+    };
+    last.episode_number == episode
+        && (last.episode_type.as_deref() == Some("finale")
+            || matches!(show_status, "Ended" | "Canceled"))
+}
+
+/// Asks TMDB whether an episode is the last one of its season.
+pub async fn is_season_finale(
+    api_key: &str,
+    tmdb_id: i64,
+    season: u8,
+    episode: u8,
+) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct Show {
+        #[serde(default)]
+        status: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Season {
+        #[serde(default)]
+        episodes: Vec<FinaleEpisode>,
+    }
+    let base = format!("https://api.themoviedb.org/3/tv/{tmdb_id}");
+    let season_url = format!("{base}/season/{season}?api_key={api_key}&language=es-ES");
+    let season: Season = fetch_json_with_retry(&season_url, "tv season finale").await?;
+    let show: Show =
+        fetch_json_with_retry(&format!("{base}?api_key={api_key}&language=es-ES"), "tv show status")
+            .await?;
+    Ok(finale_verdict(
+        &season.episodes,
+        show.status.as_deref().unwrap_or(""),
+        i64::from(episode),
+    ))
+}
+
 pub async fn validate_api_key(api_key: &str) -> bool {
     let url = format!("https://api.themoviedb.org/3/configuration?api_key={api_key}");
     reqwest::get(&url)
@@ -1249,6 +1302,43 @@ mod tests {
     }
 
     // ── parse_external_id ──────────────────────────────────────────────────
+
+    fn eps(list: &[(i64, &str)]) -> Vec<FinaleEpisode> {
+        list.iter()
+            .map(|(n, t)| FinaleEpisode { episode_number: *n, episode_type: Some(t.to_string()) })
+            .collect()
+    }
+
+    /// Live check: `TMDB_API_KEY=… cargo test --lib live_season_finale -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs network and TMDB_API_KEY"]
+    async fn live_season_finale() {
+        let Ok(key) = std::env::var("TMDB_API_KEY") else { return };
+        // Game of Thrones S03: E10 is the finale. The Simpsons S36 (on air): E18.
+        assert_eq!(is_season_finale(&key, 1399, 3, 10).await, Ok(true));
+        assert_eq!(is_season_finale(&key, 1399, 3, 9).await, Ok(false));
+        assert_eq!(is_season_finale(&key, 456, 36, 18).await, Ok(true));
+        assert_eq!(is_season_finale(&key, 456, 36, 11).await, Ok(false));
+    }
+
+    #[test]
+    fn finale_needs_the_tmdb_mark_or_an_ended_show() {
+        let tagged = eps(&[(1, "standard"), (2, "mid_season"), (3, "finale")]);
+        assert!(finale_verdict(&tagged, "Returning Series", 3));
+        assert!(!finale_verdict(&tagged, "Returning Series", 2), "mid-season is not a finale");
+        assert!(!finale_verdict(&tagged, "Ended", 1));
+
+        // On air and not marked: the list may still grow.
+        let open = eps(&[(1, "standard"), (2, "standard")]);
+        assert!(!finale_verdict(&open, "Returning Series", 2));
+        assert!(finale_verdict(&open, "Ended", 2));
+        assert!(finale_verdict(&open, "Canceled", 2));
+
+        // Marked, but TMDB lists a later episode.
+        let odd = eps(&[(1, "finale"), (2, "standard")]);
+        assert!(!finale_verdict(&odd, "Returning Series", 1));
+        assert!(!finale_verdict(&[], "Ended", 1));
+    }
 
     #[test]
     fn parses_imdb_ids_and_urls() {

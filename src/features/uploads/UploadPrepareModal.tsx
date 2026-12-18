@@ -59,6 +59,8 @@ interface FileEntry {
   quality?: QualityChoice;
   /** Season folder to rename to its standard name before queueing. */
   folderRename?: SeasonFolderRename | null;
+  /** Marked by hand as the last episode of its season. */
+  seasonFinale?: boolean;
 }
 
 export default function UploadPrepareModal({
@@ -265,6 +267,12 @@ export default function UploadPrepareModal({
     );
   };
 
+  const handleSeasonFinaleChange = (path: string, seasonFinale: boolean) => {
+    setFiles((prev) =>
+      prev.map((f) => (f.path === path ? { ...f, seasonFinale } : f)),
+    );
+  };
+
   const handleEpisodePlanChange = (
     path: string,
     plan: { localPath: string; filename: string }[],
@@ -396,6 +404,7 @@ export default function UploadPrepareModal({
             mediaType,
             videoEncoder: encoder,
             bitDepth,
+            seasonFinale: f.seasonFinale ?? false,
           });
         }
       }
@@ -688,6 +697,7 @@ export default function UploadPrepareModal({
                     onQualityChange={handleQualityChange}
                     onEpisodePlanChange={handleEpisodePlanChange}
                     onFolderRenameChange={handleFolderRenameChange}
+                    onSeasonFinaleChange={handleSeasonFinaleChange}
                   />
                 );
               })}
