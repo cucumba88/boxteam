@@ -43,6 +43,19 @@ node --test scripts/*.test.mjs                                 # release / Teleg
 
 Frontend tests live next to the code (`src/utils/techTags.test.ts`). `src/lib/transport.test.ts` checks that every `WEB_ROUTES` entry exists in the Axum router (`src-tauri/src/web/mod.rs`) and that every `call("…")` in the frontend has a web route or is listed in its `DESKTOP_ONLY` set — add a route or, for a desktop-only command gated with `isTauri()`, add it there.
 
+## Git identity — MANDATORY, check before every commit and push
+
+This repo is public and must stay anonymous. Every commit, merge, tag and trailer is authored **and** committed as `cucumba88 <360245900+cucumba88@users.noreply.github.com>` — never any other name, email or account (and no personal `Co-Authored-By` trailers).
+
+- Existing checkouts have that identity in `.git/config`, but a **fresh `git clone` or `git init` does not**: it falls back to the machine's global git identity, which is not cucumba88. That is how a release commit once went out under the wrong account. Right after any clone, before the first commit, run:
+  ```bash
+  git config user.name cucumba88
+  git config user.email 360245900+cucumba88@users.noreply.github.com
+  ```
+  Prefer `git worktree add` from an existing checkout (worktrees share its config) over a new clone.
+- Before every push, check: `git log --format='%an <%ae> | %cn <%ce>' origin/main..HEAD` must print only the cucumba88 line. If anything else shows up, fix it before pushing (`git commit --amend --reset-author --no-edit`, or recreate the commits), never after.
+- Use the cucumba88 `gh` account / token for pushes, PRs and merges, never another one.
+
 ## Release & deploy workflow
 
 This repo uses a per-fix branch + `--no-ff` merge-into-main + tag-on-merge pattern. **Always follow it.**
