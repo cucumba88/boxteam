@@ -5,6 +5,8 @@ import { PROVIDER_BY_ID } from "../../utils/providers";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import PeticionAskModal from "../peticiones/PeticionAskModal";
 import { usePeticiones } from "../peticiones/usePeticiones";
+import { usePeticionesProfile } from "../peticiones/usePeticionesProfile";
+import { useWhenLinked } from "../peticiones/useWhenLinked";
 import type { UseWatchlistReturn } from "../watchlist/useWatchlist";
 import type { QuickAction } from "./DiscoverCard";
 import DiscoverDetailSheet from "./DiscoverDetailSheet";
@@ -75,6 +77,7 @@ export default function DiscoverTab({
   const [asking, setAsking] = useState<DiscoverItem | null>(null);
   const today = useMemo(() => todayIso(), []);
   const peticiones = usePeticiones(peticionesConnected);
+  const whenLinked = useWhenLinked(usePeticionesProfile(peticionesConnected), es);
   const recent = useDiscoverRow({ kind: "recent", mediaType: media, provider: platform }, true);
   const tmdbProviders = useDiscoverProviders();
 
@@ -126,7 +129,7 @@ export default function DiscoverTab({
   const quickAction = useCallback(
     (item: DiscoverItem, action: QuickAction) => {
       if (action === "library") onOpenInLibrary(item);
-      else if (action === "request") setAsking(item);
+      else if (action === "request") whenLinked(() => setAsking(item));
       else if (action === "following") setOpenItem(item);
       else {
         follow(item)
@@ -341,7 +344,7 @@ export default function DiscoverTab({
           }}
           onRequest={(item) => {
             setOpenItem(null);
-            setAsking(item);
+            whenLinked(() => setAsking(item));
           }}
           onOpenPeticionesSettings={() => {
             setOpenItem(null);

@@ -49,7 +49,37 @@ export interface Peticion {
   voters?: PeticionVoter[];
 }
 
-/** The caller's link to the request server (Settings → Peticiones). */
+/** How the caller can sign in on the request server. */
+export interface PeticionesLoginOptions {
+  /** The server takes FTP users. */
+  ftp: boolean;
+  /** FTP user this BoxTeam can sign in with by itself (desktop, same FTP). */
+  own_ftp_user: string | null;
+}
+
+/** The account as the request server has it now. */
+export interface PeticionesProfile {
+  username: string;
+  role: string;
+  /** null: a server from before Telegram links doesn't say. */
+  telegram_linked: boolean | null;
+  /** Asking and voting need Telegram linked first. */
+  telegram_required: boolean;
+  pending_approval: boolean;
+  signed_in_with: "ftp" | "password" | null;
+}
+
+export interface TelegramLink {
+  bot: string;
+  code: string;
+  /** What to send the bot by hand. */
+  command: string;
+  link: string;
+  /** Seconds. */
+  expires_in: number;
+}
+
+/** The caller's link to the request server (Settings → Cuenta BoxTeam). */
 export interface PeticionesStatus {
   /** "" = no server set up. */
   server_url: string;

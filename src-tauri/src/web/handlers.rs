@@ -1962,6 +1962,31 @@ pub async fn connect_peticiones_handler(
     }
 }
 
+/// GET /peticiones/login — how the caller can sign in. Never with the stored
+/// FTP: its password is redacted on the web, so people type their own.
+pub async fn peticiones_login_options_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::peticiones::LoginOptions>> {
+    crate::peticiones::login_options(&state.db, false).await.map(Json).map_err(pet_error)
+}
+
+/// GET /peticiones/profile — the caller's account as the server has it now.
+pub async fn peticiones_profile_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::peticiones::Profile>> {
+    crate::peticiones::profile(&state.db, user.id).await.map(Json).map_err(pet_error)
+}
+
+/// POST /peticiones/telegram — a one-time code to link the caller's Telegram.
+pub async fn peticiones_telegram_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::peticiones::TelegramLink>> {
+    crate::peticiones::telegram_link(&state.db, user.id).await.map(Json).map_err(pet_error)
+}
+
 /// DELETE /peticiones/account — ends the session there and forgets it here.
 pub async fn disconnect_peticiones_handler(
     AuthUser(user): AuthUser,

@@ -1,11 +1,15 @@
-import { useState } from "react";
-import { Activity, LogIn, LogOut } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Activity, LogIn, LogOut, Send, ShieldCheck } from "lucide-react";
 import Button from "../../components/ui/Button";
 import StatusBadge from "../../components/ui/StatusBadge";
 import { formInputStandard } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
-import { errorMessage, isStaffRole } from "./types";
+import { call } from "../../lib/transport";
+import AccountNotice from "./AccountNotice";
+import { openTelegramLink } from "./telegramPrompt";
+import { errorMessage, isStaffRole, type PeticionesLoginOptions } from "./types";
 import { usePeticionesAccount } from "./usePeticionesAccount";
+import { usePeticionesProfile } from "./usePeticionesProfile";
 
 interface PeticionesSettingsProps {
   language: AppLanguage;
@@ -20,7 +24,7 @@ interface PeticionesSettingsProps {
   canTest: boolean;
 }
 
-/** Settings → Peticiones: the shared server URL and the caller's own account. */
+/** Settings → Cuenta BoxTeam: the shared server URL and the caller's own account. */
 export default function PeticionesSettings({
   language,
   url,
@@ -37,6 +41,27 @@ export default function PeticionesSettings({
     state: "idle",
     text: "",
   });
+
+  const connected = Boolean(account.status?.connected);
+  const profile = usePeticionesProfile(connected);
+  const [options, setOptions] = useState<PeticionesLoginOptions | null>(null);
+  /** "Soy admin": shows the form next to the FTP button. */
+  const [byHand, setByHand] = useState(false);
+
+  useEffect(() => {
+    setByHand(false);
+    if (!savedUrl || connected) return;
+    let alive = true;
+    setOptions(null);
+    call<PeticionesLoginOptions>("get_peticiones_login_options")
+      .catch(() => ({ ftp: false, own_ftp_user: null }))
+      .then((o) => {
+        if (alive) setOptions(o);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [savedUrl, connected]);
 
   const unsaved = url.trim() !== savedUrl.trim();
   const status = account.status;
@@ -56,6 +81,18 @@ export default function PeticionesSettings({
       setPassword("");
     }
   };
+
+  const loginHint = !options
+    ? ""
+    : options.own_ftp_user
+      ? es ? "Usa la cuenta que te dio el owner." : "Use the account the owner gave you."
+      : options.ftp
+        ? es
+          ? "Usa tu usuario y tu contraseña del FTP o, si eres admin, los de tu cuenta."
+          : "Use your FTP user and password or, if you're an admin, your account's."
+        : es
+          ? "¿No tienes cuenta? Escribe /peticiones por privado al bot de Telegram."
+          : "No account? Send /peticiones to the Telegram bot in a private chat.";
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
@@ -114,8 +151,12 @@ export default function PeticionesSettings({
             </div>
             <div style={sub}>
               {es
-                ? "Tu usuario de peticiones (el que te dio el bot de Telegram). Cada persona usa el suyo."
-                : "Your request account (the one the Telegram bot gave you). Everyone uses their own."}
+                ? options?.ftp
+                  ? "Entras con tu usuario del FTP. Los admins usan su propia cuenta."
+                  : "Con ella pides títulos y votas. Cada persona usa la suya."
+                : options?.ftp
+                  ? "You sign in with your FTP user. Admins use their own account."
+                  : "It lets you ask for titles and vote. Everyone uses their own."}
             </div>
           </div>
           {status?.connected && (
@@ -130,6 +171,7 @@ export default function PeticionesSettings({
             {es ? "Primero guarda la dirección del servidor." : "Save the server address first."}
           </span>
         ) : status?.connected ? (
+          <div style={{ display: "grid", gap: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <span style={{ fontSize: 13.5, color: "var(--color-text)", overflowWrap: "anywhere" }}>
               {es ? "Entras como " : "Signed in as "}
@@ -145,6 +187,55 @@ export default function PeticionesSettings({
             <Button variant="ghost" icon={LogOut} disabled={account.busy} onClick={() => void account.disconnect()}>
               {es ? "Desconectar" : "Disconnect"}
             </Button>
+          </div>
+          <AccountNotice language={language} profile={profile} />
+          {profile?.telegram_linked != null && !profile.telegram_required && !profile.pending_approval && (
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 13.5, color: "var(--color-text)" }}>Telegram</span>
+              {profile.telegram_linked ? (
+                <StatusBadge tone="success">{es ? "Vinculado" : "Linked"}</StatusBadge>
+              ) : (
+                <>
+                  <StatusBadge>{es ? "Sin vincular" : "Not linked"}</StatusBadge>
+                  <div style={{ flex: 1 }} />
+                  <Button size="sm" icon={Send} onClick={openTelegramLink}>
+                    {es ? "Vincular" : "Link"}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+          </div>
+        ) : !options ? (
+          <span style={sub}>{es ? "Comprobando el servidor…" : "Checking the server…"}</span>
+        ) : options.own_ftp_user && !byHand ? (
+          <div style={{ display: "grid", gap: 10 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <Button
+                variant="primary"
+                icon={LogIn}
+                disabled={account.busy || unsaved}
+                onClick={() => void account.connectFtp()}
+              >
+                {account.busy ? (es ? "Entrando…" : "Signing in…") : es ? "Entrar con mi FTP" : "Sign in with my FTP"}
+              </Button>
+              <Button variant="ghost" icon={ShieldCheck} disabled={account.busy} onClick={() => setByHand(true)}>
+                {es ? "Soy admin" : "I'm an admin"}
+              </Button>
+            </div>
+            <span style={sub}>
+              {unsaved ? (
+                es ? "Has cambiado la dirección: guarda los ajustes antes de entrar." : "You changed the address: save Settings before signing in."
+              ) : (
+                <>
+                  {es ? "Entrarás como " : "You'll sign in as "}
+                  <strong style={{ color: "var(--color-text)" }}>{options.own_ftp_user}</strong>
+                  {es
+                    ? ", con el usuario y la contraseña que ya usa BoxTeam para el FTP."
+                    : ", with the user and password BoxTeam already uses for the FTP."}
+                </>
+              )}
+            </span>
           </div>
         ) : (
           <form
@@ -190,16 +281,21 @@ export default function PeticionesSettings({
                     ? "Has cambiado la dirección: guarda los ajustes antes de conectar."
                     : "You changed the address: save Settings before connecting."
                   : es
-                    ? "BoxTeam guarda la sesión, no tu contraseña."
-                    : "BoxTeam keeps the session, not your password."}
+                    ? `${loginHint} BoxTeam guarda la sesión, no tu contraseña.`
+                    : `${loginHint} BoxTeam keeps the session, not your password.`}
               </span>
+              {options.own_ftp_user && (
+                <Button variant="ghost" disabled={account.busy} onClick={() => setByHand(false)}>
+                  {es ? "Volver" : "Back"}
+                </Button>
+              )}
               <Button
                 type="submit"
                 variant="primary"
                 icon={LogIn}
                 disabled={account.busy || unsaved || !username.trim() || !password}
               >
-                {account.busy ? (es ? "Conectando…" : "Connecting…") : es ? "Conectar" : "Connect"}
+                {account.busy ? (es ? "Entrando…" : "Connecting…") : es ? "Entrar" : "Sign in"}
               </Button>
             </div>
           </form>

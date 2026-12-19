@@ -20,6 +20,9 @@ import {
 import PeticionAskModal from "./PeticionAskModal";
 import { usePeticiones } from "./usePeticiones";
 import { usePeticionesAccount } from "./usePeticionesAccount";
+import { usePeticionesProfile } from "./usePeticionesProfile";
+import AccountNotice from "./AccountNotice";
+import { useWhenLinked } from "./useWhenLinked";
 import { usePeticionAutodl } from "./autodl";
 import PeticionAutodlDialog from "./PeticionAutodlDialog";
 import PeticionCard from "./PeticionCard";
@@ -56,7 +59,7 @@ function savedSort(): PeticionesSort {
 
 interface PeticionesTabProps {
   language: AppLanguage;
-  /** Opens Settings on the Peticiones section. */
+  /** Opens Settings on the Cuenta BoxTeam section. */
   onOpenSettings: () => void;
 }
 
@@ -66,6 +69,8 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const account = usePeticionesAccount();
   const connected = Boolean(account.status?.connected);
   const staff = connected && isStaffRole(account.status?.role);
+  const profile = usePeticionesProfile(connected);
+  const whenLinked = useWhenLinked(profile, es);
   const [filter, setFilter] = useState<PeticionesFilter>("open");
   const [sort, setSortState] = useState<PeticionesSort>(savedSort);
   const setSort = (s: PeticionesSort) => {
@@ -141,15 +146,15 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
       <div style={{ height: "100%", overflowY: "auto" }}>
         <TransferEmpty
           icon={Inbox}
-          title={noServer ? (es ? "Peticiones sin configurar" : "Requests not set up") : es ? "Conecta tu cuenta" : "Connect your account"}
+          title={noServer ? (es ? "Peticiones sin configurar" : "Requests not set up") : es ? "Entra con tu Cuenta BoxTeam" : "Sign in with your BoxTeam account"}
           body={
             noServer
               ? es
                 ? "Añade la dirección del servidor de peticiones en Ajustes para ver lo que pide el grupo, pedir títulos y votar."
                 : "Add the request server's address in Settings to see what the group asks for, request titles and vote."
               : es
-                ? "Entra con tu usuario de peticiones en Ajustes. Si no tienes, pídeselo al bot de Telegram con /peticiones."
-                : "Sign in with your request account in Settings. No account? Ask the Telegram bot with /peticiones."
+                ? "Entra en Ajustes para ver lo que pide el grupo, pedir títulos y votar."
+                : "Sign in from Settings to see what the group asks for, request titles and vote."
           }
           action={
             <Button variant="primary" icon={SettingsIcon} onClick={onOpenSettings}>
@@ -271,13 +276,14 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
               aria-label={es ? "Actualizar" : "Refresh"}
               title={es ? "Actualizar" : "Refresh"}
             />
-            <Button size="sm" variant="primary" icon={Plus} onClick={() => setAsking(true)} style={isMobile ? { marginLeft: "auto" } : undefined}>
+            <Button size="sm" variant="primary" icon={Plus} onClick={() => whenLinked(() => setAsking(true))} style={isMobile ? { marginLeft: "auto" } : undefined}>
               {es ? "Pedir" : "Request"}
             </Button>
           </>
         }
       />
       <TransferBody>
+        <AccountNotice language={language} profile={profile} />
         {pet.error && (
           <div
             role="alert"
@@ -298,7 +304,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
             title={es ? "Nada coincide con el filtro" : "Nothing matches the filter"}
             body={es ? "Prueba con otro título o pídelo tú." : "Try another title or request it yourself."}
             action={
-              <Button variant="primary" icon={Plus} onClick={() => setAsking(true)}>
+              <Button variant="primary" icon={Plus} onClick={() => whenLinked(() => setAsking(true))}>
                 {es ? "Pedir un título" : "Request a title"}
               </Button>
             }
@@ -317,7 +323,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
                 : "Ask for a movie or a season and the group can vote for it."
             }
             action={
-              <Button variant="primary" icon={Plus} onClick={() => setAsking(true)}>
+              <Button variant="primary" icon={Plus} onClick={() => whenLinked(() => setAsking(true))}>
                 {es ? "Pedir un título" : "Request a title"}
               </Button>
             }
@@ -341,7 +347,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
                 autodl={autodl.marks.has(r.id)}
                 autodlBusy={autodl.busyId === r.id}
                 onAutodl={() => setAutodlFor(r)}
-                onVote={() => (r.voted_by_me ? void pet.unvote(r) : setVotingId(r.id))}
+                onVote={() => (r.voted_by_me ? void pet.unvote(r) : whenLinked(() => setVotingId(r.id)))}
                 onOpen={() => {
                   // The details show errors too: not one from before.
                   pet.clearError();

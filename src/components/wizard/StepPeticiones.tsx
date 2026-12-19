@@ -17,7 +17,7 @@ import {
   wizardSubtext,
 } from "./wizardUi";
 
-/** Telegram bot that hands out request accounts (`/peticiones` in a DM). */
+/** Telegram bot that hands out accounts (`/peticiones` in a DM). */
 export const PETICIONES_BOT = "@BoxTeamAppBot";
 const PETICIONES_BOT_URL = "https://t.me/BoxTeamAppBot";
 
@@ -36,6 +36,7 @@ export interface PeticionesChoice {
 export default function StepPeticiones({
   language,
   defaults,
+  ftp,
   onNext,
   onBack,
   nextLabel,
@@ -44,6 +45,8 @@ export default function StepPeticiones({
 }: {
   language: AppLanguage;
   defaults: PeticionesChoice;
+  /** Desktop: the FTP from the first step, to sign in with it. */
+  ftp?: { ftp_host: string; ftp_port: number; ftp_user: string; ftp_pass: string };
   onNext: (choice: PeticionesChoice) => void;
   onBack?: () => void;
   /** Footer label once connected (default "Siguiente"). */
@@ -61,18 +64,31 @@ export default function StepPeticiones({
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
 
-  const canCheck = !!url.trim() && !!username.trim() && !!password && !checking;
+  const [byHand, setByHand] = useState(false);
+  const ownFtp = ftp?.ftp_host && ftp.ftp_user && ftp.ftp_pass ? ftp : null;
+  const withFtp = Boolean(ownFtp) && !byHand;
+
+  const canCheck = withFtp ? !!url.trim() && !checking : !!url.trim() && !!username.trim() && !!password && !checking;
 
   const check = async () => {
     if (!canCheck) return;
     setChecking(true);
     setError("");
     try {
-      const status = await call<PeticionesStatus>("connect_peticiones", {
-        url: url.trim(),
-        username: username.trim(),
-        password,
-      });
+      const status =
+        withFtp && ownFtp
+          ? await call<PeticionesStatus>("connect_peticiones_ftp", {
+              url: url.trim(),
+              host: ownFtp.ftp_host,
+              port: ownFtp.ftp_port,
+              username: ownFtp.ftp_user,
+              password: ownFtp.ftp_pass,
+            })
+          : await call<PeticionesStatus>("connect_peticiones", {
+              url: url.trim(),
+              username: username.trim(),
+              password,
+            });
       setPassword("");
       setUrl(status.server_url);
       setLinked({
@@ -81,6 +97,8 @@ export default function StepPeticiones({
       });
     } catch (e) {
       setError(errorMessage(e));
+      // The FTP didn't work here (older server, another FTP): offer the form.
+      if (withFtp) setByHand(true);
     } finally {
       setChecking(false);
     }
@@ -143,6 +161,7 @@ export default function StepPeticiones({
                 spellCheck={false}
               />
             </div>
+            {!withFtp && (
             <div
               style={{
                 display: "grid",
@@ -184,7 +203,8 @@ export default function StepPeticiones({
                 />
               </div>
             </div>
-            <div>
+            )}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button
                 type="submit"
                 style={wizardGhostBtn(!canCheck)}
@@ -197,9 +217,25 @@ export default function StepPeticiones({
                 />
                 {checking
                   ? t(language, "wizard.peticionesConnecting")
-                  : t(language, "wizard.peticionesConnect")}
+                  : withFtp && ownFtp
+                    ? t(language, "wizard.peticionesFtp").replace("{user}", ownFtp.ftp_user)
+                    : t(language, "wizard.peticionesConnect")}
               </button>
+              {ownFtp && (
+                <button
+                  type="button"
+                  style={wizardGhostBtn(checking)}
+                  disabled={checking}
+                  onClick={() => {
+                    setByHand(!byHand);
+                    setError("");
+                  }}
+                >
+                  {t(language, byHand ? "wizard.peticionesBack" : "wizard.peticionesAdmin")}
+                </button>
+              )}
             </div>
+            {withFtp && <span style={wizardSubtext}>{t(language, "wizard.peticionesFtpHelp")}</span>}
             <span style={wizardSubtext}>
               {howTo[0]}
               <button

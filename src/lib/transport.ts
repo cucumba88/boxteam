@@ -209,7 +209,7 @@ export const WEB_ROUTES: Record<
     { notify_new_content: a.notifyNewContent, notify_downloads: a.notifyDownloads },
   ],
   revoke_telegram_sub: ["DELETE", "/notifications/subscription"],
-  // Request server (Settings → Peticiones, Peticiones tab)
+  // Request server (Settings → Cuenta BoxTeam, Peticiones tab)
   test_peticiones_server: (a) => ["POST", "/peticiones/test", { url: a.url }],
   get_peticiones_status: ["GET", "/peticiones/account"],
   connect_peticiones: (a) => [
@@ -217,6 +217,9 @@ export const WEB_ROUTES: Record<
     "/peticiones/account",
     { username: a.username, password: a.password, url: a.url },
   ],
+  get_peticiones_login_options: ["GET", "/peticiones/login"],
+  get_peticiones_profile: ["GET", "/peticiones/profile"],
+  link_peticiones_telegram: ["POST", "/peticiones/telegram"],
   disconnect_peticiones: ["DELETE", "/peticiones/account"],
   list_peticiones: (a) => [
     "GET",

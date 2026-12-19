@@ -93,6 +93,7 @@ import type {
 } from "../features/watchlist/types";
 import UploadsTab from "../features/uploads/UploadsTab";
 import PeticionesTab from "../features/peticiones/PeticionesTab";
+import TelegramLinkPrompt from "../features/peticiones/TelegramLinkPrompt";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
 import { usePeticionesAccount } from "../features/peticiones/usePeticionesAccount";
 import { usePeticionesOpenCount } from "../features/peticiones/usePeticionesOpenCount";
@@ -4219,6 +4220,7 @@ export default function Library({
           </div>,
           document.body,
         )}
+      <TelegramLinkPrompt language={language} connected={Boolean(peticionesAccount.status?.connected)} />
     </AppShell>
   );
 }
