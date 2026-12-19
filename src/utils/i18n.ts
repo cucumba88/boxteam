@@ -19,6 +19,22 @@ const messages = {
   "accounts.filter": { es: "Cuenta", en: "Account" },
   "accounts.all": { es: "Todas", en: "All" },
   "accounts.add": { es: "Añadir cuenta", en: "Add account" },
+  "accounts.addAnother": { es: "Añadir otra cuenta", en: "Add another account" },
+  "accounts.optional": { es: "opcional", en: "optional" },
+  "accounts.moreTitle": { es: "Más cuentas FTP", en: "More FTP accounts" },
+  "accounts.moreHint": {
+    es: "Si tienes más servidores, añádelos y verás todo en la misma biblioteca. También puedes hacerlo después en Ajustes.",
+    en: "If you have more servers, add them and see everything in one library. You can also do it later in Settings.",
+  },
+  "accounts.moreLocked": {
+    es: "Cuando la primera conecte podrás añadir las demás, ahora o después en Ajustes.",
+    en: "Once the first one connects you can add the rest, now or later in Settings.",
+  },
+  "accounts.nameTaken": { es: "Ya hay una cuenta con ese nombre.", en: "There is already an account with that name." },
+  "accounts.serverTaken": {
+    es: "Ya tienes una cuenta con ese servidor, usuario y carpeta.",
+    en: "You already have an account with that server, user and folder.",
+  },
   "accounts.edit": { es: "Editar cuenta", en: "Edit account" },
   "accounts.editNamed": { es: "Editar {name}", en: "Edit {name}" },
   "accounts.removeNamed": { es: "Quitar {name}", en: "Remove {name}" },
@@ -649,7 +665,7 @@ const messages = {
 
   "router.loading": { es: "Cargando…", en: "Loading…" },
 
-  "wizard.stepFtp": { es: "Servidor FTP", en: "FTP Server" },
+  "wizard.stepFtp": { es: "Cuentas FTP", en: "FTP accounts" },
   "wizard.stepTmdb": { es: "Metadatos (TMDB)", en: "Metadata (TMDB)" },
   "wizard.stepTmdbDesc": {
     es: "Valida tu API key de TMDB para traer carátulas, sinopsis y notas, y elige el idioma de la biblioteca.",

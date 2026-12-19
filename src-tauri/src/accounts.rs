@@ -28,7 +28,7 @@ fn yes() -> bool {
 }
 
 /// One account with its connection. For [`MAIN_ACCOUNT`] the connection
-/// fields mirror the app settings and saving them here has no effect.
+/// fields mirror the app settings, and saving them here updates those.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct FtpAccount {
     /// 0 = not saved yet.
@@ -115,8 +115,7 @@ impl FtpAccount {
         self.host == host && self.port == port && self.user == user
     }
 
-    /// Trims and checks what came from a form. The main account only has its
-    /// name, colour and switches here.
+    /// Trims and checks what came from a form.
     pub fn validated(mut self) -> Result<Self, String> {
         self.name = self.name.trim().to_string();
         if self.name.is_empty() {

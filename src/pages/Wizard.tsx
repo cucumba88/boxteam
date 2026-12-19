@@ -11,6 +11,7 @@ import StepPeticiones from "../components/wizard/StepPeticiones";
 import StepConfirm, {
   type ConfirmEditTarget,
 } from "../components/wizard/StepConfirm";
+import type { FtpAccount } from "../features/accounts/types";
 import type { WizardConfig } from "../components/wizard/types";
 import { isTauri } from "../lib/transport";
 import { t } from "../utils/i18n";
@@ -227,6 +228,8 @@ export default function Wizard({
     updater_pubkey: "",
     peticiones_url: "",
   });
+  /** FTP accounts besides the first one, saved at the end. */
+  const [extraAccounts, setExtraAccounts] = useState<FtpAccount[]>([]);
   /** Account linked in the Peticiones step ("" = skipped). */
   const [peticionesUser, setPeticionesUser] = useState("");
 
@@ -646,6 +649,8 @@ export default function Wizard({
                 {currentStep.id === "ftp" && (
                   <StepFTP
                     defaults={config}
+                    extraAccounts={extraAccounts}
+                    onExtraAccounts={setExtraAccounts}
                     language={language}
                     onNext={next}
                     onBack={back}
@@ -692,6 +697,7 @@ export default function Wizard({
                 {currentStep.id === "confirm" && (
                   <StepConfirm
                     config={config}
+                    extraAccounts={extraAccounts}
                     peticionesUser={peticionesUser}
                     language={language}
                     onComplete={onComplete}

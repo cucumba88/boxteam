@@ -4,6 +4,7 @@ import { FolderSearch, Save } from "lucide-react";
 import FtpPermissionsPanel from "../../components/FtpPermissionsPanel";
 import FtpTlsFields from "../../components/FtpTlsFields";
 import Toggle from "../../components/Toggle";
+import { friendlyFtpError } from "../../components/wizard/wizardUi";
 import Button from "../../components/ui/Button";
 import { formInputStandard, formSelectStandard } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
@@ -11,7 +12,7 @@ import type { FolderTypeValue } from "../../utils/folderTypes";
 import { t } from "../../utils/i18n";
 import { readFolderTypes, withInferredTypes } from "./folderTypes";
 import { ACCOUNT_COLORS, MAIN_ACCOUNT, type AccountColor, type FtpAccount } from "./types";
-import { listRootFolders } from "./useAccountsAdmin";
+import { FtpConnectError, listRootFolders } from "./useAccountsAdmin";
 
 const label: React.CSSProperties = {
   fontSize: 12,
@@ -54,14 +55,23 @@ function Field({ text, children }: { text: string; children: (id: string) => Rea
   );
 }
 
+function errorText(language: AppLanguage, e: unknown): string {
+  return e instanceof FtpConnectError
+    ? `${friendlyFtpError(language, e.message)} (${e.message})`
+    : String(e);
+}
+
 /** Add or edit one account: connection, folder types, uses and permissions. */
 export default function AccountEditor({
   account,
+  draft = false,
   language,
   onSave,
   onClose,
 }: {
   account: FtpAccount;
+  /** In the setup wizard: not stored yet, and its uses wait for Settings. */
+  draft?: boolean;
   language: AppLanguage;
   onSave: (account: FtpAccount) => Promise<void>;
   onClose: () => void;
@@ -94,7 +104,7 @@ export default function AccountEditor({
       setDirs(found);
       setForm((f) => ({ ...f, folder_types: withInferredTypes(f.folder_types, found) }));
     } catch (e: unknown) {
-      setError(String(e));
+      setError(errorText(language, e));
     } finally {
       setBusy(null);
     }
@@ -109,6 +119,8 @@ export default function AccountEditor({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    // React events leave the portal: the wizard step is a form too.
+    event.stopPropagation();
     if (!ready || busy) return;
     setBusy("save");
     setError("");
@@ -116,7 +128,7 @@ export default function AccountEditor({
       await onSave(form);
       onClose();
     } catch (e: unknown) {
-      setError(String(e));
+      setError(errorText(language, e));
       setBusy(null);
     }
   };
@@ -145,7 +157,7 @@ export default function AccountEditor({
         }}
       >
         <h2 id={titleId} style={{ margin: 0, padding: "16px 20px", fontSize: 16, fontWeight: 700, color: "var(--color-text)", borderBottom: "1px solid var(--color-border)" }}>
-          {t(language, form.id === 0 ? "accounts.add" : "accounts.edit")}
+          {t(language, account.id === 0 && !account.name ? "accounts.add" : "accounts.edit")}
         </h2>
 
         <div style={{ flex: 1, overflowY: "auto", padding: "16px 20px", display: "grid", gap: 16, alignContent: "start" }}>
@@ -235,7 +247,7 @@ export default function AccountEditor({
             ))}
           </div>
 
-          {SWITCHES.map(([key, title, text]) => (
+          {!draft && SWITCHES.map(([key, title, text]) => (
             <div key={key} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
               <div style={{ display: "grid", gap: 2 }}>
                 <span style={{ fontSize: 13, fontWeight: 600, color: "var(--color-text)" }}>{t(language, title)}</span>

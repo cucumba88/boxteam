@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import AppIcon, { type IconName } from "../AppIcon";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { t } from "../../utils/i18n";
+import { saveDraftAccounts } from "../../features/accounts/draftAccounts";
+import type { FtpAccount } from "../../features/accounts/types";
 import type { WizardConfig } from "./types";
 import { WizardFooter, wizardSectionCard, wizardSubtext } from "./wizardUi";
 
@@ -37,7 +39,7 @@ function SummaryCard({
   children: React.ReactNode;
 }) {
   return (
-    <section style={{ ...wizardSectionCard, minWidth: 0, display: "grid", gap: 10 }}>
+    <section style={{ ...wizardSectionCard, minWidth: 0, display: "grid", gap: 10, alignContent: "start" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <div
           style={{
@@ -81,6 +83,7 @@ function SummaryCard({
 
 export default function StepConfirm({
   config,
+  extraAccounts,
   peticionesUser,
   language,
   onComplete,
@@ -88,6 +91,7 @@ export default function StepConfirm({
   onEdit,
 }: {
   config: WizardConfig;
+  extraAccounts: FtpAccount[];
   /** Account linked in the Peticiones step ("" = skipped). */
   peticionesUser: string;
   language: AppLanguage;
@@ -103,6 +107,7 @@ export default function StepConfirm({
     setErrorMsg("");
     try {
       await invoke("save_config", { config });
+      await saveDraftAccounts(extraAccounts);
       await invoke("set_max_concurrent", {
         max: config.max_concurrent_downloads ?? 2,
       });
@@ -132,6 +137,14 @@ export default function StepConfirm({
             {config.ftp_root || "/"}
             {config.ftp_tls ? " · FTPS" : ""}
           </div>
+          {extraAccounts.map((a) => (
+            <div key={a.name} style={{ marginTop: 6 }}>
+              <div style={valueStyle}>{a.name}</div>
+              <div style={{ ...wizardSubtext, overflowWrap: "anywhere" }}>
+                {a.user}@{a.host}
+              </div>
+            </div>
+          ))}
         </SummaryCard>
 
         <SummaryCard

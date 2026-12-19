@@ -3,7 +3,7 @@ import { call } from "../../lib/transport";
 import { FTP_CONFIG_SAVED_EVENT } from "../../components/FtpPermissionsPanel";
 import { ACCOUNT_REMOVED_EVENT, refreshFtpAccounts } from "./accountsStore";
 import { withInferredTypes } from "./folderTypes";
-import { MAIN_ACCOUNT, type FtpAccount } from "./types";
+import { ACCOUNT_COLORS, MAIN_ACCOUNT, type AccountColor, type FtpAccount } from "./types";
 
 const CONNECTION = ["host", "port", "user", "pass", "root", "tls", "tls_accept_invalid_certs"] as const;
 
@@ -29,6 +29,9 @@ export function emptyAccount(color: FtpAccount["color"]): FtpAccount {
   };
 }
 
+/** The server refused or didn't answer, as opposed to a bad form. */
+export class FtpConnectError extends Error {}
+
 /** The folders in the account's root; also proves that the login works. */
 export function listRootFolders(a: FtpAccount): Promise<string[]> {
   return call<string[]>("ftp_list_root_dirs_preview", {
@@ -39,7 +42,22 @@ export function listRootFolders(a: FtpAccount): Promise<string[]> {
     root: a.root.trim() || "/",
     tls: a.tls,
     tlsAcceptInvalidCerts: a.tls_accept_invalid_certs,
+  }).catch((e: unknown) => {
+    throw new FtpConnectError(e instanceof Error ? e.message : String(e));
   });
+}
+
+/** Connects before saving, so a wrong password shows in the form, and fills in
+ *  the folders whose name says what they hold. */
+export async function connectAccount(a: FtpAccount): Promise<FtpAccount> {
+  const dirs = await listRootFolders(a);
+  return { ...a, folder_types: withInferredTypes(a.folder_types, dirs) };
+}
+
+/** A colour no other account uses, while there is one left. */
+export function nextColor(used: string[]): AccountColor {
+  const colors = Object.keys(ACCOUNT_COLORS) as AccountColor[];
+  return colors.find((c) => !used.includes(c)) ?? "teal";
 }
 
 /** Settings → FTP accounts: list, save and remove (admins only on the web).
@@ -68,11 +86,7 @@ export function useAccountsAdmin(onMainSaved: () => Promise<void>) {
     let next = account;
     const reconnect =
       !previous || CONNECTION.some((key) => previous[key] !== account[key]);
-    if (reconnect) {
-      // Connect before saving: a wrong password shows here, in the form.
-      const dirs = await listRootFolders(account);
-      next = { ...account, folder_types: withInferredTypes(account.folder_types, dirs) };
-    }
+    if (reconnect) next = await connectAccount(account);
     await call<number>("save_ftp_account", { account: next });
     if (account.id === MAIN_ACCOUNT) await onMainSaved();
     // Reloads this list and the shared one, and tries uploads again.

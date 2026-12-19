@@ -1,20 +1,13 @@
 import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import Button from "../../components/ui/Button";
-import IconButton from "../../components/ui/IconButton";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { t } from "../../utils/i18n";
 import AccountEditor from "./AccountEditor";
-import { AccountDot } from "./AccountTag";
-import { ACCOUNT_COLORS, MAIN_ACCOUNT, type AccountColor, type FtpAccount } from "./types";
-import { emptyAccount, useAccountsAdmin } from "./useAccountsAdmin";
-
-const muted: React.CSSProperties = {
-  fontSize: 12,
-  lineHeight: 1.5,
-  color: "var(--color-text-muted)",
-};
+import AccountRow, { accountMuted } from "./AccountRow";
+import { MAIN_ACCOUNT, type FtpAccount } from "./types";
+import { emptyAccount, nextColor, useAccountsAdmin } from "./useAccountsAdmin";
 
 function Flag({ children }: { children: React.ReactNode }) {
   return (
@@ -47,11 +40,8 @@ export default function AccountsSettings({
   const [busy, setBusy] = useState(false);
   const [removeError, setRemoveError] = useState("");
 
-  const addAccount = () => {
-    const used = new Set(accounts?.map((a) => a.color));
-    const colors = Object.keys(ACCOUNT_COLORS) as AccountColor[];
-    setEditing(emptyAccount(colors.find((c) => !used.has(c)) ?? "teal"));
-  };
+  const addAccount = () =>
+    setEditing(emptyAccount(nextColor(accounts?.map((a) => a.color) ?? [])));
 
   const confirmRemove = async () => {
     if (!removing) return;
@@ -83,56 +73,28 @@ export default function AccountsSettings({
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
-      {error && <div role="alert" style={{ ...muted, color: "var(--color-danger)" }}>{error}</div>}
+      {error && <div role="alert" style={{ ...accountMuted, color: "var(--color-danger)" }}>{error}</div>}
       {accounts?.map((a) => (
-        <div
+        <AccountRow
           key={a.id}
-          data-ftp-account={a.id}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            padding: "0.8rem 0.9rem",
-            borderRadius: "var(--radius)",
-            border: "1px solid color-mix(in srgb, var(--color-border) 70%, transparent)",
-            background: "color-mix(in srgb, var(--color-surface-2) 70%, transparent)",
-          }}
-        >
-          <AccountDot color={a.color} size={12} />
-          <div style={{ flex: 1, minWidth: 0, display: "grid", gap: 3 }}>
-            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
-              <span style={{ fontSize: 14, fontWeight: 700, color: "var(--color-text)", overflowWrap: "anywhere" }}>
-                {a.name}
-              </span>
-              {a.is_default && accounts.length > 1 && <Flag>{t(language, "accounts.defaultFlag")}</Flag>}
-            </div>
-            <div style={{ ...muted, overflowWrap: "anywhere" }}>
-              {a.host ? `${a.user}@${a.host}${a.root && a.root !== "/" ? ` · ${a.root}` : ""}` : t(language, "accounts.noServer")}
-            </div>
-            <div style={{ ...muted, color: a.last_error ? "var(--color-danger)" : muted.color, overflowWrap: "anywhere" }}>
+          account={a}
+          language={language}
+          badge={a.is_default && accounts.length > 1 && <Flag>{t(language, "accounts.defaultFlag")}</Flag>}
+          status={
+            <div style={{ ...accountMuted, color: a.last_error ? "var(--color-danger)" : accountMuted.color, overflowWrap: "anywhere" }}>
               {a.last_error ? t(language, "accounts.lastError", { error: a.last_error }) : indexedAt(a)}
             </div>
-          </div>
-          <IconButton
-            icon={Pencil}
-            size="sm"
-            variant="ghost"
-            label={t(language, "accounts.editNamed", { name: a.name })}
-            onClick={() => setEditing(a)}
-          />
-          {a.id !== MAIN_ACCOUNT && (
-            <IconButton
-              icon={Trash2}
-              size="sm"
-              variant="ghost"
-              label={t(language, "accounts.removeNamed", { name: a.name })}
-              onClick={() => {
-                setRemoveError("");
-                setRemoving(a);
-              }}
-            />
-          )}
-        </div>
+          }
+          onEdit={() => setEditing(a)}
+          onRemove={
+            a.id === MAIN_ACCOUNT
+              ? undefined
+              : () => {
+                  setRemoveError("");
+                  setRemoving(a);
+                }
+          }
+        />
       ))}
 
       <div>
