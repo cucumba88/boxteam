@@ -323,6 +323,8 @@ function parseLanguagesFromPath(name: string): string[] {
 }
 
 interface AnalysisRowProps {
+  /** FTP account the file goes to. */
+  accountId: number;
   result: AnalysisResult;
   suggestion: UploadSuggestion | null;
   isDirectory: boolean;
@@ -366,6 +368,7 @@ export default function AnalysisRow({
   onEpisodePlanChange,
   onFolderRenameChange,
   onSeasonFinaleChange,
+  accountId,
 }: AnalysisRowProps) {
   const { path, filename, info, error } = result;
 
@@ -702,6 +705,7 @@ export default function AnalysisRow({
         year: year ? Number(year) : null,
         season,
         tmdbId: tmdbSelected?.id ?? null,
+        accountId,
       })
         .then((name) => {
           if (!cancelled) setExistingFolder(name ? { parent, name } : null);
@@ -1967,6 +1971,7 @@ export default function AnalysisRow({
 
               {showBrowser && (
                 <FtpDirPicker
+                  accountId={accountId}
                   initialPath={(() => {
                     // For TV: open at the category subfolder level (e.g. Temporadas en emision)
                     // so the user can pick the correct base folder.

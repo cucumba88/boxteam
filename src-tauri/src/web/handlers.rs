@@ -746,9 +746,10 @@ pub async fn queue_download(
     State(state): State<AppState>,
     Json(body): Json<QueueDownloadRequest>,
 ) -> ApiResult<Json<u64>> {
-    let config = state.db.load_config().map_err(ApiError::from)?;
-    let media_type = state.db.get_media_type_by_path(&body.ftp_path).ok().flatten();
-    let tmdb_genres = state.db.get_tmdb_genres_by_path(&body.ftp_path).ok().flatten();
+    let account_id = body.account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    let config = state.db.load_config_for(account_id).map_err(ApiError::from)?;
+    let media_type = state.db.get_media_type_by_path(account_id, &body.ftp_path).ok().flatten();
+    let tmdb_genres = state.db.get_tmdb_genres_by_path(account_id, &body.ftp_path).ok().flatten();
     let local_path = crate::commands::compute_local_path(
         &config, &body.ftp_path, &body.filename, media_type.as_deref(), tmdb_genres.as_deref(),
     ).map_err(ApiError::from)?;
@@ -756,13 +757,13 @@ pub async fn queue_download(
     // Deduplicate (also another FTP file that saves to the same local file)
     let local_str = local_path.to_string_lossy().to_string();
     let window = state.app_handle.get_webview_window("main");
-    let paused = state.queue.lock().unwrap().find_paused_for(&body.ftp_path, &local_str);
+    let paused = state.queue.lock().unwrap().find_paused_for(account_id, &body.ftp_path, &local_str);
     if let Some(id) = paused {
         return crate::commands::restart_download_item(&state.db, &state.queue, window, id)
             .map(Json)
             .map_err(ApiError::from);
     }
-    let existing = state.queue.lock().unwrap().find_active_for(&body.ftp_path, &local_str);
+    let existing = state.queue.lock().unwrap().find_active_for(account_id, &body.ftp_path, &local_str);
     if let Some(id) = existing { return Ok(Json(id)); }
 
     if let Some(parent) = local_path.parent() {
@@ -771,7 +772,7 @@ pub async fn queue_download(
 
     let (id, semaphore, cancel_flag) = {
         let mut queue = state.queue.lock().unwrap();
-        let added = queue.add(body.ftp_path.clone(), body.filename.clone(),
+        let added = queue.add(account_id, body.ftp_path.clone(), body.filename.clone(),
             local_path.to_string_lossy().to_string(), body.media_title.clone());
         queue.set_requested_by(added.0, user.id);
         queue.set_replace_existing(added.0, body.replace_existing);
@@ -1142,9 +1143,12 @@ pub async fn has_config_handler(State(state): State<AppState>) -> Json<Value> {
 /// probe at its own server and receive the real FTP password in PASS.
 fn ftp_probe_endpoint(state: &AppState, body: TestFtpRequest) -> ApiResult<crate::ftp::FtpEndpoint> {
     let pass = if body.pass == redact::REDACTED {
-        match state.db.load_config() {
-            Ok(c) if c.ftp_host == body.host && c.ftp_port == body.port && c.ftp_user == body.user => c.ftp_pass,
-            _ => return Err(ApiError::from("Vuelve a escribir la contraseña FTP para probar un servidor distinto".to_string())),
+        // The stored password only ever goes to the server it belongs to.
+        let stored = state.db.ftp_accounts().unwrap_or_default().into_iter()
+            .find(|a| a.same_endpoint(&body.host, body.port, &body.user));
+        match stored {
+            Some(a) => a.pass,
+            None => return Err(ApiError::from("Vuelve a escribir la contraseña FTP para probar un servidor distinto".to_string())),
         }
     } else {
         body.pass
@@ -1270,13 +1274,73 @@ pub async fn telegram_test_sample_handler(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+// ── FTP accounts ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Deserialize)]
+pub struct FtpAccountQuery {
+    #[serde(default)]
+    account_id: Option<i64>,
+}
+
+/// Names and colours for the library filter: any signed-in user.
+pub async fn ftp_account_names_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::accounts::FtpAccountSummary>>> {
+    crate::accounts::summaries(&state.db).map(Json).map_err(ApiError::from)
+}
+
+/// Accounts with their connection, for Settings. Admin-only, and even then
+/// the passwords stay on the server.
+pub async fn ftp_accounts_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::accounts::FtpAccount>>> {
+    let mut accounts = state.db.ftp_accounts().map_err(ApiError::from)?;
+    for a in &mut accounts {
+        a.pass = redact::mask(&a.pass);
+    }
+    Ok(Json(accounts))
+}
+
+pub async fn save_ftp_account_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Json(mut account): Json<crate::accounts::FtpAccount>,
+) -> ApiResult<Json<i64>> {
+    let stored = state.db.ftp_accounts().map_err(ApiError::from)?
+        .into_iter().find(|a| a.id == account.id);
+    account.host = account.host.trim().to_string();
+    let same = stored.as_ref()
+        .is_some_and(|a| a.same_endpoint(&account.host, account.port, &account.user));
+    if stored.is_none() && account.pass == redact::REDACTED {
+        return Err(ApiError::bad_request("Escribe la contraseña de la cuenta."));
+    }
+    let current = stored.map(|a| a.pass).unwrap_or_default();
+    account.pass = redact::preserve_for_endpoint(&account.pass, &current, same, "la contraseña FTP")
+        .map_err(ApiError::bad_request)?;
+    state.db.save_ftp_account(account).map(Json).map_err(ApiError::from)
+}
+
+pub async fn delete_ftp_account_handler(
+    AdminUser(_admin): AdminUser,
+    Path(id): Path<i64>,
+    State(state): State<AppState>,
+) -> ApiResult<Json<usize>> {
+    crate::accounts::remove(&state.db, &state.queue, &state.app_handle, id)
+        .map(Json)
+        .map_err(ApiError::from)
+}
+
 /// Settings → FTP permission report. Admin-only: the probe writes (and
 /// removes) a temporary folder and file on the FTP server.
 pub async fn ftp_permissions_handler(
     AdminUser(_admin): AdminUser,
     State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<FtpAccountQuery>,
 ) -> ApiResult<Json<crate::ftp::FtpPermissions>> {
-    let config = state.db.load_config().map_err(ApiError::from)?;
+    let account_id = query.account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    let config = state.db.load_config_for(account_id).map_err(ApiError::from)?;
     Ok(Json(
         crate::ftp::probe_permissions(&crate::ftp::FtpEndpoint::from_config(&config), &config.ftp_root).await,
     ))

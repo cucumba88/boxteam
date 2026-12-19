@@ -1,3 +1,4 @@
+import { accountOf, fileKey } from "../features/accounts/accountItems";
 import { useEffect, useRef, useState } from "react";
 import type { MediaItem } from "./useIndexing";
 import { call } from "../lib/transport";
@@ -18,42 +19,42 @@ export function useDownload() {
     setPendingPaths(next);
   };
 
-  const markPending = (ftpPath: string): boolean => {
-    if (pendingPathsRef.current.has(ftpPath)) {
+  const markPending = (file: string): boolean => {
+    if (pendingPathsRef.current.has(file)) {
       return false;
     }
 
     const next = new Set(pendingPathsRef.current);
-    next.add(ftpPath);
+    next.add(file);
     syncPendingPaths(next);
     return true;
   };
 
-  const clearPending = (ftpPath: string) => {
-    const timerId = pendingClearTimersRef.current[ftpPath];
+  const clearPending = (file: string) => {
+    const timerId = pendingClearTimersRef.current[file];
     if (timerId != null) {
       window.clearTimeout(timerId);
-      delete pendingClearTimersRef.current[ftpPath];
+      delete pendingClearTimersRef.current[file];
     }
 
-    if (!pendingPathsRef.current.has(ftpPath)) {
+    if (!pendingPathsRef.current.has(file)) {
       return;
     }
 
     const next = new Set(pendingPathsRef.current);
-    next.delete(ftpPath);
+    next.delete(file);
     syncPendingPaths(next);
   };
 
-  const schedulePendingClear = (ftpPath: string) => {
-    const existingTimerId = pendingClearTimersRef.current[ftpPath];
+  const schedulePendingClear = (file: string) => {
+    const existingTimerId = pendingClearTimersRef.current[file];
     if (existingTimerId != null) {
       window.clearTimeout(existingTimerId);
     }
 
-    pendingClearTimersRef.current[ftpPath] = window.setTimeout(() => {
-      delete pendingClearTimersRef.current[ftpPath];
-      clearPending(ftpPath);
+    pendingClearTimersRef.current[file] = window.setTimeout(() => {
+      delete pendingClearTimersRef.current[file];
+      clearPending(file);
     }, 750);
   };
 
@@ -69,7 +70,8 @@ export function useDownload() {
     item: MediaItem,
     options?: DownloadOptions,
   ): Promise<number> => {
-    if (!markPending(item.ftp_path)) {
+    const key = fileKey(item);
+    if (!markPending(key)) {
       return -1;
     }
 
@@ -77,18 +79,19 @@ export function useDownload() {
 
     try {
       const id = await call<number>("queue_download", {
+        accountId: accountOf(item),
         ftpPath: item.ftp_path,
         filename: item.filename,
         mediaTitle: item.tmdb_title ?? item.title ?? undefined,
         replaceExisting: options?.replace === true,
       });
-      schedulePendingClear(item.ftp_path);
+      schedulePendingClear(key);
       window.dispatchEvent(new CustomEvent<DownloadFeedbackDetail>("download:feedback", {
         detail: { kind: "success", title },
       }));
       return id;
     } catch (error) {
-      clearPending(item.ftp_path);
+      clearPending(key);
       window.dispatchEvent(new CustomEvent<DownloadFeedbackDetail>("download:feedback", {
         detail: { kind: "error", title },
       }));
@@ -98,6 +101,6 @@ export function useDownload() {
 
   return {
     startDownload,
-    isDownloadPending: (ftpPath: string) => pendingPaths.has(ftpPath),
+    isDownloadPending: (file: string) => pendingPaths.has(file),
   };
 }

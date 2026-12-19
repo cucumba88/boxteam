@@ -49,19 +49,41 @@ async fn with_timeout<T>(
     }
 }
 
-/// Bumped whenever the stored FTP connection settings change (host, port,
-/// user, password, root or TLS). A crawl remembers the value it started
-/// with and stops as soon as it differs, so a pass that is still talking to
-/// the old server can't hold the indexing lock or write its listing over
-/// the new server's library.
-static FTP_CONFIG_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Per account, bumped whenever its stored FTP connection changes (host,
+/// port, user, password, root or TLS) or the account is removed. A crawl
+/// remembers the value it started with and stops as soon as it differs, so a
+/// pass that is still talking to the old server can't hold the indexing lock
+/// or write its listing over the new server's library.
+static FTP_CONFIG_GENERATION: std::sync::Mutex<std::collections::BTreeMap<i64, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-pub fn ftp_config_generation() -> u64 {
-    FTP_CONFIG_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+pub fn ftp_config_generation(account_id: i64) -> u64 {
+    let map = FTP_CONFIG_GENERATION.lock().unwrap_or_else(|e| e.into_inner());
+    map.get(&account_id).copied().unwrap_or(0)
 }
 
-pub fn bump_ftp_config_generation() {
-    FTP_CONFIG_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+pub fn bump_ftp_config_generation(account_id: i64) {
+    let mut map = FTP_CONFIG_GENERATION.lock().unwrap_or_else(|e| e.into_inner());
+    *map.entry(account_id).or_insert(0) += 1;
+}
+
+/// The connection settings of an account as a crawl found them.
+#[derive(Debug, Clone, Copy)]
+pub struct ConfigStamp {
+    account_id: i64,
+    generation: u64,
+}
+
+impl ConfigStamp {
+    /// Take it before loading the settings: a change saved after that point
+    /// makes it stale.
+    pub fn now(account_id: i64) -> Self {
+        Self { account_id, generation: ftp_config_generation(account_id) }
+    }
+
+    pub fn is_current(self) -> bool {
+        ftp_config_generation(self.account_id) == self.generation
+    }
 }
 
 /// Error returned by a crawl stopped because the FTP settings changed.
@@ -598,13 +620,12 @@ pub struct FtpCrawl {
     pub failed_dirs: Vec<String>,
 }
 
-/// `generation` is the [`ftp_config_generation`] read before `ep` was loaded
-/// from the settings: the crawl stops with [`FTP_CONFIG_CHANGED_ERROR`] once
+/// `stamp` is taken before `ep` is loaded from the settings: the crawl stops with [`FTP_CONFIG_CHANGED_ERROR`] once
 /// the settings change.
 pub async fn list_files(
     ep: &FtpEndpoint,
     root: &str,
-    generation: u64,
+    stamp: ConfigStamp,
     on_log: Arc<dyn Fn(String) + Send + Sync>,
 ) -> Result<FtpCrawl, String> {
     const MAX_WORKERS: usize = 8;
@@ -612,7 +633,7 @@ pub async fn list_files(
 
     // Seed: one shallow scan of root to populate the initial queue.
     on_log(format!("Connected — discovering root entries in {root}"));
-    if ftp_config_generation() != generation {
+    if !stamp.is_current() {
         return Err(FTP_CONFIG_CHANGED_ERROR.to_string());
     }
     let mut root_ftp = connect(ep).await?;
@@ -676,7 +697,7 @@ pub async fn list_files(
                 notified.as_mut().enable();
 
                 // The FTP settings changed: stop listing the old server.
-                if ftp_config_generation() != generation {
+                if !stamp.is_current() {
                     cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
                     wake.notify_waiters();
                     break;
@@ -772,7 +793,7 @@ pub async fn list_files(
         handle.await.ok();
     }
 
-    if cancelled.load(std::sync::atomic::Ordering::SeqCst) || ftp_config_generation() != generation {
+    if cancelled.load(std::sync::atomic::Ordering::SeqCst) || !stamp.is_current() {
         return Err(FTP_CONFIG_CHANGED_ERROR.to_string());
     }
 
@@ -1509,8 +1530,11 @@ mod control_char_tests {
 
     #[tokio::test]
     async fn crawl_started_with_old_ftp_settings_stops_before_connecting() {
-        let stale = ftp_config_generation();
-        bump_ftp_config_generation();
+        // Another account's change doesn't matter to this crawl.
+        let stale = ConfigStamp::now(901);
+        bump_ftp_config_generation(902);
+        assert!(stale.is_current());
+        bump_ftp_config_generation(901);
         // Port 9 on a reserved test address: reaching connect() would hang
         // or fail with a different error.
         let ep = FtpEndpoint {

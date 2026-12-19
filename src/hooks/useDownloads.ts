@@ -8,6 +8,7 @@ import { call, isTauri } from "../lib/transport";
 
 export interface DownloadItem {
   id: number;
+  account_id?: number;
   ftp_path: string;
   filename: string;
   local_path: string;

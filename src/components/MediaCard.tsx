@@ -1,3 +1,4 @@
+import { AccountDots } from "../features/accounts/AccountTag";
 import { hdrLabel, isPremiumHdr, parseHdr, uhdBadge } from "../utils/techTags";
 import { useMark4kPosters } from "../lib/posterBadges";
 import { memo, useState } from "react";
@@ -33,6 +34,8 @@ interface Props {
     embyInLibrary?: boolean;
   };
   downloadItem?: DownloadItem;
+  /** FTP accounts to mark on the poster. */
+  accountIds?: number[];
   hideEpisodeBadge?: boolean;
   showFileSize?: boolean;
   onDownload: (item: MediaItem) => void;
@@ -154,6 +157,7 @@ function MediaCard({
   language,
   badges,
   downloadItem,
+  accountIds,
   hideEpisodeBadge = false,
   selectionMode = false,
   showFileSize = false,
@@ -501,6 +505,8 @@ function MediaCard({
               <Download size={18} strokeWidth={2.2} aria-hidden="true" />
             </button>
           )}
+
+        {accountIds && <AccountDots accountIds={accountIds} />}
 
         {/* Download ring overlay */}
         <DownloadRing downloadItem={downloadItem} />

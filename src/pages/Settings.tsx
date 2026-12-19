@@ -1,3 +1,4 @@
+import AccountsSettings from "../features/accounts/AccountsSettings";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import ConfirmDialog from "../components/ConfirmDialog";
 import {
@@ -21,6 +22,7 @@ import {
   Sparkles,
   Wrench,
   type LucideIcon,
+  Layers,
 } from "lucide-react";
 import AppIcon from "../components/AppIcon";
 import Toggle from "../components/Toggle";
@@ -2258,6 +2260,18 @@ export default function Settings({
                 </div>
               )}
             </SectionCard>
+
+            {canWrite && (
+              <SectionCard
+                group="connection"
+                keywords="ftp cuentas varias multiples servidor amigo color account accounts multiple servers"
+                icon={Layers}
+                title={t(language, "accounts.title")}
+                description={t(language, "accounts.description")}
+              >
+                <AccountsSettings language={language} />
+              </SectionCard>
+            )}
 
             <div style={{ display: "contents" }}>
               <SectionCard

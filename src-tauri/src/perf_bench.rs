@@ -120,7 +120,7 @@ fn perf_bench_large_library() {
         for (f, p) in files.iter().zip(parsed.iter()) {
             let media_type = if p.season.is_some() { "tv" } else { "movie" };
             let r = db
-                .upsert_media(&f.path, &f.filename, Some(f.size), p, Some(media_type), None, root)
+                .upsert_media(1, &f.path, &f.filename, Some(f.size), p, Some(media_type), None, root)
                 .expect("upsert");
             if r.needs_metadata {
                 needs += 1;
@@ -150,7 +150,7 @@ fn perf_bench_large_library() {
 
     let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
     let t = Instant::now();
-    let removed = db.delete_media_missing_from_scan(&paths, &[]).expect("cleanup");
+    let removed = db.delete_media_missing_from_scan(1, &paths, &[]).expect("cleanup");
     let cleanup = ms(t);
 
     let rss_before = rss_kb().unwrap_or(0);

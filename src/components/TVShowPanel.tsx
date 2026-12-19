@@ -1,3 +1,4 @@
+import { fileKey } from "../features/accounts/accountItems";
 import { useMemo, useState } from "react";
 import { isTauri } from "../lib/transport";
 import {
@@ -325,7 +326,7 @@ function EpisodeRow({
   onDownload: (item: MediaItem, options?: DownloadOptions) => void;
   onFixMatch: (items: MediaItem[]) => void;
   downloadMap: Map<string, DownloadItem>;
-  isDownloadPending: (ftpPath: string) => boolean;
+  isDownloadPending: (file: string) => boolean;
   downloadedBadgeMap: Record<number, MediaBadge>;
   isMobile: boolean;
 }) {
@@ -345,9 +346,9 @@ function EpisodeRow({
       .filter(Boolean) ?? [];
 
   const copy = localCopyOf(
-    downloadMap.get(episode.ftp_path),
+    downloadMap.get(fileKey(episode)),
     downloadedBadgeMap[episode.id],
-    isDownloadPending(episode.ftp_path),
+    isDownloadPending(fileKey(episode)),
   );
   const isDownloading = copy === "active";
   const isDownloaded = copy === "complete";
@@ -644,7 +645,7 @@ function SeasonGroup({
   onDownloadSeason: (episodes: MediaItem[]) => void;
   onFixMatch: (items: MediaItem[]) => void;
   downloadMap: Map<string, DownloadItem>;
-  isDownloadPending: (ftpPath: string) => boolean;
+  isDownloadPending: (file: string) => boolean;
   downloadedBadgeMap: Record<number, MediaBadge>;
   isMobile: boolean;
 }) {
@@ -683,9 +684,9 @@ function SeasonGroup({
   const downloadableEpisodes = episodes.filter((episode) =>
     needsDownload(
       localCopyOf(
-        downloadMap.get(episode.ftp_path),
+        downloadMap.get(fileKey(episode)),
         downloadedBadgeMap[episode.id],
-        isDownloadPending(episode.ftp_path),
+        isDownloadPending(fileKey(episode)),
       ),
     ),
   );
@@ -797,9 +798,9 @@ function SeasonGroup({
                   const downloadableGroupEpisodes = eps.filter((episode) =>
     needsDownload(
       localCopyOf(
-        downloadMap.get(episode.ftp_path),
+        downloadMap.get(fileKey(episode)),
         downloadedBadgeMap[episode.id],
-        isDownloadPending(episode.ftp_path),
+        isDownloadPending(fileKey(episode)),
       ),
     ),
   );
@@ -872,7 +873,7 @@ export default function TVShowPanel({
   onAddToWatchlist?: (params: AddWatchlistParams) => Promise<void>;
   onRemoveFromWatchlist?: (tmdbId: number) => Promise<void>;
   downloadMap: Map<string, DownloadItem>;
-  isDownloadPending: (ftpPath: string) => boolean;
+  isDownloadPending: (file: string) => boolean;
   downloadedBadgeMap: Record<number, MediaBadge>;
 }) {
   const [filterRelease, setFilterRelease] = useState("all");
@@ -982,9 +983,9 @@ export default function TVShowPanel({
   const downloadableFiltered = filtered.filter((episode) =>
     needsDownload(
       localCopyOf(
-        downloadMap.get(episode.ftp_path),
+        downloadMap.get(fileKey(episode)),
         downloadedBadgeMap[episode.id],
-        isDownloadPending(episode.ftp_path),
+        isDownloadPending(fileKey(episode)),
       ),
     ),
   );

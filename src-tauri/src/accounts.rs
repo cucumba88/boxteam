@@ -1,0 +1,275 @@
+//! FTP accounts. The library can index several FTP servers at once.
+//!
+//! Account [`MAIN_ACCOUNT`] always exists. Its connection is the one kept in
+//! `app_config` (`ftp_host`, `ftp_user`…), the same keys the app has always
+//! used, so the setup wizard, Settings and existing installs keep working.
+//! Every other account keeps its connection in its own `ftp_accounts` row.
+//! [`crate::db::Db::load_config_for`] hides the difference: it returns the
+//! app settings with the FTP part of the account asked for.
+
+use serde::{Deserialize, Serialize};
+
+/// The account that comes from the app settings. It can't be removed.
+pub const MAIN_ACCOUNT: i64 = 1;
+
+/// Most accounts one install can have, so a mistaken client can't grow the
+/// list without end.
+pub const MAX_ACCOUNTS: usize = 10;
+
+/// Palette keys the interface knows how to draw.
+pub const COLORS: [&str; 6] = ["violet", "teal", "orange", "blue", "green", "red"];
+
+pub fn main_account() -> i64 {
+    MAIN_ACCOUNT
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// One account with its connection. For [`MAIN_ACCOUNT`] the connection
+/// fields mirror the app settings and saving them here has no effect.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct FtpAccount {
+    /// 0 = not saved yet.
+    #[serde(default)]
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub pass: String,
+    #[serde(default)]
+    pub root: String,
+    #[serde(default)]
+    pub tls: bool,
+    #[serde(default)]
+    pub tls_accept_invalid_certs: bool,
+    /// Same JSON as `AppConfig::folder_types`.
+    #[serde(default)]
+    pub folder_types: String,
+    /// Titles of this account count as uploaded for Peticiones.
+    #[serde(default)]
+    pub count_peticiones: bool,
+    /// Uploads to this account are announced in the Telegram channel.
+    #[serde(default)]
+    pub notify_telegram: bool,
+    /// Offered as a destination in the upload form.
+    #[serde(default = "yes")]
+    pub allow_uploads: bool,
+    /// Uploads go here unless another account is picked.
+    #[serde(default)]
+    pub is_default: bool,
+    #[serde(default)]
+    pub last_indexed_at: Option<String>,
+    /// Why the last index of this account failed; `None` when it went well.
+    #[serde(default)]
+    pub last_error: Option<String>,
+}
+
+impl std::fmt::Debug for FtpAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FtpAccount")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("pass", &"***")
+            .finish_non_exhaustive()
+    }
+}
+
+/// What any signed-in user may know about an account: enough for the filter
+/// and the labels, nothing about the server behind it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FtpAccountSummary {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub allow_uploads: bool,
+    pub is_default: bool,
+}
+
+impl From<&FtpAccount> for FtpAccountSummary {
+    fn from(a: &FtpAccount) -> Self {
+        Self {
+            id: a.id,
+            name: a.name.clone(),
+            color: a.color.clone(),
+            allow_uploads: a.allow_uploads,
+            is_default: a.is_default,
+        }
+    }
+}
+
+impl FtpAccount {
+    /// Same server and user: a stored password may only go there.
+    pub fn same_endpoint(&self, host: &str, port: u16, user: &str) -> bool {
+        self.host == host && self.port == port && self.user == user
+    }
+
+    /// Trims and checks what came from a form. The main account only has its
+    /// name, colour and switches here.
+    pub fn validated(mut self) -> Result<Self, String> {
+        self.name = self.name.trim().to_string();
+        if self.name.is_empty() {
+            return Err("Ponle un nombre a la cuenta.".into());
+        }
+        if self.name.chars().count() > 40 {
+            return Err("El nombre de la cuenta es demasiado largo (máximo 40 caracteres).".into());
+        }
+        if !COLORS.contains(&self.color.as_str()) {
+            self.color = COLORS[0].to_string();
+        }
+        if self.id == MAIN_ACCOUNT {
+            return Ok(self);
+        }
+        self.host = self.host.trim().to_string();
+        self.root = self.root.trim().to_string();
+        if self.root.is_empty() {
+            self.root = "/".into();
+        }
+        if self.host.is_empty() || self.user.trim().is_empty() {
+            return Err("Faltan el servidor o el usuario FTP.".into());
+        }
+        if self.port == 0 {
+            return Err("El puerto FTP no es válido.".into());
+        }
+        let has_control = |v: &str| v.chars().any(|c| matches!(c, '\r' | '\n' | '\0'));
+        if [&self.host, &self.user, &self.pass, &self.root].into_iter().any(|v| has_control(v)) {
+            return Err("Los datos de conexión contienen caracteres no válidos.".into());
+        }
+        if self.folder_types.trim().is_empty() {
+            self.folder_types = "{}".into();
+        }
+        serde_json::from_str::<std::collections::HashMap<String, String>>(&self.folder_types)
+            .map_err(|_| "Los tipos de carpeta no son válidos.".to_string())?;
+        Ok(self)
+    }
+}
+
+pub fn summaries(db: &crate::db::Db) -> Result<Vec<FtpAccountSummary>, String> {
+    Ok(db.ftp_accounts()?.iter().map(FtpAccountSummary::from).collect())
+}
+
+/// Removes an account: its transfers are cancelled and its titles leave the
+/// library. Files on the server and finished downloads stay.
+pub fn remove(
+    db: &crate::db::Db,
+    downloads: &crate::downloads::SharedQueue,
+    app: &tauri::AppHandle,
+    id: i64,
+) -> Result<usize, String> {
+    use crate::{downloads::DownloadStatus as D, uploads::UploadStatus as U};
+    use tauri::Manager;
+
+    if id == MAIN_ACCOUNT {
+        return Err("La cuenta principal no se puede quitar.".into());
+    }
+    // A pass writes in one long transaction; wait for it to end.
+    let _guard = crate::commands::IndexingGuard::try_acquire()
+        .ok_or("Hay una indexación en curso. Espera a que termine e inténtalo de nuevo.")?;
+
+    // Before the account goes: cancelling an upload uses its connection to
+    // delete the half-sent file.
+    let pending: Vec<u64> = downloads
+        .lock()
+        .map_err(|e| e.to_string())?
+        .items
+        .iter()
+        .filter(|i| i.account_id == id && matches!(i.status, D::Queued | D::Downloading | D::Paused))
+        .map(|i| i.id)
+        .collect();
+    let window = app.get_webview_window("main");
+    for download in pending {
+        crate::commands::cancel_download_item(db, downloads, window.as_ref(), download);
+    }
+    let uploads = app.state::<crate::uploads::SharedUploadQueue>();
+    let pending: Vec<u64> = uploads
+        .lock()
+        .map_err(|e| e.to_string())?
+        .items
+        .iter()
+        .filter(|i| i.account_id == id && matches!(i.status, U::Queued | U::Uploading | U::Paused))
+        .map(|i| i.id)
+        .collect();
+    let events = crate::commands::upload_events(app);
+    for upload in pending {
+        crate::commands::uploads_cancel(db, uploads.inner(), &events, upload);
+    }
+    db.delete_ftp_account(id)
+}
+
+// ── Tauri commands (the web twins are in web/handlers.rs) ───────────────────
+
+#[tauri::command]
+pub fn list_ftp_accounts(db: tauri::State<'_, crate::db::Db>) -> Result<Vec<FtpAccountSummary>, String> {
+    summaries(db.inner())
+}
+
+#[tauri::command]
+pub fn get_ftp_accounts(db: tauri::State<'_, crate::db::Db>) -> Result<Vec<FtpAccount>, String> {
+    db.ftp_accounts()
+}
+
+#[tauri::command]
+pub fn save_ftp_account(account: FtpAccount, db: tauri::State<'_, crate::db::Db>) -> Result<i64, String> {
+    db.save_ftp_account(account)
+}
+
+#[tauri::command]
+pub async fn delete_ftp_account(
+    id: i64,
+    db: tauri::State<'_, crate::db::Db>,
+    downloads: tauri::State<'_, crate::downloads::SharedQueue>,
+    app: tauri::AppHandle,
+) -> Result<usize, String> {
+    remove(db.inner(), downloads.inner(), &app, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn account() -> FtpAccount {
+        serde_json::from_value(serde_json::json!({
+            "name": " Amigo ", "color": "teal", "host": " ftp.example.test ", "port": 21,
+            "user": "u", "pass": "secret"
+        }))
+        .expect("account json")
+    }
+
+    #[test]
+    fn validation_trims_and_fills_the_root() {
+        let a = account().validated().expect("valid");
+        assert_eq!((a.name.as_str(), a.host.as_str(), a.root.as_str()), ("Amigo", "ftp.example.test", "/"));
+        assert_eq!(a.folder_types, "{}");
+        // Off unless asked for: a private server must not close requests of
+        // the group or be announced in its channel.
+        assert!(!a.count_peticiones && !a.notify_telegram);
+    }
+
+    #[test]
+    fn validation_refuses_incomplete_or_unsafe_accounts() {
+        assert!(FtpAccount { name: "  ".into(), ..account() }.validated().is_err());
+        assert!(FtpAccount { host: "".into(), ..account() }.validated().is_err());
+        assert!(FtpAccount { port: 0, ..account() }.validated().is_err());
+        assert!(FtpAccount { user: "a\r\nDELE x".into(), ..account() }.validated().is_err());
+        assert!(FtpAccount { folder_types: "[1]".into(), ..account() }.validated().is_err());
+    }
+
+    #[test]
+    fn the_password_never_reaches_logs_or_the_summary() {
+        let a = account();
+        assert!(!format!("{a:?}").contains("secret"));
+        let summary = serde_json::to_string(&FtpAccountSummary::from(&a)).expect("json");
+        assert!(!summary.contains("secret") && !summary.contains("example.test"));
+    }
+}

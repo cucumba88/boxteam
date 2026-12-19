@@ -16,6 +16,10 @@ pub enum DownloadStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DownloadItem {
     pub id: u64,
+    /// FTP account the file comes from. Items saved before there were
+    /// several belong to the main one.
+    #[serde(default = "crate::accounts::main_account")]
+    pub account_id: i64,
     pub ftp_path: String,
     pub filename: String,
     pub local_path: String,
@@ -112,6 +116,7 @@ impl DownloadQueue {
 
     pub fn add(
         &mut self,
+        account_id: i64,
         ftp_path: String,
         filename: String,
         local_path: String,
@@ -123,6 +128,7 @@ impl DownloadQueue {
         self.cancel_flags.insert(id, cancel_flag.clone());
         self.items.push(DownloadItem {
             id,
+            account_id,
             ftp_path,
             filename,
             local_path,
@@ -187,9 +193,9 @@ impl DownloadQueue {
 
     /// The id of a paused download of this file, which asking for the file
     /// again resumes.
-    pub fn find_paused_for(&self, ftp_path: &str, local_path: &str) -> Option<u64> {
+    pub fn find_paused_for(&self, account_id: i64, ftp_path: &str, local_path: &str) -> Option<u64> {
         self.items.iter()
-            .find(|i| i.status == DownloadStatus::Paused && (i.ftp_path == ftp_path || i.local_path == local_path))
+            .find(|i| i.status == DownloadStatus::Paused && ((i.account_id == account_id && i.ftp_path == ftp_path) || i.local_path == local_path))
             .map(|i| i.id)
     }
 
@@ -312,9 +318,9 @@ impl DownloadQueue {
     /// or for a different FTP file that is saved to the same local file (the
     /// same name in two FTP folders): two transfers writing one file corrupt
     /// it. Used to prevent duplicate entries.
-    pub fn find_active_for(&self, ftp_path: &str, local_path: &str) -> Option<u64> {
+    pub fn find_active_for(&self, account_id: i64, ftp_path: &str, local_path: &str) -> Option<u64> {
         self.items.iter().find(|i| {
-            (i.ftp_path == ftp_path || i.local_path == local_path)
+            ((i.account_id == account_id && i.ftp_path == ftp_path) || i.local_path == local_path)
                 && matches!(i.status, DownloadStatus::Queued | DownloadStatus::Downloading)
         }).map(|i| i.id)
     }
@@ -345,7 +351,7 @@ mod tests {
     fn queue_with(paths: &[&str]) -> DownloadQueue {
         let mut q = DownloadQueue::new(2);
         for p in paths {
-            q.add(p.to_string(), format!("{p}.mkv"), format!("/nonexistent/boxteam-test/{p}.mkv"), None);
+            q.add(1, p.to_string(), format!("{p}.mkv"), format!("/nonexistent/boxteam-test/{p}.mkv"), None);
         }
         q
     }
@@ -417,10 +423,10 @@ mod tests {
     #[test]
     fn find_active_for_ignores_finished_items() {
         let mut q = queue_with(&["a", "b"]);
-        assert_eq!(q.find_active_for("a", "/elsewhere/a.mkv"), Some(1));
+        assert_eq!(q.find_active_for(1, "a", "/elsewhere/a.mkv"), Some(1));
         q.mark_done(1);
-        assert_eq!(q.find_active_for("a", "/elsewhere/a.mkv"), None);
-        assert_eq!(q.find_active_for("zzz", "/elsewhere/zzz.mkv"), None);
+        assert_eq!(q.find_active_for(1, "a", "/elsewhere/a.mkv"), None);
+        assert_eq!(q.find_active_for(1, "zzz", "/elsewhere/zzz.mkv"), None);
     }
 
     #[test]
@@ -472,12 +478,12 @@ mod tests {
     #[test]
     fn same_local_file_counts_as_already_queued() {
         let mut q = DownloadQueue::new(2);
-        q.add("/ftp/A/Show S01E01.mkv".into(), "Show S01E01.mkv".into(), "/dl/Show S01E01.mkv".into(), None);
+        q.add(1, "/ftp/A/Show S01E01.mkv".into(), "Show S01E01.mkv".into(), "/dl/Show S01E01.mkv".into(), None);
         // The same file name in another FTP folder lands on the same local file.
-        assert_eq!(q.find_active_for("/ftp/B/Show S01E01.mkv", "/dl/Show S01E01.mkv"), Some(1));
-        assert_eq!(q.find_active_for("/ftp/B/Show S01E02.mkv", "/dl/Show S01E02.mkv"), None);
+        assert_eq!(q.find_active_for(1, "/ftp/B/Show S01E01.mkv", "/dl/Show S01E01.mkv"), Some(1));
+        assert_eq!(q.find_active_for(1, "/ftp/B/Show S01E02.mkv", "/dl/Show S01E02.mkv"), None);
         q.mark_done(1);
-        assert_eq!(q.find_active_for("/ftp/B/Show S01E01.mkv", "/dl/Show S01E01.mkv"), None);
+        assert_eq!(q.find_active_for(1, "/ftp/B/Show S01E01.mkv", "/dl/Show S01E01.mkv"), None);
     }
 
     #[test]
@@ -502,7 +508,7 @@ mod tests {
 
         let mut q = DownloadQueue::new(2);
         for path in [&good, &short, &gone] {
-            let (id, _, _) = q.add(format!("/ftp/{}", path.display()), "x".into(), path.to_string_lossy().into(), None);
+            let (id, _, _) = q.add(1, format!("/ftp/{}", path.display()), "x".into(), path.to_string_lossy().into(), None);
             q.items.iter_mut().find(|i| i.id == id).unwrap().bytes_total = 10;
             q.mark_done(id);
         }
@@ -523,7 +529,7 @@ mod tests {
         let local = dir.join("ep.mkv");
         std::fs::write(partial_path(&local.to_string_lossy()), vec![0u8; 7]).unwrap();
         let mut old = DownloadQueue::new(2);
-        old.add("/ftp/ep.mkv".into(), "ep.mkv".into(), local.to_string_lossy().into(), None);
+        old.add(1, "/ftp/ep.mkv".into(), "ep.mkv".into(), local.to_string_lossy().into(), None);
         old.mark_started(1);
         let mut q = DownloadQueue::new(2);
         q.restore(old.items.clone());

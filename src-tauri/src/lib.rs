@@ -1,3 +1,4 @@
+mod accounts;
 mod analysis;
 mod commands;
 mod db;
@@ -154,6 +155,10 @@ pub fn run() {
         .manage(WatchdogState(Mutex::new(HashMap::new())))
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
+            accounts::list_ftp_accounts,
+            accounts::get_ftp_accounts,
+            accounts::save_ftp_account,
+            accounts::delete_ftp_account,
             commands::ftp_list_raw,
             commands::test_ftp_connection,
             commands::test_tmdb_key,

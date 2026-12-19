@@ -1,3 +1,5 @@
+import AccountTag from "../features/accounts/AccountTag";
+import { accountOf, fileKey } from "../features/accounts/accountItems";
 import {
   audioLabel,
   hdrLabel,
@@ -162,6 +164,7 @@ function buildReleaseLabel(sample: MediaItem, folder: string): string {
 interface ReleaseGroup {
   folder: string;
   folderPath: string;
+  accountId: number;
   label: string;
   resolution: string | null;
   release_type: string | null;
@@ -197,13 +200,14 @@ function groupEpisodesByRelease(episodes: MediaItem[]): ReleaseGroup[] {
   // sharing the same leaf name. Keying on the leaf alone collapses those
   // distinct physical copies into one bloated group; keying on the full path
   // keeps each location as its own group so the user can tell them apart.
+  // The same path in another FTP account is another copy too.
   const byFolder = new Map<string, MediaItem[]>();
   for (const ep of episodes) {
-    const f = folderPath(ep.ftp_path);
+    const f = `${accountOf(ep)}:${folderPath(ep.ftp_path)}`;
     if (!byFolder.has(f)) byFolder.set(f, []);
     byFolder.get(f)!.push(ep);
   }
-  const groups: ReleaseGroup[] = [...byFolder.entries()].map(([dirPath, eps]) => {
+  const groups: ReleaseGroup[] = [...byFolder.values()].map((eps) => {
     eps.sort(
       (a, b) =>
         (resolvedEpisode(a).episode ?? 0) -
@@ -221,7 +225,8 @@ function groupEpisodesByRelease(episodes: MediaItem[]): ReleaseGroup[] {
     const totalBytes = eps.reduce((sum, e) => sum + (e.size_bytes ?? 0), 0);
     return {
       folder: leaf,
-      folderPath: dirPath,
+      folderPath: folderPath(sample.ftp_path),
+      accountId: accountOf(sample),
       label: buildReleaseLabel(sample, leaf),
       resolution: sample.resolution ?? null,
       release_type: sample.release_type ?? null,
@@ -250,7 +255,7 @@ interface Props {
   onAddToWatchlist?: (params: AddWatchlistParams) => Promise<void>;
   onRemoveFromWatchlist?: (tmdbId: number) => Promise<void>;
   downloadMap: Map<string, DownloadItem>;
-  isDownloadPending: (ftpPath: string) => boolean;
+  isDownloadPending: (file: string) => boolean;
   downloadedBadgeMap: BadgeMap;
   /** Section label shown in the breadcrumb (e.g. "Series", "Documentaries"). */
   sectionLabel?: string;
@@ -390,9 +395,9 @@ export default function TVShowPage({
     eps.filter((ep) =>
       needsDownload(
         localCopyOf(
-          downloadMap.get(ep.ftp_path),
+          downloadMap.get(fileKey(ep)),
           downloadedBadgeMap[ep.id],
-          isDownloadPending(ep.ftp_path),
+          isDownloadPending(fileKey(ep)),
         ),
       ),
     );
@@ -934,7 +939,7 @@ export default function TVShowPage({
                   )}
                   {section.groups.map((group, idx) => (
                     <ReleaseGroupBlock
-                      key={`${section.seasonKey}:${group.folderPath}`}
+                      key={`${section.seasonKey}:${group.accountId}:${group.folderPath}`}
                       group={group}
                       language={language}
                       seasonLabel={
@@ -1004,7 +1009,7 @@ function ReleaseGroupBlock({
   onDownloadGroup: (episodes: MediaItem[]) => void;
   onDownload: (item: MediaItem, options?: DownloadOptions) => void;
   downloadMap: Map<string, DownloadItem>;
-  isDownloadPending: (ftpPath: string) => boolean;
+  isDownloadPending: (file: string) => boolean;
   downloadedBadgeMap: BadgeMap;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -1084,6 +1089,7 @@ function ReleaseGroupBlock({
               alignItems: "center",
             }}
           >
+            <AccountTag accountId={group.accountId} />
             {(group.resolution || group.release_type) && (
               <QualityChip
                 tone="resolution"
@@ -1397,7 +1403,7 @@ function EpisodeRow({
   language: AppLanguage;
   onDownload: (item: MediaItem, options?: DownloadOptions) => void;
   downloadMap: Map<string, DownloadItem>;
-  isDownloadPending: (ftpPath: string) => boolean;
+  isDownloadPending: (file: string) => boolean;
   downloadedBadgeMap: BadgeMap;
   showDivider?: boolean;
 }) {
@@ -1413,9 +1419,9 @@ function EpisodeRow({
       : "—";
 
   const copy = localCopyOf(
-    downloadMap.get(episode.ftp_path),
+    downloadMap.get(fileKey(episode)),
     downloadedBadgeMap[episode.id],
-    isDownloadPending(episode.ftp_path),
+    isDownloadPending(fileKey(episode)),
   );
   const isActive = copy === "active";
   const isDone = copy === "complete";

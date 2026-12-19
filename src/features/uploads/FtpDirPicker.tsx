@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { FolderOpen, ChevronRight, Loader2, ChevronLeft } from "lucide-react";
 
 interface FtpDirPickerProps {
+  accountId: number;
   initialPath: string;
   onSelect: (path: string) => void;
   onClose: () => void;
@@ -23,6 +24,7 @@ function sanitizeFtpPath(p: string): string {
 }
 
 export default function FtpDirPicker({
+  accountId,
   initialPath,
   onSelect,
   onClose,
@@ -42,7 +44,7 @@ export default function FtpDirPicker({
     setLoading(true);
     setError("");
     try {
-      const result = await invoke<string[]>("ftp_list_dir", { path: p });
+      const result = await invoke<string[]>("ftp_list_dir", { path: p, accountId });
       setPath(p);
       setDirs(result.sort((a, b) => a.localeCompare(b)));
     } catch (e: unknown) {

@@ -77,6 +77,7 @@ export const WEB_ROUTES: Record<
     "POST",
     "/downloads",
     {
+      account_id: a.accountId ?? null,
       ftp_path: a.ftp_path ?? a.ftpPath,
       filename: a.filename,
       media_title: a.media_title ?? a.mediaTitle ?? null,
@@ -257,6 +258,10 @@ export const WEB_ROUTES: Record<
     { token: a.token, chat_id: a.chatId },
   ],
   get_ftp_permissions: ["GET", "/ftp/permissions"],
+  list_ftp_accounts: ["GET", "/ftp/accounts/names"],
+  get_ftp_accounts: ["GET", "/ftp/accounts"],
+  save_ftp_account: (a) => ["PUT", "/ftp/accounts", a.account],
+  delete_ftp_account: (a) => ["DELETE", `/ftp/accounts/${a.id}`],
   test_ftp_connection: (a) => [
     "POST",
     "/ftp/test",

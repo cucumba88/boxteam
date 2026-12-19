@@ -19,6 +19,10 @@ fn default_max_attempts() -> u8 { 3 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UploadItem {
     pub id: u64,
+    /// FTP account it goes to. Items saved before there were several belong
+    /// to the main one.
+    #[serde(default = "crate::accounts::main_account")]
+    pub account_id: i64,
     pub local_path: String,
     pub ftp_dest_path: String,
     pub filename: String,
@@ -212,6 +216,7 @@ impl UploadQueue {
         self.next_id += 1;
         self.items.push(UploadItem {
             id,
+            account_id: crate::accounts::MAIN_ACCOUNT,
             local_path,
             ftp_dest_path,
             filename,
@@ -572,12 +577,12 @@ impl UploadQueue {
     }
 
     /// Err when an upload is running into `dir` (or a folder under it).
-    pub fn check_no_upload_into(&self, dir: &str) -> Result<(), String> {
+    pub fn check_no_upload_into(&self, account_id: i64, dir: &str) -> Result<(), String> {
         let dir = dir.trim_end_matches('/');
         if self
             .items
             .iter()
-            .any(|i| i.status == UploadStatus::Uploading && dest_under(&i.ftp_dest_path, dir))
+            .any(|i| i.account_id == account_id && i.status == UploadStatus::Uploading && dest_under(&i.ftp_dest_path, dir))
         {
             return Err("Hay una subida en curso en esa carpeta: espera a que termine para renombrarla.".into());
         }
@@ -588,13 +593,13 @@ impl UploadQueue {
     /// point the waiting uploads into it (queued, paused, failed) at the new
     /// name. Refuses while one is uploading into it, since its transfer would
     /// end up in a folder that no longer exists. Returns how many moved.
-    pub fn rebase_dest(&mut self, old_dir: &str, new_dir: &str) -> Result<usize, String> {
+    pub fn rebase_dest(&mut self, account_id: i64, old_dir: &str, new_dir: &str) -> Result<usize, String> {
         let old = old_dir.trim_end_matches('/');
         let new = new_dir.trim_end_matches('/');
-        self.check_no_upload_into(old)?;
+        self.check_no_upload_into(account_id, old)?;
         let mut moved = 0;
         for i in self.items.iter_mut() {
-            if is_finished(&i.status) || !dest_under(&i.ftp_dest_path, old) {
+            if i.account_id != account_id || is_finished(&i.status) || !dest_under(&i.ftp_dest_path, old) {
                 continue;
             }
             let rest = i.ftp_dest_path.trim_end_matches('/')[old.len()..].to_string();
@@ -710,13 +715,13 @@ mod tests {
         for (id, dest) in [(a, "/S/Old S01"), (b, "/S/Old S01/"), (c, "/S/Old S01 extra")] {
             q.items.iter_mut().find(|i| i.id == id).expect("item").ftp_dest_path = dest.into();
         }
-        assert_eq!(q.rebase_dest("/S/Old S01", "/S/New S01").expect("rebase"), 2);
+        assert_eq!(q.rebase_dest(1, "/S/Old S01", "/S/New S01").expect("rebase"), 2);
         assert_eq!(item(&q, a).ftp_dest_path, "/S/New S01");
         assert_eq!(item(&q, b).ftp_dest_path, "/S/New S01");
         assert_eq!(item(&q, c).ftp_dest_path, "/S/Old S01 extra");
 
         q.items.iter_mut().find(|i| i.id == a).expect("item").status = UploadStatus::Uploading;
-        assert!(q.rebase_dest("/S/New S01", "/S/Newer S01").is_err());
+        assert!(q.rebase_dest(1, "/S/New S01", "/S/Newer S01").is_err());
         assert_eq!(item(&q, b).ftp_dest_path, "/S/New S01");
     }
 

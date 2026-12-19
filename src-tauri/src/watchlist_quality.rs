@@ -196,6 +196,7 @@ mod tests {
     fn release(name: &str, res: &str, rt: &str, codec: &str, audio: &str, hdr: Option<&str>, gb: f64) -> WatchlistAutoItem {
         let opt = |s: &str| if s.is_empty() { None } else { Some(s.to_string()) };
         WatchlistAutoItem {
+            account_id: 1,
             ftp_path: format!("/ftp/{name}"),
             filename: name.to_string(),
             tmdb_id: 1,

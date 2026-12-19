@@ -2,8 +2,15 @@ use rusqlite::{params, Connection, OptionalExtension, Result as SqlResult};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use chrono::Datelike;
+use crate::accounts::{FtpAccount, MAIN_ACCOUNT};
 
 const DEFAULT_FTP_ROOT: &str = "/";
+/// Row of the main FTP account. Its connection lives in `app_config`.
+const INSERT_MAIN_ACCOUNT_SQL: &str =
+    "INSERT OR IGNORE INTO ftp_accounts (id, name, color, count_peticiones, notify_telegram, allow_uploads)
+     VALUES (1, 'Principal', 'violet', 1, 1, 1);";
+/// `app_config` key: account uploads go to by default.
+const DEFAULT_ACCOUNT_KEY: &str = "ftp_default_account";
 const DEFAULT_FOLDER_TYPES: &str =
     r#"{"Documentales 4K 2160p - HD 1080p":"documentary","P-Peticiones":"mixed","Peliculas BDRemux 1080p":"movie","Peliculas BDrip 1080p X264":"movie","Peliculas BDrip 1080p X265":"movie","Peliculas UHDRemux 2160p":"movie","Peliculas WEB DL Micro 1080p":"movie","Peliculas WEB DL-UHDRip 2160p":"movie","Peliculas y Series mas antiguas":"mixed","Series 4K 2160p":"tv","Series HD 1080p":"tv"}"#;
 const LEGACY_FOLDER_TYPES: &str =
@@ -177,9 +184,19 @@ fn serialize_genres<S: serde::Serializer>(
     parsed.serialize(s)
 }
 
+/// A matched library row of another account (see [`Db::metadata_twins`]).
+#[derive(Debug, Clone)]
+pub struct MetadataTwin {
+    pub id: i64,
+    pub tmdb_id: i64,
+    pub imdb_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaItem {
     pub id: i64,
+    /// FTP account the file is on.
+    pub account_id: i64,
     pub ftp_path: String,
     pub filename: String,
     pub size_bytes: Option<i64>,
@@ -436,6 +453,7 @@ pub struct PeticionAutodl {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WatchlistAutoItem {
+    pub account_id: i64,
     pub ftp_path: String,
     pub filename: String,
     pub tmdb_id: i64,
@@ -734,6 +752,99 @@ impl Db {
         (Self::default_data_dir(), false)
     }
 
+    /// Whether `media_items` still has the one-account layout, where a path
+    /// was unique in the whole library.
+    fn has_single_account_media(conn: &Connection) -> SqlResult<bool> {
+        let sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'media_items'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(sql.is_some_and(|s| s.contains("TEXT UNIQUE NOT NULL")))
+    }
+
+    /// Several FTP accounts: every library row belongs to one, and a path is
+    /// unique within its account. SQLite can't drop a column's UNIQUE, so an
+    /// older table is rebuilt once, in one transaction, keeping ids and
+    /// metadata. Existing rows belong to the main account.
+    fn migrate_media_to_accounts(conn: &Connection) -> SqlResult<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS ftp_accounts (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                name             TEXT NOT NULL,
+                color            TEXT NOT NULL DEFAULT 'violet',
+                host             TEXT NOT NULL DEFAULT '',
+                port             INTEGER NOT NULL DEFAULT 21,
+                user             TEXT NOT NULL DEFAULT '',
+                pass             TEXT NOT NULL DEFAULT '',
+                root             TEXT NOT NULL DEFAULT '/',
+                tls              INTEGER NOT NULL DEFAULT 0,
+                tls_accept_invalid_certs INTEGER NOT NULL DEFAULT 0,
+                folder_types     TEXT NOT NULL DEFAULT '{}',
+                count_peticiones INTEGER NOT NULL DEFAULT 0,
+                notify_telegram  INTEGER NOT NULL DEFAULT 0,
+                allow_uploads    INTEGER NOT NULL DEFAULT 1,
+                last_indexed_at  TEXT,
+                last_error       TEXT
+             );",
+        )?;
+        conn.execute_batch(INSERT_MAIN_ACCOUNT_SQL)?;
+
+        if Self::has_single_account_media(conn)? {
+            conn.execute_batch("ALTER TABLE media_items ADD COLUMN account_id INTEGER NOT NULL DEFAULT 1;").ok();
+            let sql: String = conn.query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'media_items'",
+                [],
+                |r| r.get(0),
+            )?;
+            // Same definition, columns added over the years included, under a
+            // temporary name and without the UNIQUE. It comes from this
+            // database's own schema, never from input.
+            let rebuilt = sql
+                .replacen("media_items", "media_items_rebuilt", 1)
+                .replacen("TEXT UNIQUE NOT NULL", "TEXT NOT NULL", 1);
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(&rebuilt)?;
+            tx.execute_batch(
+                "INSERT INTO media_items_rebuilt SELECT * FROM media_items;
+                 DROP TABLE media_items;
+                 ALTER TABLE media_items_rebuilt RENAME TO media_items;
+                 CREATE INDEX IF NOT EXISTS idx_media_tmdb_id    ON media_items(tmdb_id);
+                 CREATE INDEX IF NOT EXISTS idx_media_media_type ON media_items(media_type);
+                 CREATE INDEX IF NOT EXISTS idx_media_indexed_at ON media_items(indexed_at);",
+            )?;
+            tx.commit()?;
+        }
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS idx_media_ftp_relative_path;
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_media_account_path
+                ON media_items(account_id, ftp_path);
+             CREATE INDEX IF NOT EXISTS idx_media_account_relative_path
+                ON media_items(account_id, ftp_relative_path);",
+        )
+    }
+
+    /// Copy of the database as it was before the accounts migration, next to
+    /// the other update backups. An older version of the app can't write to
+    /// the migrated library, so this is the way back.
+    fn backup_before_accounts(conn: &Connection, data_dir: &std::path::Path) -> Result<(), String> {
+        if !Self::has_single_account_media(conn).map_err(|e| e.to_string())? {
+            return Ok(());
+        }
+        let dir = data_dir.join("backups");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(format!(
+            "library-before-ftp-accounts-{}.sqlite3",
+            chrono::Utc::now().format("%Y%m%dT%H%M%SZ")
+        ));
+        let escaped = Self::validate_and_escape_sqlite_path(&path)?;
+        conn.execute_batch(&format!("VACUUM INTO '{escaped}';")).map_err(|e| e.to_string())?;
+        println!("[boxteam] library copied to {} before adding FTP accounts", path.display());
+        Ok(())
+    }
+
     /// Per-connection performance settings. With WAL, `synchronous=NORMAL`
     /// is still corruption-safe (at worst the last commit is lost on power
     /// failure) and avoids an fsync on every write during indexing.
@@ -761,7 +872,8 @@ impl Db {
                  );
              CREATE TABLE IF NOT EXISTS media_items (
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                ftp_path      TEXT UNIQUE NOT NULL,
+                ftp_path      TEXT NOT NULL,
+                account_id    INTEGER NOT NULL DEFAULT 1,
                 filename      TEXT NOT NULL,
                 size_bytes    INTEGER,
                 title         TEXT,
@@ -795,8 +907,8 @@ impl Db {
                 manual_match  INTEGER DEFAULT 0
              );",
         )?;
-        // Indexes for the most-filtered columns. `ftp_path` already has the
-        // implicit UNIQUE index; the rest were full table scans before.
+        // Indexes for the most-filtered columns. `ftp_path` has its own in
+        // `migrate_media_to_accounts`; the rest were full table scans before.
         // Cheap to add (3 871 rows × 4 indexes = milliseconds at start-up).
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS idx_media_tmdb_id    ON media_items(tmdb_id);
@@ -819,11 +931,8 @@ impl Db {
         // `upsert_media` looks every *new* path up by ftp_relative_path (to
         // re-key rows after an ftp_root change). Without an index that was a
         // full table scan per new file, so a first index was O(N²): 20 000
-        // files took ~20 s of pure SQLite time.
-        conn.execute_batch(
-            "CREATE INDEX IF NOT EXISTS idx_media_ftp_relative_path ON media_items(ftp_relative_path);",
-        )
-        .ok();
+        // files took ~20 s of pure SQLite time. The index is created in
+        // `migrate_media_to_accounts`.
         // Multi-source rating fields. OMDb supplies imdb_rating + imdb_votes
         // (by IMDb id); TVDB supplies tvdb_id + tvdb_rating (TVDB's `score`).
         conn.execute_batch("ALTER TABLE media_items ADD COLUMN imdb_rating REAL;").ok();
@@ -841,6 +950,7 @@ impl Db {
         // Encoder ("x265") and bit depth (10) read from the file name.
         conn.execute_batch("ALTER TABLE media_items ADD COLUMN video_encoder TEXT;").ok();
         conn.execute_batch("ALTER TABLE media_items ADD COLUMN bit_depth INTEGER;").ok();
+        Self::migrate_media_to_accounts(conn)?;
         // Web GUI auth tables
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS web_users (
@@ -1164,6 +1274,10 @@ impl Db {
             .into())
         })?;
         Self::tune_connection(&conn)?;
+        if let Err(e) = Self::backup_before_accounts(&conn, &data_dir) {
+            // The migration itself is one transaction, so it still goes on.
+            eprintln!("[boxteam] backup before the accounts migration failed: {e}");
+        }
         Self::apply_migrations(&conn)?;
         // Best-effort offline backfill of streaming providers from the
         // bundled JSON snapshot. Defensive by design: parse errors, missing
@@ -1399,6 +1513,7 @@ impl Db {
             "UPDATE media_items
              SET ftp_relative_path = SUBSTR(ftp_path, ?1)
              WHERE ftp_relative_path IS NULL
+               AND account_id = 1
                AND ftp_path LIKE ?2",
             params![prefix_len, like_pattern],
         )
@@ -2061,7 +2176,7 @@ impl Db {
                     "UPDATE media_items
                      SET ftp_path = ?1 || '/' || SUBSTR(ftp_path, ?2),
                          ftp_relative_path = SUBSTR(ftp_path, ?2)
-                     WHERE ftp_path LIKE ?3",
+                     WHERE account_id = 1 AND ftp_path LIKE ?3",
                     params![new_root, prefix_len, like_pattern],
                 )
                 .map_err(|e| e.to_string())?;
@@ -2069,7 +2184,7 @@ impl Db {
         }
 
         if ftp_changed {
-            crate::ftp::bump_ftp_config_generation();
+            crate::ftp::bump_ftp_config_generation(MAIN_ACCOUNT);
         }
         Ok(())
     }
@@ -2591,6 +2706,262 @@ impl Db {
         })
     }
 
+    /// The app settings with the FTP part (server, root, folder types) of
+    /// `account_id`. Everything that talks to a server starts here.
+    pub fn load_config_for(&self, account_id: i64) -> Result<AppConfig, String> {
+        let mut config = self.load_config()?;
+        if account_id == MAIN_ACCOUNT {
+            return Ok(config);
+        }
+        let a = self
+            .ftp_accounts()?
+            .into_iter()
+            .find(|a| a.id == account_id)
+            .ok_or("Esta cuenta FTP ya no existe.")?;
+        config.ftp_host = a.host;
+        config.ftp_port = a.port;
+        config.ftp_user = a.user;
+        config.ftp_pass = a.pass;
+        config.ftp_root = a.root;
+        config.ftp_tls = a.tls;
+        config.ftp_tls_accept_invalid_certs = a.tls_accept_invalid_certs;
+        config.folder_types = a.folder_types;
+        Ok(config)
+    }
+
+    /// Every FTP account, the main one first, passwords included. Anything
+    /// that leaves the app must go through `FtpAccountSummary` or be masked.
+    pub fn ftp_accounts(&self) -> Result<Vec<FtpAccount>, String> {
+        let main = self.load_config().ok();
+        let default_id = self.default_ftp_account()?;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, color, host, port, user, pass, root, tls, tls_accept_invalid_certs,
+                        folder_types, count_peticiones, notify_telegram, allow_uploads,
+                        last_indexed_at, last_error
+                 FROM ftp_accounts ORDER BY id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let id: i64 = r.get(0)?;
+                Ok(FtpAccount {
+                    id,
+                    name: r.get(1)?,
+                    color: r.get(2)?,
+                    host: r.get(3)?,
+                    port: r.get(4)?,
+                    user: r.get(5)?,
+                    pass: r.get(6)?,
+                    root: r.get(7)?,
+                    tls: r.get(8)?,
+                    tls_accept_invalid_certs: r.get(9)?,
+                    folder_types: r.get(10)?,
+                    count_peticiones: r.get(11)?,
+                    notify_telegram: r.get(12)?,
+                    allow_uploads: r.get(13)?,
+                    is_default: id == default_id,
+                    last_indexed_at: r.get(14)?,
+                    last_error: r.get(15)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut accounts = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        if let (Some(a), Some(c)) = (accounts.iter_mut().find(|a| a.id == MAIN_ACCOUNT), main) {
+            a.host = c.ftp_host;
+            a.port = c.ftp_port;
+            a.user = c.ftp_user;
+            a.pass = c.ftp_pass;
+            a.root = c.ftp_root;
+            a.tls = c.ftp_tls;
+            a.tls_accept_invalid_certs = c.ftp_tls_accept_invalid_certs;
+            a.folder_types = c.folder_types;
+        }
+        Ok(accounts)
+    }
+
+    /// The account uploads go to by default.
+    pub fn default_ftp_account(&self) -> Result<i64, String> {
+        Ok(self
+            .load_app_value(DEFAULT_ACCOUNT_KEY)?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(MAIN_ACCOUNT))
+    }
+
+    /// Adds (`id` 0) or changes an account and returns its id. For the main
+    /// account only the name, colour and switches are stored: its connection
+    /// belongs to the app settings.
+    pub fn save_ftp_account(&self, account: FtpAccount) -> Result<i64, String> {
+        let a = account.validated()?;
+        let existing = self.ftp_accounts()?;
+        let previous = existing.iter().find(|e| e.id == a.id);
+        if a.id != 0 && previous.is_none() {
+            return Err("Esta cuenta FTP ya no existe.".into());
+        }
+        if a.id == 0 && existing.len() >= crate::accounts::MAX_ACCOUNTS {
+            return Err(format!("Puedes tener hasta {} cuentas FTP.", crate::accounts::MAX_ACCOUNTS));
+        }
+        if existing.iter().any(|e| e.id != a.id && e.name.to_lowercase() == a.name.to_lowercase()) {
+            return Err("Ya hay una cuenta con ese nombre.".into());
+        }
+        // The same server, user and folder twice would list every file twice.
+        if a.id != MAIN_ACCOUNT
+            && existing.iter().any(|e| {
+                e.id != a.id
+                    && e.same_endpoint(&a.host, a.port, &a.user)
+                    && e.root.trim_end_matches('/') == a.root.trim_end_matches('/')
+            })
+        {
+            return Err("Ya tienes una cuenta con ese servidor, usuario y carpeta.".into());
+        }
+
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        // A savepoint also works while an index pass has its batch open.
+        let tx = conn.savepoint().map_err(|e| e.to_string())?;
+        let id = if a.id == 0 {
+            tx.execute("INSERT INTO ftp_accounts (name) VALUES (?1)", params![a.name])
+                .map_err(|e| e.to_string())?;
+            tx.last_insert_rowid()
+        } else {
+            a.id
+        };
+        tx.execute(
+            "UPDATE ftp_accounts SET name = ?2, color = ?3, count_peticiones = ?4,
+                    notify_telegram = ?5, allow_uploads = ?6 WHERE id = ?1",
+            params![id, a.name, a.color, a.count_peticiones, a.notify_telegram, a.allow_uploads],
+        )
+        .map_err(|e| e.to_string())?;
+        if id != MAIN_ACCOUNT {
+            tx.execute(
+                "UPDATE ftp_accounts SET host = ?2, port = ?3, user = ?4, pass = ?5, root = ?6,
+                        tls = ?7, tls_accept_invalid_certs = ?8, folder_types = ?9 WHERE id = ?1",
+                params![id, a.host, a.port, a.user, a.pass, a.root, a.tls, a.tls_accept_invalid_certs, a.folder_types],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        // An account that takes no uploads can't be where they go by default.
+        if a.is_default && a.allow_uploads {
+            tx.execute(
+                "INSERT OR REPLACE INTO app_config (key, value) VALUES (?1, ?2)",
+                params![DEFAULT_ACCOUNT_KEY, id.to_string()],
+            )
+            .map_err(|e| e.to_string())?;
+        } else if previous.is_some_and(|p| p.is_default) {
+            tx.execute("DELETE FROM app_config WHERE key = ?1", params![DEFAULT_ACCOUNT_KEY])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        drop(conn);
+
+        let connection_changed = previous.is_none_or(|p| {
+            !p.same_endpoint(&a.host, a.port, &a.user)
+                || p.pass != a.pass
+                || p.root != a.root
+                || p.tls != a.tls
+                || p.tls_accept_invalid_certs != a.tls_accept_invalid_certs
+        });
+        if id != MAIN_ACCOUNT && connection_changed {
+            crate::ftp::bump_ftp_config_generation(id);
+        }
+        Ok(id)
+    }
+
+    /// Forgets an account and its library rows. Nothing is deleted on the
+    /// server or from the downloads folder.
+    pub fn delete_ftp_account(&self, id: i64) -> Result<usize, String> {
+        if id == MAIN_ACCOUNT {
+            return Err("La cuenta principal no se puede quitar.".into());
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let removed = tx
+            .execute("DELETE FROM media_items WHERE account_id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM ftp_accounts WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM app_config WHERE key = ?1 AND value = ?2",
+            params![DEFAULT_ACCOUNT_KEY, id.to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        crate::ftp::bump_ftp_config_generation(id);
+        Ok(removed)
+    }
+
+    /// Drops library rows of accounts that no longer exist: a pass that was
+    /// writing when its account was removed may have left some.
+    pub fn purge_orphan_media(&self) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM media_items WHERE account_id NOT IN (SELECT id FROM ftp_accounts)",
+            [],
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    /// Outcome of the last index of an account (`error` `None` = it worked).
+    pub fn set_ftp_account_indexed(&self, id: i64, error: Option<&str>) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE ftp_accounts SET last_error = ?2,
+                    last_indexed_at = CASE WHEN ?2 IS NULL THEN ?3 ELSE last_indexed_at END
+             WHERE id = ?1",
+            params![id, error, chrono::Utc::now().to_rfc3339()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Matched rows of the other accounts by (title, year, TMDB type), to
+    /// give a title that is already known its metadata without asking TMDB.
+    pub fn metadata_twins(
+        &self,
+        account_id: i64,
+    ) -> Result<std::collections::HashMap<(String, Option<i64>, String), MetadataTwin>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT title, year, tmdb_type, id, tmdb_id, imdb_id FROM media_items
+                 WHERE account_id <> ?1 AND tmdb_id IS NOT NULL AND metadata_at IS NOT NULL
+                   AND title <> '' AND tmdb_type IS NOT NULL
+                 ORDER BY COALESCE(manual_match, 0)",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![account_id], |r| {
+                Ok((
+                    (r.get::<_, String>(0)?.to_lowercase(), r.get(1)?, r.get(2)?),
+                    MetadataTwin { id: r.get(3)?, tmdb_id: r.get(4)?, imdb_id: r.get(5)? },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        // Later rows win: a match corrected by hand beats an automatic one.
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    }
+
+    /// Copies the TMDB match and ratings of row `from` to row `to`.
+    pub fn copy_metadata(&self, from: i64, to: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE media_items SET
+                (tmdb_id, imdb_id, tmdb_type, tmdb_title, tmdb_title_en, tmdb_year, tmdb_release_date,
+                 tmdb_overview, tmdb_overview_en, tmdb_poster, tmdb_poster_en, tmdb_rating, tmdb_genres,
+                 tmdb_watch_providers, imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at,
+                 metadata_at, metadata_checked_at)
+              = (SELECT tmdb_id, imdb_id, tmdb_type, tmdb_title, tmdb_title_en, tmdb_year, tmdb_release_date,
+                 tmdb_overview, tmdb_overview_en, tmdb_poster, tmdb_poster_en, tmdb_rating, tmdb_genres,
+                 tmdb_watch_providers, imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at,
+                 metadata_at, metadata_checked_at
+                 FROM media_items WHERE id = ?1)
+             WHERE id = ?2",
+            params![from, to],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn has_config(&self) -> Result<bool, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         // Only count real setup keys: bookkeeping values (last_indexed_at,
@@ -2621,6 +2992,8 @@ impl Db {
             .map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM app_config WHERE key = 'last_indexed_at'", [])
             .map_err(|e| e.to_string())?;
+        tx.execute("UPDATE ftp_accounts SET last_indexed_at = NULL, last_error = NULL", [])
+            .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(removed)
     }
@@ -2639,6 +3012,7 @@ impl Db {
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         for table in [
             "media_items",
+            "ftp_accounts",
             "watchlist",
             "watchlist_grabbed",
             "peticion_autodl",
@@ -2650,6 +3024,7 @@ impl Db {
             tx.execute(&format!("DELETE FROM {table}"), [])
                 .map_err(|e| format!("factory reset: {table}: {e}"))?;
         }
+        tx.execute_batch(INSERT_MAIN_ACCOUNT_SQL).map_err(|e| e.to_string())?;
         tx.execute(
             &format!("DELETE FROM app_config WHERE NOT ({PRESERVED_ON_FACTORY_RESET_SQL})"),
             [],
@@ -2706,8 +3081,12 @@ impl Db {
     /// otherwise one failed LIST wiped every title in that folder — TMDB
     /// matches, manual matches and ratings included — and the next scan had
     /// to fetch it all again.
+    ///
+    /// Only `account_id`'s rows are looked at: the crawl says nothing about
+    /// the other accounts.
     pub fn delete_media_missing_from_scan(
         &self,
+        account_id: i64,
         current_paths: &[String],
         unlisted_dirs: &[String],
     ) -> Result<usize, String> {
@@ -2752,7 +3131,8 @@ impl Db {
         let deleted = conn
             .execute(
                 "DELETE FROM media_items
-                 WHERE NOT EXISTS (
+                 WHERE account_id = ?1
+                 AND NOT EXISTS (
                      SELECT 1 FROM current_scan_paths scan
                      WHERE scan.ftp_path = media_items.ftp_path
                  )
@@ -2760,7 +3140,7 @@ impl Db {
                      SELECT 1 FROM unlisted_scan_dirs d
                      WHERE substr(media_items.ftp_path, 1, length(d.prefix)) = d.prefix
                  )",
-                [],
+                params![account_id],
             )
             .map_err(|e| e.to_string())?;
 
@@ -2796,8 +3176,10 @@ impl Db {
         conn.execute_batch("ROLLBACK").map_err(|e| e.to_string())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn upsert_media(
         &self,
+        account_id: i64,
         path: &str,
         filename: &str,
         size_bytes: Option<u64>,
@@ -2827,8 +3209,8 @@ impl Db {
         let mut existing = conn
             .query_row(
                 "SELECT title, year, season, episode, episode_end, media_type, metadata_at, COALESCE(manual_match, 0), metadata_checked_at
-                 FROM media_items WHERE ftp_path = ?1 LIMIT 1",
-                params![path],
+                 FROM media_items WHERE account_id = ?1 AND ftp_path = ?2",
+                params![account_id, path],
                 |r| {
                     Ok(ExistingRow {
                         title: r.get(0)?,
@@ -2850,13 +3232,14 @@ impl Db {
         // but a different ftp_path (happens when ftp_root changes or the FTP server
         // exposes the same share under a different mount point).
         // Re-key that row to the current path so all metadata is preserved.
+        // Only within the account: two servers may well share a layout.
         if existing.is_none() && !relative_path.is_empty() {
             let stale_id: Option<i64> = conn
                 .query_row(
                     "SELECT id FROM media_items
-                     WHERE ftp_relative_path = ?1 AND ftp_path != ?2
+                     WHERE account_id = ?3 AND ftp_relative_path = ?1 AND ftp_path != ?2
                      LIMIT 1",
-                    params![relative_path, path],
+                    params![relative_path, path, account_id],
                     |r| r.get(0),
                 )
                 .optional()
@@ -2899,9 +3282,9 @@ impl Db {
             "INSERT INTO media_items
                 (ftp_path, ftp_relative_path, filename, size_bytes, title, year, season, episode, episode_end,
                  resolution, codec, audio_codec, hdr, languages, release_type, release_group,
-                 media_type, indexed_at, video_encoder, bit_depth)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,COALESCE(?18, ?19),?20,?21)
-             ON CONFLICT(ftp_path) DO UPDATE SET
+                 media_type, indexed_at, video_encoder, bit_depth, account_id)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,COALESCE(?18, ?19),?20,?21,?22)
+             ON CONFLICT(account_id, ftp_path) DO UPDATE SET
                 ftp_relative_path=excluded.ftp_relative_path,
                 filename=excluded.filename, size_bytes=excluded.size_bytes,
                 title=excluded.title, year=excluded.year,
@@ -2935,14 +3318,15 @@ impl Db {
                 now,
                 parsed.video_encoder,
                 parsed.bit_depth.map(|b| b as i64),
+                account_id,
             ],
         )
         .map_err(|e| e.to_string())?;
 
         let (id, metadata_at): (i64, Option<String>) = conn
             .query_row(
-                "SELECT id, metadata_at FROM media_items WHERE ftp_path = ?1",
-                params![path],
+                "SELECT id, metadata_at FROM media_items WHERE account_id = ?1 AND ftp_path = ?2",
+                params![account_id, path],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(|e| e.to_string())?;
@@ -3226,7 +3610,7 @@ impl Db {
              resolution, codec, audio_codec, languages, hdr, release_type, release_group, \
              media_type, tmdb_id, imdb_id, tmdb_type, tmdb_title, tmdb_title_en, tmdb_year, tmdb_release_date, \
              {overview_cols}, tmdb_poster, tmdb_poster_en, tmdb_rating, tmdb_genres, tmdb_watch_providers, indexed_at, metadata_at, manual_match, \
-             imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at, video_encoder, bit_depth \
+             imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at, video_encoder, bit_depth, account_id \
              FROM media_items ORDER BY COALESCE(tmdb_title, title, filename)"
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -3235,6 +3619,7 @@ impl Db {
             .query_map([], |row| {
                 Ok(MediaItem {
                     id: row.get(0)?,
+                    account_id: row.get(41)?,
                     ftp_path: row.get(1)?,
                     filename: row.get(2)?,
                     size_bytes: row.get(3)?,
@@ -3284,20 +3669,20 @@ impl Db {
         Ok(items)
     }
 
-    pub fn get_media_type_by_path(&self, ftp_path: &str) -> SqlResult<Option<String>> {
+    pub fn get_media_type_by_path(&self, account_id: i64, ftp_path: &str) -> SqlResult<Option<String>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT media_type FROM media_items WHERE ftp_path = ?1 LIMIT 1",
-            params![ftp_path],
+            "SELECT media_type FROM media_items WHERE account_id = ?1 AND ftp_path = ?2",
+            params![account_id, ftp_path],
             |row| row.get(0),
         ).optional()
     }
 
-    pub fn get_tmdb_genres_by_path(&self, ftp_path: &str) -> SqlResult<Option<String>> {
+    pub fn get_tmdb_genres_by_path(&self, account_id: i64, ftp_path: &str) -> SqlResult<Option<String>> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT tmdb_genres FROM media_items WHERE ftp_path = ?1 LIMIT 1",
-            params![ftp_path],
+            "SELECT tmdb_genres FROM media_items WHERE account_id = ?1 AND ftp_path = ?2",
+            params![account_id, ftp_path],
             |row| row.get(0),
         ).optional()
     }
@@ -3567,7 +3952,7 @@ impl Db {
                         m.media_type, m.tmdb_genres, COALESCE(m.tmdb_title, m.title),
                         m.resolution, m.release_type, m.hdr, m.codec, m.audio_codec,
                         m.size_bytes, w.profile_id, m.season, m.episode, m.ftp_relative_path,
-                        w.scope, w.latest_season
+                        w.scope, w.latest_season, m.account_id
                  FROM media_items m
                  INNER JOIN watchlist w
                     ON w.tmdb_id = m.tmdb_id AND w.auto_download = 1 AND w.user_id = 0
@@ -3595,6 +3980,7 @@ impl Db {
                     ftp_relative_path: row.get(15)?,
                     scope: row.get(16)?,
                     latest_season: row.get(17)?,
+                    account_id: row.get(18)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -3658,7 +4044,7 @@ impl Db {
                 &format!("SELECT m.ftp_path, m.filename, m.tmdb_id,
                         m.media_type, m.tmdb_genres, COALESCE(m.tmdb_title, m.title),
                         m.resolution, m.release_type, m.hdr, m.codec, m.audio_codec,
-                        m.size_bytes, w.profile_id, m.season, m.episode, m.ftp_relative_path
+                        m.size_bytes, w.profile_id, m.season, m.episode, m.ftp_relative_path, m.account_id
                  FROM media_items m
                  INNER JOIN peticion_autodl w
                     ON w.tmdb_id = m.tmdb_id AND {WATCHLIST_TYPE_MATCH}
@@ -3686,6 +4072,7 @@ impl Db {
                     ftp_relative_path: row.get(15)?,
                     scope: "all".to_string(),
                     latest_season: None,
+                    account_id: row.get(16)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -3769,17 +4156,17 @@ impl Db {
     /// history under it to the new path, keeping their metadata, so the
     /// library shows them at once and nothing is grabbed again. Returns how
     /// many indexed files moved.
-    pub fn rename_ftp_dir(&self, old_dir: &str, new_dir: &str, ftp_root: &str) -> Result<usize, String> {
+    pub fn rename_ftp_dir(&self, account_id: i64, old_dir: &str, new_dir: &str, ftp_root: &str) -> Result<usize, String> {
         let old = format!("{}/", old_dir.trim_end_matches('/'));
         let new = format!("{}/", new_dir.trim_end_matches('/'));
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let moved: Vec<(i64, String)> = {
             let mut stmt = tx
-                .prepare("SELECT id, ftp_path FROM media_items WHERE substr(ftp_path, 1, length(?1)) = ?1")
+                .prepare("SELECT id, ftp_path FROM media_items WHERE account_id = ?2 AND substr(ftp_path, 1, length(?1)) = ?1")
                 .map_err(|e| e.to_string())?;
             let rows = stmt
-                .query_map(params![old], |r| Ok((r.get(0)?, r.get(1)?)))
+                .query_map(params![old, account_id], |r| Ok((r.get(0)?, r.get(1)?)))
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
         };
@@ -4026,7 +4413,9 @@ impl Db {
         let mut stmt = conn
             .prepare(
                 "SELECT ftp_path, filename, tmdb_id, imdb_id, tmdb_type, season, episode, episode_end, resolution
-                 FROM media_items WHERE ftp_path LIKE '%tmdb%' OR ftp_path LIKE '%imdb%'",
+                 FROM media_items
+                 WHERE (ftp_path LIKE '%tmdb%' OR ftp_path LIKE '%imdb%')
+                   AND account_id IN (SELECT id FROM ftp_accounts WHERE count_peticiones = 1)",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -4352,7 +4741,7 @@ mod tests {
         let db = in_memory_db();
         let file = "Late Fame (2026.BDRIP.1080P.HEVC.X265.10BIT.SPA.EAC3 5.1) {tmdb-1}.mkv";
         let p = crate::parser::parse_media_path(&format!("/Peliculas/{file}"), file);
-        db.upsert_media(&format!("/Peliculas/{file}"), file, Some(1), &p, Some("movie"), None, "/")
+        db.upsert_media(MAIN_ACCOUNT, &format!("/Peliculas/{file}"), file, Some(1), &p, Some("movie"), None, "/")
             .expect("upsert");
         let items = db.get_all_media().expect("list");
         let it = items.iter().find(|i| i.filename == file).expect("row");
@@ -4364,7 +4753,7 @@ mod tests {
     fn library_list_leaves_out_overviews_and_they_load_per_item() {
         let db = in_memory_db();
         let r = db
-            .upsert_media("/m/A (2020)/a.mkv", "a.mkv", Some(1), &parsed("A"), Some("movie"), None, "/m")
+            .upsert_media(MAIN_ACCOUNT, "/m/A (2020)/a.mkv", "a.mkv", Some(1), &parsed("A"), Some("movie"), None, "/m")
             .expect("upsert");
         {
             let conn = db.conn.lock().unwrap();
@@ -4402,9 +4791,9 @@ mod tests {
         db.save_app_value("webgui_enabled", "true").expect("save webgui");
         db.save_app_value("last_app_version", "0.16.0").expect("save version");
         db.save_last_indexed_at("2026-01-01T00:00:00Z").expect("save last indexed");
-        db.upsert_media("/Peliculas/A.mkv", "A.mkv", Some(1), &parsed("A"), Some("movie"), None, "/")
+        db.upsert_media(MAIN_ACCOUNT, "/Peliculas/A.mkv", "A.mkv", Some(1), &parsed("A"), Some("movie"), None, "/")
             .expect("insert a");
-        db.upsert_media("/Series/B.S01E01.mkv", "B.S01E01.mkv", Some(1), &parsed("B"), Some("tv"), None, "/")
+        db.upsert_media(MAIN_ACCOUNT, "/Series/B.S01E01.mkv", "B.S01E01.mkv", Some(1), &parsed("B"), Some("tv"), None, "/")
             .expect("insert b");
     }
 
@@ -4412,13 +4801,13 @@ mod tests {
     fn library_revision_changes_with_the_library_only() {
         let db = in_memory_db();
         let empty = db.library_revision().expect("rev");
-        db.upsert_media("/Peliculas/A.mkv", "A.mkv", Some(1), &parsed("A"), Some("movie"), None, "/")
+        db.upsert_media(MAIN_ACCOUNT, "/Peliculas/A.mkv", "A.mkv", Some(1), &parsed("A"), Some("movie"), None, "/")
             .expect("insert a");
         let one = db.library_revision().expect("rev");
         assert_ne!(empty, one, "a new file changes it");
         db.save_app_value("tmdb_api_key", "x").expect("save config");
         assert_eq!(one, db.library_revision().expect("rev"), "settings don't");
-        db.upsert_media("/Peliculas/A.mkv", "A.mkv", Some(1), &parsed("A"), Some("movie"), None, "/")
+        db.upsert_media(MAIN_ACCOUNT, "/Peliculas/A.mkv", "A.mkv", Some(1), &parsed("A"), Some("movie"), None, "/")
             .expect("re-scan a");
         assert_eq!(one, db.library_revision().expect("rev"), "a re-scan of the same file doesn't");
         db.reset_library().expect("reset");
@@ -4585,7 +4974,7 @@ mod tests {
             let path = format!("/Compartida/Movies/file{i}.mkv");
             let filename = format!("file{i}.mkv");
             db.upsert_media(
-                &path,
+                MAIN_ACCOUNT, &path,
                 &filename,
                 Some(1024),
                 &parsed(&format!("Movie {i}")),
@@ -4613,9 +5002,9 @@ mod tests {
         let path = "/Compartida/Movies/dup.mkv";
 
         db.begin_batch().expect("begin");
-        db.upsert_media(path, "dup.mkv", Some(100), &parsed("Original"), Some("movie"), None, ftp_root)
+        db.upsert_media(MAIN_ACCOUNT, path, "dup.mkv", Some(100), &parsed("Original"), Some("movie"), None, ftp_root)
             .expect("first upsert");
-        db.upsert_media(path, "dup.mkv", Some(200), &parsed("Updated"), Some("movie"), None, ftp_root)
+        db.upsert_media(MAIN_ACCOUNT, path, "dup.mkv", Some(200), &parsed("Updated"), Some("movie"), None, ftp_root)
             .expect("second upsert");
         db.commit_batch().expect("commit");
 
@@ -4633,7 +5022,7 @@ mod tests {
 
         db.begin_batch().expect("begin");
         db.upsert_media(
-            "/Compartida/Movies/abandoned.mkv",
+            MAIN_ACCOUNT, "/Compartida/Movies/abandoned.mkv",
             "abandoned.mkv",
             Some(999),
             &parsed("Ghost"),
@@ -4665,7 +5054,7 @@ mod tests {
         db.begin_batch().expect("begin");
         for path in &paths {
             let filename = path.rsplit('/').next().unwrap();
-            db.upsert_media(path, filename, Some(1), &parsed(filename), Some("movie"), None, ftp_root)
+            db.upsert_media(MAIN_ACCOUNT, path, filename, Some(1), &parsed(filename), Some("movie"), None, ftp_root)
                 .expect("upsert");
         }
         db.commit_batch().expect("commit");
@@ -4678,7 +5067,7 @@ mod tests {
             "/Compartida/Movies/keep2.mkv".to_string(),
         ];
         let removed = db
-            .delete_media_missing_from_scan(&current, &[])
+            .delete_media_missing_from_scan(MAIN_ACCOUNT, &current, &[])
             .expect("delete_missing");
 
         assert_eq!(removed, 1);
@@ -4696,7 +5085,7 @@ mod tests {
 
         db.begin_batch().expect("begin");
         db.upsert_media(
-            "/Compartida/Movies/orphan.mkv",
+            MAIN_ACCOUNT, "/Compartida/Movies/orphan.mkv",
             "orphan.mkv",
             Some(1),
             &parsed("Orphan"),
@@ -4707,7 +5096,7 @@ mod tests {
         .expect("upsert");
         db.commit_batch().expect("commit");
 
-        let removed = db.delete_media_missing_from_scan(&[], &[]).expect("delete_missing");
+        let removed = db.delete_media_missing_from_scan(MAIN_ACCOUNT, &[], &[]).expect("delete_missing");
         assert_eq!(removed, 1);
         assert_eq!(db.get_all_media().expect("get_all_media").len(), 0);
     }
@@ -4723,12 +5112,12 @@ mod tests {
         db.begin_batch().expect("begin");
         for path in &paths {
             let filename = path.rsplit('/').next().unwrap();
-            db.upsert_media(path, filename, Some(1), &parsed(filename), Some("movie"), None, ftp_root)
+            db.upsert_media(MAIN_ACCOUNT, path, filename, Some(1), &parsed(filename), Some("movie"), None, ftp_root)
                 .expect("upsert");
         }
         db.commit_batch().expect("commit");
 
-        let removed = db.delete_media_missing_from_scan(&paths, &[]).expect("delete_missing");
+        let removed = db.delete_media_missing_from_scan(MAIN_ACCOUNT, &paths, &[]).expect("delete_missing");
         assert_eq!(removed, 0);
         assert_eq!(db.get_all_media().expect("get_all_media").len(), 5);
     }
@@ -4748,7 +5137,7 @@ mod tests {
         db.begin_batch().expect("begin");
         for path in &paths {
             let filename = path.rsplit('/').next().unwrap();
-            db.upsert_media(path, filename, Some(1), &parsed(filename), Some("movie"), None, ftp_root)
+            db.upsert_media(MAIN_ACCOUNT, path, filename, Some(1), &parsed(filename), Some("movie"), None, ftp_root)
                 .expect("upsert");
         }
         db.commit_batch().expect("commit");
@@ -4761,7 +5150,7 @@ mod tests {
             "/Compartida/Series 100%_x".to_string(),
         ];
         let removed = db
-            .delete_media_missing_from_scan(&current, &unlisted)
+            .delete_media_missing_from_scan(MAIN_ACCOUNT, &current, &unlisted)
             .expect("delete_missing");
 
         // gone.mkv was in a listed folder and SeriesExtra only shares a prefix
@@ -4786,20 +5175,20 @@ mod tests {
         let root = "/Compartida";
         let path = "/Compartida/Movies/obscure.mkv";
         let first = db
-            .upsert_media(path, "obscure.mkv", Some(1), &parsed("Obscure"), Some("movie"), None, root)
+            .upsert_media(MAIN_ACCOUNT, path, "obscure.mkv", Some(1), &parsed("Obscure"), Some("movie"), None, root)
             .expect("upsert");
         assert!(first.needs_metadata, "new rows always go to TMDB");
 
         // Without an answer (e.g. a network error) the next index retries it.
         let again = db
-            .upsert_media(path, "obscure.mkv", Some(1), &parsed("Obscure"), Some("movie"), None, root)
+            .upsert_media(MAIN_ACCOUNT, path, "obscure.mkv", Some(1), &parsed("Obscure"), Some("movie"), None, root)
             .expect("upsert");
         assert!(again.needs_metadata);
 
         // TMDB answered "no match": the next 15-minute index leaves it alone.
         db.mark_metadata_checked(&[first.id]).expect("mark");
         let later = db
-            .upsert_media(path, "obscure.mkv", Some(1), &parsed("Obscure"), Some("movie"), None, root)
+            .upsert_media(MAIN_ACCOUNT, path, "obscure.mkv", Some(1), &parsed("Obscure"), Some("movie"), None, root)
             .expect("upsert");
         assert!(!later.needs_metadata);
         assert!(db.metadata_checked_map().expect("map").contains_key(&first.id));
@@ -4814,14 +5203,14 @@ mod tests {
             .unwrap();
         }
         let next_day = db
-            .upsert_media(path, "obscure.mkv", Some(1), &parsed("Obscure"), Some("movie"), None, root)
+            .upsert_media(MAIN_ACCOUNT, path, "obscure.mkv", Some(1), &parsed("Obscure"), Some("movie"), None, root)
             .expect("upsert");
         assert!(next_day.needs_metadata);
 
         // A renamed file (new parsed title) is looked up right away.
         db.mark_metadata_checked(&[first.id]).expect("mark");
         let renamed = db
-            .upsert_media(path, "obscure.mkv", Some(1), &parsed("Obscure Fixed"), Some("movie"), None, root)
+            .upsert_media(MAIN_ACCOUNT, path, "obscure.mkv", Some(1), &parsed("Obscure Fixed"), Some("movie"), None, root)
             .expect("upsert");
         assert!(renamed.needs_metadata);
         assert!(!db.metadata_checked_map().expect("map").contains_key(&first.id));
@@ -4887,7 +5276,7 @@ mod tests {
         let ep = format!("{old}/Show (2023) S03E01 WEB DL 1080p.mkv");
         db.record_watchlist_grab(&ep[1..], &ep, 7, "Show (2023) S03E01 WEB DL 1080p.mkv").expect("grab");
 
-        assert_eq!(db.rename_ftp_dir(old, new, "/").expect("rename"), 1);
+        assert_eq!(db.rename_ftp_dir(MAIN_ACCOUNT, old, new, "/").expect("rename"), 1);
 
         let conn = db.conn.lock().unwrap();
         let (path, rel, title): (String, String, String) = conn
@@ -5387,6 +5776,125 @@ mod tests {
         assert_eq!(db.get_watchlist(0).expect("list")[0].profile_id, 1);
     }
 
+    // ── FTP accounts ──────────────────────────────────────────────────────
+
+    fn account(name: &str, host: &str) -> FtpAccount {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "color": "teal", "host": host, "port": 21, "user": "u", "pass": "pw", "root": "/"
+        }))
+        .expect("account json")
+    }
+
+    #[test]
+    fn a_one_account_library_migrates_keeping_ids_and_matches() {
+        let dir = std::env::temp_dir().join(format!("boxteam-migrate-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("library.db");
+        let db = Db::open_at_for_tests(&path);
+        for f in ["A.mkv", "B.mkv", "C.mkv"] {
+            db.upsert_media(MAIN_ACCOUNT, &format!("/P/{f}"), f, Some(7), &parsed(f), Some("movie"), None, "/").expect("upsert");
+        }
+        {
+            // Back to the layout of the version before: UNIQUE path, no account.
+            let conn = db.conn.lock().expect("lock");
+            conn.execute_batch(
+                "DELETE FROM media_items WHERE filename = 'A.mkv';
+                 UPDATE media_items SET tmdb_id = 42, manual_match = 1 WHERE filename = 'C.mkv';
+                 DROP INDEX idx_media_account_path;
+                 DROP INDEX idx_media_account_relative_path;
+                 ALTER TABLE media_items DROP COLUMN account_id;
+                 DROP TABLE ftp_accounts;",
+            ).expect("old layout");
+            let sql: String = conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'media_items'", [], |r| r.get(0)).expect("sql");
+            let old = sql.replacen("media_items", "old_items", 1).replacen("TEXT NOT NULL", "TEXT UNIQUE NOT NULL", 1);
+            conn.execute_batch(&format!("{old}; INSERT INTO old_items SELECT * FROM media_items;
+                DROP TABLE media_items; ALTER TABLE old_items RENAME TO media_items;")).expect("old table");
+            assert!(Db::has_single_account_media(&conn).expect("layout"));
+        }
+        let rows = |db: &Db| -> Vec<(i64, String, Option<i64>, Option<i64>)> {
+            let conn = db.conn.lock().expect("lock");
+            let mut stmt = conn.prepare("SELECT id, ftp_path, tmdb_id, manual_match FROM media_items ORDER BY id").expect("sql");
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).expect("query");
+            rows.collect::<Result<_, _>>().expect("rows")
+        };
+        let before = rows(&db);
+        {
+            let conn = db.conn.lock().expect("lock");
+            Db::backup_before_accounts(&conn, &dir).expect("backup");
+            Db::apply_migrations(&conn).expect("migrate");
+            Db::apply_migrations(&conn).expect("migrate twice");
+            assert!(!Db::has_single_account_media(&conn).expect("layout"));
+            // Already migrated: no second copy.
+            Db::backup_before_accounts(&conn, &dir).expect("backup");
+        }
+        assert_eq!(rows(&db), before);
+        assert!(db.get_all_media().expect("media").iter().all(|i| i.account_id == MAIN_ACCOUNT));
+        let copies: Vec<_> = std::fs::read_dir(dir.join("backups")).expect("backups").flatten().collect();
+        assert_eq!(copies.len(), 1);
+        // The copy is the library of the old version, whole.
+        let copy = Connection::open(copies[0].path()).expect("copy");
+        assert!(Db::has_single_account_media(&copy).expect("layout"));
+        let n: i64 = copy.query_row("SELECT COUNT(*) FROM media_items", [], |r| r.get(0)).expect("count");
+        assert_eq!(n, 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn accounts_keep_their_rows_apart() {
+        let db = in_memory_db();
+        let other = db.save_ftp_account(account("Amigo", "b.example.test")).expect("save");
+        let add = |acc: i64, path: &str, root: &str| {
+            db.upsert_media(acc, path, "a.mkv", Some(1), &parsed("A"), Some("movie"), None, root).expect("upsert")
+        };
+        let a = add(MAIN_ACCOUNT, "/m/A/a.mkv", "/m");
+        let b = add(other, "/m/A/a.mkv", "/m");
+        // Same path and then same relative path: still two rows.
+        let c = add(other, "/x/A/a.mkv", "/x");
+        assert!(a.is_new && b.is_new && a.id != b.id);
+        assert_eq!(c.id, b.id);
+        assert_eq!(add(MAIN_ACCOUNT, "/m/A/a.mkv", "/m").id, a.id);
+
+        // Cleaning one up leaves the other alone.
+        assert_eq!(db.delete_media_missing_from_scan(MAIN_ACCOUNT, &[], &[]).expect("cleanup"), 1);
+        assert_eq!(db.get_all_media().expect("media").iter().map(|i| i.account_id).collect::<Vec<_>>(), [other]);
+
+        assert_eq!(db.delete_ftp_account(other).expect("delete"), 1);
+        assert!(db.load_config_for(other).is_err());
+        assert!(db.delete_ftp_account(MAIN_ACCOUNT).is_err());
+    }
+
+    #[test]
+    fn saving_accounts_checks_names_servers_and_the_default() {
+        let db = in_memory_db();
+        let id = db.save_ftp_account(account("Amigo", "b.example.test")).expect("save");
+        assert!(db.save_ftp_account(account("amigo", "c.example.test")).is_err());
+        assert!(db.save_ftp_account(account("Otra", "b.example.test")).is_err());
+        assert!(db.save_ftp_account(FtpAccount { id: 99, ..account("Nueva", "z.example.test") }).is_err());
+
+        assert_eq!(db.default_ftp_account().expect("default"), MAIN_ACCOUNT);
+        db.save_ftp_account(FtpAccount { id, is_default: true, ..account("Amigo", "b.example.test") }).expect("default");
+        assert_eq!(db.default_ftp_account().expect("default"), id);
+        // No uploads allowed: the main one is the default again.
+        db.save_ftp_account(FtpAccount { id, is_default: true, allow_uploads: false, ..account("Amigo", "b.example.test") }).expect("save");
+        assert_eq!(db.default_ftp_account().expect("default"), MAIN_ACCOUNT);
+
+        let before = crate::ftp::ConfigStamp::now(id);
+        db.save_ftp_account(FtpAccount { id, pass: "new".into(), ..account("Amigo", "b.example.test") }).expect("save");
+        assert!(!before.is_current());
+    }
+
+    #[test]
+    fn only_flagged_accounts_count_for_requests() {
+        let db = in_memory_db();
+        let other = db.save_ftp_account(account("Privada", "b.example.test")).expect("save");
+        let name = "X {tmdb-5}.mkv";
+        db.upsert_media(other, &format!("/m/{name}"), name, Some(1), &parsed("X"), Some("movie"), None, "/").expect("upsert");
+        assert!(db.tagged_library_rows().expect("rows").is_empty());
+        db.save_ftp_account(FtpAccount { id: other, count_peticiones: true, ..account("Privada", "b.example.test") }).expect("save");
+        assert_eq!(db.tagged_library_rows().expect("rows").len(), 1);
+    }
+
     fn config_with_port(port: u16) -> AppConfig {
         serde_json::from_value(serde_json::json!({
             "ftp_host": "ftp.example.test",
@@ -5408,9 +5916,9 @@ mod tests {
         let db = in_memory_db();
         db.save_config(&config_with_port(21)).expect("first save");
 
-        let before = crate::ftp::ftp_config_generation();
+        let before = crate::ftp::ftp_config_generation(MAIN_ACCOUNT);
         db.save_config(&config_with_port(10015)).expect("port change");
         // Other tests may bump it too, so only "it moved" is checked here.
-        assert!(crate::ftp::ftp_config_generation() > before);
+        assert!(crate::ftp::ftp_config_generation(MAIN_ACCOUNT) > before);
     }
 }

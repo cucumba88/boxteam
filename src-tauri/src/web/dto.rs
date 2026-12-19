@@ -103,6 +103,9 @@ pub struct QueueDownloadRequest {
     /// Download again even if a complete copy is already on disk.
     #[serde(default)]
     pub replace_existing: bool,
+    /// FTP account of the file; the main one when missing.
+    #[serde(default)]
+    pub account_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
