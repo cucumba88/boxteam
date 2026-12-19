@@ -260,6 +260,7 @@ pub fn run() {
             commands::update_telegram_sub,
             commands::revoke_telegram_sub,
             commands::test_peticiones_server,
+            commands::list_peticiones_accounts,
             commands::get_peticiones_status,
             commands::connect_peticiones,
             commands::connect_peticiones_ftp,

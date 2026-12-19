@@ -212,6 +212,7 @@ fn build_router(state: AppState) -> Router {
         .route("/peticiones/{id}/note",                 post(handlers::set_peticion_note_handler))
         .route("/peticiones/{id}/autodl",               put(handlers::set_peticion_autodl_handler))
         .route("/peticiones/autodl",                    get(handlers::list_peticion_autodl_handler))
+        .route("/peticiones/accounts",                  get(handlers::list_peticiones_accounts_handler))
         .route("/peticiones/account",                   get(handlers::get_peticiones_account_handler).post(handlers::connect_peticiones_handler).delete(handlers::disconnect_peticiones_handler))
         .route("/peticiones/login",                     get(handlers::peticiones_login_options_handler))
         .route("/peticiones/profile",                   get(handlers::peticiones_profile_handler))

@@ -54,12 +54,24 @@ pub struct FtpAccount {
     /// Same JSON as `AppConfig::folder_types`.
     #[serde(default)]
     pub folder_types: String,
-    /// Titles of this account count as uploaded for Peticiones.
+    /// Titles of this account count as uploaded for Peticiones: on its own
+    /// request server when it has one, else on the main account's.
     #[serde(default)]
     pub count_peticiones: bool,
-    /// Uploads to this account are announced in the Telegram channel.
+    /// Uploads to this account are announced in a Telegram channel.
     #[serde(default)]
     pub notify_telegram: bool,
+    /// Request server ("Cuenta BoxTeam") of this account, "" = none. For
+    /// [`MAIN_ACCOUNT`] this and the channel mirror the app settings, and are
+    /// only changed there.
+    #[serde(default)]
+    pub peticiones_url: String,
+    /// Own announcement channel; "" = the main account's. The bot may be the
+    /// main one's too (empty token).
+    #[serde(default)]
+    pub telegram_bot_token: String,
+    #[serde(default)]
+    pub telegram_chat_id: String,
     /// Offered as a destination in the upload form.
     #[serde(default = "yes")]
     pub allow_uploads: bool,
@@ -142,6 +154,9 @@ impl FtpAccount {
         if [&self.host, &self.user, &self.pass, &self.root].into_iter().any(|v| has_control(v)) {
             return Err("Los datos de conexión contienen caracteres no válidos.".into());
         }
+        self.peticiones_url = crate::peticiones::normalize_url(&self.peticiones_url)?;
+        self.telegram_bot_token = self.telegram_bot_token.trim().to_string();
+        self.telegram_chat_id = self.telegram_chat_id.trim().to_string();
         if self.folder_types.trim().is_empty() {
             self.folder_types = "{}".into();
         }
@@ -149,6 +164,38 @@ impl FtpAccount {
             .map_err(|_| "Los tipos de carpeta no son válidos.".to_string())?;
         Ok(self)
     }
+}
+
+/// Bot token and chat where uploads to `account_id` are announced, if
+/// anywhere. An account without a channel of its own uses the main one's.
+pub fn telegram_channel(accounts: &[FtpAccount], account_id: i64) -> Option<(String, String)> {
+    let a = accounts.iter().find(|a| a.id == account_id && a.notify_telegram)?;
+    let main = accounts.iter().find(|a| a.id == MAIN_ACCOUNT)?;
+    let chat = if a.telegram_chat_id.is_empty() { &main.telegram_chat_id } else { &a.telegram_chat_id };
+    // A bot of its own only goes with a chat of its own.
+    let token = if a.telegram_chat_id.is_empty() || a.telegram_bot_token.is_empty() {
+        &main.telegram_bot_token
+    } else {
+        &a.telegram_bot_token
+    };
+    (!token.is_empty() && !chat.is_empty()).then(|| (token.clone(), chat.clone()))
+}
+
+/// Request server → the accounts whose titles it is told about.
+pub fn report_targets(accounts: &[FtpAccount]) -> std::collections::BTreeMap<String, Vec<i64>> {
+    let main_url = accounts.iter().find(|a| a.id == MAIN_ACCOUNT).map_or("", |a| &a.peticiones_url);
+    let mut out = std::collections::BTreeMap::<String, Vec<i64>>::new();
+    for a in accounts {
+        let url = match (a.id, a.peticiones_url.as_str()) {
+            (MAIN_ACCOUNT, _) | (_, "") if a.count_peticiones => main_url,
+            (MAIN_ACCOUNT, _) | (_, "") => continue,
+            (_, own) => own,
+        };
+        if !url.is_empty() {
+            out.entry(url.to_string()).or_default().push(a.id);
+        }
+    }
+    out
 }
 
 pub fn summaries(db: &crate::db::Db) -> Result<Vec<FtpAccountSummary>, String> {
@@ -227,7 +274,10 @@ pub async fn delete_ftp_account(
     downloads: tauri::State<'_, crate::downloads::SharedQueue>,
     app: tauri::AppHandle,
 ) -> Result<usize, String> {
-    remove(db.inner(), downloads.inner(), &app, id)
+    let sessions = db.peticiones_sessions_of(id)?;
+    let removed = remove(db.inner(), downloads.inner(), &app, id)?;
+    crate::peticiones::end_sessions(sessions);
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -259,6 +309,31 @@ mod tests {
         assert!(FtpAccount { port: 0, ..account() }.validated().is_err());
         assert!(FtpAccount { user: "a\r\nDELE x".into(), ..account() }.validated().is_err());
         assert!(FtpAccount { folder_types: "[1]".into(), ..account() }.validated().is_err());
+    }
+
+    #[test]
+    fn each_account_has_its_channel_and_its_request_server() {
+        let acc = |id, url: &str, token: &str, chat: &str, on| FtpAccount {
+            id, peticiones_url: url.into(), telegram_bot_token: token.into(), telegram_chat_id: chat.into(),
+            notify_telegram: on, count_peticiones: on, ..account()
+        };
+        let all = [
+            acc(1, "https://a", "t1", "c1", true),
+            acc(2, "https://b", "t2", "c2", true),
+            acc(3, "", "", "c3", true),  // own chat, main bot
+            acc(4, "", "t4", "", true),  // no chat: all from the main one
+            acc(5, "", "t5", "c5", false),
+            acc(6, "https://a", "", "", false), // same server as the main one
+        ];
+        let channel = |id| telegram_channel(&all, id);
+        let is = |t: &str, c: &str| Some((t.to_string(), c.to_string()));
+        assert_eq!([channel(1), channel(2), channel(3)], [is("t1", "c1"), is("t2", "c2"), is("t1", "c3")]);
+        assert_eq!([channel(4), channel(5), channel(9)], [is("t1", "c1"), None, None]);
+        let targets = report_targets(&all);
+        assert_eq!(targets.into_iter().collect::<Vec<_>>(), [
+            ("https://a".to_string(), vec![1, 3, 4, 6]),
+            ("https://b".to_string(), vec![2]),
+        ]);
     }
 
     #[test]
