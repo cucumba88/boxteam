@@ -73,6 +73,8 @@ export const WEB_ROUTES: Record<
       pass: a.pass,
       tls: a.tls,
       tls_accept_invalid_certs: a.tlsAcceptInvalidCerts,
+      sftp: a.sftp ?? false,
+      sftp_host_key: a.sftpHostKey ?? "",
       root: a.root,
     },
   ],
@@ -271,6 +273,19 @@ export const WEB_ROUTES: Record<
   get_ftp_accounts: ["GET", "/ftp/accounts"],
   save_ftp_account: (a) => ["PUT", "/ftp/accounts", a.account],
   delete_ftp_account: (a) => ["DELETE", `/ftp/accounts/${a.id}`],
+  detect_ftp_connection: (a) => [
+    "POST",
+    "/ftp/detect",
+    {
+      host: a.host,
+      port: a.port,
+      user: a.user,
+      pass: a.pass,
+      root: a.root,
+      sftp: a.sftp ?? false,
+      sftp_host_key: a.sftpHostKey ?? "",
+    },
+  ],
   test_ftp_connection: (a) => [
     "POST",
     "/ftp/test",
@@ -281,6 +296,8 @@ export const WEB_ROUTES: Record<
       pass: a.pass,
       tls: a.tls,
       tls_accept_invalid_certs: a.tlsAcceptInvalidCerts,
+      sftp: a.sftp ?? false,
+      sftp_host_key: a.sftpHostKey ?? "",
     },
   ],
 };

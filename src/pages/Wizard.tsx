@@ -12,6 +12,8 @@ import StepConfirm, {
   type ConfirmEditTarget,
 } from "../components/wizard/StepConfirm";
 import type { FtpAccount } from "../features/accounts/types";
+import { toServer } from "../components/wizard/ftpForm";
+import { connectionArgs } from "../features/accounts/protocol";
 import type { WizardConfig } from "../components/wizard/types";
 import { isTauri } from "../lib/transport";
 import { t } from "../utils/i18n";
@@ -214,6 +216,8 @@ export default function Wizard({
     ftp_root: DEFAULT_FTP_ROOT,
     ftp_tls: false,
     ftp_tls_accept_invalid_certs: false,
+    ftp_sftp: false,
+    ftp_sftp_host_key: "",
     tmdb_api_key: "",
     default_language: "es",
     download_folder: "",
@@ -291,15 +295,7 @@ export default function Wizard({
     if (currentStep?.id === "ftp") {
       setTransitioning(true);
       try {
-        const dirs = await invoke<string[]>("ftp_list_root_dirs_preview", {
-          host: merged.ftp_host,
-          port: merged.ftp_port,
-          user: merged.ftp_user,
-          pass: merged.ftp_pass,
-          root: merged.ftp_root,
-          tls: merged.ftp_tls,
-          tlsAcceptInvalidCerts: merged.ftp_tls_accept_invalid_certs,
-        });
+        const dirs = await invoke<string[]>("ftp_list_root_dirs_preview", connectionArgs(toServer(merged)));
         merged.folder_types = mergeInferredFolderTypes(
           merged.folder_types,
           dirs,

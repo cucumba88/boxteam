@@ -6,6 +6,7 @@ mod discover;
 mod downloads;
 mod env_compat;
 mod ftp;
+mod sftp;
 mod omdb;
 mod parser;
 #[cfg(test)]
@@ -23,6 +24,8 @@ mod tvdb;
 mod uploads;
 #[cfg(test)]
 mod test_ftp;
+#[cfg(test)]
+mod test_sftp;
 mod watchlist_quality;
 mod web;
 
@@ -161,6 +164,7 @@ pub fn run() {
             accounts::delete_ftp_account,
             commands::ftp_list_raw,
             commands::test_ftp_connection,
+            commands::detect_ftp_connection,
             commands::test_tmdb_key,
             commands::test_omdb_key,
             commands::test_tvdb_key,

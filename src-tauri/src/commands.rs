@@ -1367,6 +1367,8 @@ pub async fn test_ftp_connection(
     pass: String,
     tls: Option<bool>,
     tls_accept_invalid_certs: Option<bool>,
+    sftp: Option<bool>,
+    sftp_host_key: Option<String>,
 ) -> Result<(), String> {
     crate::ftp::test_connection(&crate::ftp::FtpEndpoint {
         host,
@@ -1375,8 +1377,35 @@ pub async fn test_ftp_connection(
         pass,
         tls: tls.unwrap_or(false),
         tls_accept_invalid_certs: tls_accept_invalid_certs.unwrap_or(false),
+        sftp: sftp.unwrap_or(false),
+        host_key: sftp_host_key.unwrap_or_default(),
     })
     .await
+}
+
+/// Works out how to connect to a server (see `ftp::detect`).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn detect_ftp_connection(
+    host: String,
+    port: u16,
+    user: String,
+    pass: String,
+    root: String,
+    sftp: Option<bool>,
+    sftp_host_key: Option<String>,
+) -> Result<crate::ftp::Detected, String> {
+    let ep = crate::ftp::FtpEndpoint {
+        host,
+        port,
+        user,
+        pass,
+        tls: false,
+        tls_accept_invalid_certs: false,
+        sftp: false,
+        host_key: sftp_host_key.unwrap_or_default(),
+    };
+    crate::ftp::detect(&ep, &root, sftp.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -3912,6 +3941,8 @@ pub async fn ftp_list_root_dirs_preview(
     root: String,
     tls: Option<bool>,
     tls_accept_invalid_certs: Option<bool>,
+    sftp: Option<bool>,
+    sftp_host_key: Option<String>,
 ) -> Result<Vec<String>, String> {
     let ep = crate::ftp::FtpEndpoint {
         host,
@@ -3920,6 +3951,8 @@ pub async fn ftp_list_root_dirs_preview(
         pass,
         tls: tls.unwrap_or(false),
         tls_accept_invalid_certs: tls_accept_invalid_certs.unwrap_or(false),
+        sftp: sftp.unwrap_or(false),
+        host_key: sftp_host_key.unwrap_or_default(),
     };
     let entries = crate::ftp::list_raw(&ep, &root).await?;
     Ok(parse_dir_names(entries))

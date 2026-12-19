@@ -106,6 +106,8 @@ interface Config {
   ftp_root: string;
   ftp_tls?: boolean;
   ftp_tls_accept_invalid_certs?: boolean;
+  ftp_sftp?: boolean;
+  ftp_sftp_host_key?: string;
   tmdb_api_key: string;
   default_language: "es" | "en";
   download_folder: string;
@@ -1539,6 +1541,8 @@ export default function Settings({
       ftp_root: fresh.ftp_root,
       ftp_tls: fresh.ftp_tls,
       ftp_tls_accept_invalid_certs: fresh.ftp_tls_accept_invalid_certs,
+      ftp_sftp: fresh.ftp_sftp,
+      ftp_sftp_host_key: fresh.ftp_sftp_host_key,
       folder_types: fresh.folder_types,
     };
     setForm((current) => (current ? { ...current, ...main } : current));

@@ -255,6 +255,10 @@ pub struct TestFtpRequest {
     pub tls: bool,
     #[serde(default)]
     pub tls_accept_invalid_certs: bool,
+    #[serde(default)]
+    pub sftp: bool,
+    #[serde(default)]
+    pub sftp_host_key: String,
 }
 
 #[derive(Debug, Deserialize)]

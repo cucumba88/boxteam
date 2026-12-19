@@ -184,6 +184,7 @@ fn build_router(state: AppState) -> Router {
         .route("/ftp/accounts/names",      get(handlers::ftp_account_names_handler))
         .route("/ftp/accounts/{id}",       delete(handlers::delete_ftp_account_handler))
         .route("/ftp/root-dirs",           post(handlers::ftp_root_dirs_handler))
+        .route("/ftp/detect",              post(handlers::detect_ftp_handler))
         .route("/backup/export",           post(handlers::backup_export_handler))
         .route("/backup/import",           post(handlers::backup_import_handler)
             .layer(DefaultBodyLimit::max(handlers::BACKUP_UPLOAD_LIMIT)))

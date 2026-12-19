@@ -16,6 +16,10 @@ export interface FtpAccount extends FtpAccountSummary {
   root: string;
   tls: boolean;
   tls_accept_invalid_certs: boolean;
+  sftp: boolean;
+  sftp_host_key: string;
+  /** Only in forms, see `protocol.ts`. */
+  auto_protocol?: boolean;
   folder_types: string;
   count_peticiones: boolean;
   notify_telegram: boolean;
