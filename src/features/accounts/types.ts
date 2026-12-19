@@ -23,7 +23,7 @@ export interface FtpAccount extends FtpAccountSummary {
   last_error: string | null;
 }
 
-/** The account whose connection is the one in Settings → FTP. */
+/** The first account: its connection is the one in the app config. */
 export const MAIN_ACCOUNT = 1;
 
 /** Palette keys stored in the database, drawn with the theme's colours. */

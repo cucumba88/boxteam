@@ -33,9 +33,15 @@ function Flag({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Settings → Connection: the list of FTP accounts. */
-export default function AccountsSettings({ language }: { language: AppLanguage }) {
-  const { accounts, error, save, remove } = useAccountsAdmin();
+/** Settings → Connection: the FTP accounts, the main one included. */
+export default function AccountsSettings({
+  language,
+  onMainSaved,
+}: {
+  language: AppLanguage;
+  onMainSaved: () => Promise<void>;
+}) {
+  const { accounts, error, save, remove } = useAccountsAdmin(onMainSaved);
   const [editing, setEditing] = useState<FtpAccount | null>(null);
   const [removing, setRemoving] = useState<FtpAccount | null>(null);
   const [busy, setBusy] = useState(false);

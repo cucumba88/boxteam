@@ -74,6 +74,8 @@ const full = (id, name, color, more) => ({
 let accounts = [full(1, "Principal", "violet"), full(2, "Casa", "teal")];
 const saved = [];
 const queued = [];
+const probed = [];
+const settingsSaved = [];
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
   "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
@@ -113,6 +115,18 @@ await page.route(/\/api\//, async (route) => {
     accounts = accounts.filter((a) => a.id !== id);
     media = media.filter((m) => m.account_id !== id);
     return json(1);
+  }
+  if (path === "/api/ftp/permissions") {
+    probed.push(new URL(request.url()).searchParams.get("account_id"));
+    return json({ connected: true, tls: true, can_list: true, can_create_dirs: true, can_upload: true, can_download: true, can_delete: false, error: null, checked_at: "2026-01-05T10:00:00Z" });
+  }
+  if (path === "/api/settings" && request.method() === "PUT") {
+    settingsSaved.push(request.postDataJSON());
+    return json({ ok: true });
+  }
+  if (path === "/api/settings") {
+    const { host, port, user, pass, root, tls, folder_types } = accounts.find((a) => a.id === 1);
+    return json({ ...STATIC[path], ftp_host: host, ftp_port: port, ftp_user: user, ftp_pass: pass, ftp_root: root, ftp_tls: tls, folder_types });
   }
   if (path === "/api/ftp/root-dirs") return json(["Peliculas", "Series HD", "Copias"]);
   if (path === "/api/downloads" && request.method() === "POST") {
@@ -206,6 +220,27 @@ await check("settings: add an account", async () => {
   assert.equal(saved[0].name, "Amigo");
   assert.equal(saved[0].count_peticiones, false);
   assert.deepEqual(JSON.parse(saved[0].folder_types), { Peliculas: "movie", "Series HD": "tv" });
+});
+await check("settings: the main account is edited in the same place as the rest", async () => {
+  for (const gone of ["Servidor FTP", "Tipos de carpeta"]) assert.equal(await page.getByRole("button", { name: gone }).count(), 0, gone);
+  await page.getByRole("button", { name: "Editar Principal" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Permisos del usuario FTP").waitFor();
+  assert.equal(probed.at(-1), "1");
+  assert.equal(await dialog.getByLabel("Host").inputValue(), "ftp1.example.invalid");
+  await shot("11-editar-principal");
+  await dialog.getByText("Permisos del usuario FTP").scrollIntoViewIfNeeded();
+  await shot("12-permisos");
+  await dialog.getByLabel("Host").fill("nuevo.example.invalid");
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByText("usuario@nuevo.example.invalid").waitFor();
+  // Saving another setting must not bring the old server back.
+  await page.getByRole("button", { name: /^Descargas Controla/ }).click();
+  await page.getByRole("spinbutton").first().fill("3");
+  await page.getByRole("button", { name: /^Guardar/ }).first().click();
+  await page.waitForTimeout(400);
+  assert.equal(settingsSaved.at(-1)?.ftp_host, "nuevo.example.invalid");
 });
 await check("settings: removing an account asks first and drops its titles", async () => {
   await page.getByRole("button", { name: "Quitar Amigo" }).click();

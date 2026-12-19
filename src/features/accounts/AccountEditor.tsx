@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { FolderSearch, Save } from "lucide-react";
+import FtpPermissionsPanel from "../../components/FtpPermissionsPanel";
 import FtpTlsFields from "../../components/FtpTlsFields";
 import Toggle from "../../components/Toggle";
 import Button from "../../components/ui/Button";
@@ -53,8 +54,7 @@ function Field({ text, children }: { text: string; children: (id: string) => Rea
   );
 }
 
-/** Add or edit one account. The main one keeps its connection in the FTP
- *  section of Settings, so here it only has its name, colour and switches. */
+/** Add or edit one account: connection, folder types, uses and permissions. */
 export default function AccountEditor({
   account,
   language,
@@ -73,7 +73,7 @@ export default function AccountEditor({
   const titleId = useId();
   const isMain = form.id === MAIN_ACCOUNT;
   const patch = (values: Partial<FtpAccount>) => setForm((f) => ({ ...f, ...values }));
-  const ready = form.name.trim() !== "" && (isMain || (form.host.trim() !== "" && form.user.trim() !== ""));
+  const ready = form.name.trim() !== "" && form.host.trim() !== "" && form.user.trim() !== "";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -185,61 +185,55 @@ export default function AccountEditor({
             </div>
           </div>
 
-          {isMain ? (
-            <div style={hint}>{t(language, "accounts.mainHint")}</div>
-          ) : (
-            <>
-              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 96px", gap: 12 }}>
-                <Field text={t(language, "settings.host")}>
-                  {(id) => <input id={id} style={formInputStandard} value={form.host} onChange={(e) => patch({ host: e.target.value })} />}
-                </Field>
-                <Field text={t(language, "settings.port")}>
-                  {(id) => (
-                    <input id={id} type="number" min={1} max={65535} style={formInputStandard} value={form.port || ""}
-                      onChange={(e) => patch({ port: Math.min(65535, Math.max(0, Math.trunc(Number(e.target.value)) || 0)) })} />
-                  )}
-                </Field>
-              </div>
-              <div style={row}>
-                <Field text={t(language, "settings.username")}>
-                  {(id) => <input id={id} autoComplete="off" style={formInputStandard} value={form.user} onChange={(e) => patch({ user: e.target.value })} />}
-                </Field>
-                <Field text={t(language, "settings.password")}>
-                  {(id) => <input id={id} type="password" autoComplete="new-password" style={formInputStandard} value={form.pass} onChange={(e) => patch({ pass: e.target.value })} />}
-                </Field>
-              </div>
-              <Field text={t(language, "settings.rootPath")}>
-                {(id) => <input id={id} placeholder="/" style={formInputStandard} value={form.root} onChange={(e) => patch({ root: e.target.value })} />}
-              </Field>
-              <FtpTlsFields
-                language={language}
-                value={{ ftp_tls: form.tls, ftp_tls_accept_invalid_certs: form.tls_accept_invalid_certs }}
-                onChange={(v) => patch({ tls: v.ftp_tls, tls_accept_invalid_certs: v.ftp_tls_accept_invalid_certs })}
-              />
+          <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 96px", gap: 12 }}>
+            <Field text={t(language, "settings.host")}>
+              {(id) => <input id={id} style={formInputStandard} value={form.host} onChange={(e) => patch({ host: e.target.value })} />}
+            </Field>
+            <Field text={t(language, "settings.port")}>
+              {(id) => (
+                <input id={id} type="number" min={1} max={65535} style={formInputStandard} value={form.port || ""}
+                  onChange={(e) => patch({ port: Math.min(65535, Math.max(0, Math.trunc(Number(e.target.value)) || 0)) })} />
+              )}
+            </Field>
+          </div>
+          <div style={row}>
+            <Field text={t(language, "settings.username")}>
+              {(id) => <input id={id} autoComplete="off" style={formInputStandard} value={form.user} onChange={(e) => patch({ user: e.target.value })} />}
+            </Field>
+            <Field text={t(language, "settings.password")}>
+              {(id) => <input id={id} type="password" autoComplete="new-password" style={formInputStandard} value={form.pass} onChange={(e) => patch({ pass: e.target.value })} />}
+            </Field>
+          </div>
+          <Field text={t(language, "settings.rootPath")}>
+            {(id) => <input id={id} placeholder="/" style={formInputStandard} value={form.root} onChange={(e) => patch({ root: e.target.value })} />}
+          </Field>
+          <FtpTlsFields
+            language={language}
+            value={{ ftp_tls: form.tls, ftp_tls_accept_invalid_certs: form.tls_accept_invalid_certs }}
+            onChange={(v) => patch({ tls: v.ftp_tls, tls_accept_invalid_certs: v.ftp_tls_accept_invalid_certs })}
+          />
 
-              <div style={{ display: "grid", gap: 8 }}>
-                <span style={label}>{t(language, "settings.folderTypesTitle")}</span>
-                <span style={hint}>{t(language, "accounts.foldersHint")}</span>
-                <div>
-                  <Button size="sm" variant="secondary" icon={FolderSearch} disabled={!ready || busy != null} onClick={() => void loadFolders()}>
-                    {t(language, busy === "dirs" ? "accounts.connecting" : "accounts.loadFolders")}
-                  </Button>
-                </div>
-                {dirs?.length === 0 && <span style={hint}>{t(language, "accounts.noFolders")}</span>}
-                {folders.map((dir) => (
-                  <label key={dir} style={{ ...row, gridTemplateColumns: "minmax(0, 1fr) minmax(130px, 180px)", alignItems: "center" }}>
-                    <span style={{ fontSize: 13, color: "var(--color-text)", overflowWrap: "anywhere" }}>{dir}</span>
-                    <select style={formSelectStandard} value={types[dir] ?? ""} onChange={(e) => setType(dir, e.target.value)}>
-                      <option value="">{t(language, "settings.ignore")}</option>
-                      {FOLDER_TYPES.map(([value, key]) => (
-                        <option key={value} value={value}>{t(language, key)}</option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-              </div>
-            </>
-          )}
+          <div style={{ display: "grid", gap: 8 }}>
+            <span style={label}>{t(language, "settings.folderTypesTitle")}</span>
+            <span style={hint}>{t(language, "accounts.foldersHint")}</span>
+            <div>
+              <Button size="sm" variant="secondary" icon={FolderSearch} disabled={!ready || busy != null} onClick={() => void loadFolders()}>
+                {t(language, busy === "dirs" ? "accounts.connecting" : "accounts.loadFolders")}
+              </Button>
+            </div>
+            {dirs?.length === 0 && <span style={hint}>{t(language, "accounts.noFolders")}</span>}
+            {folders.map((dir) => (
+              <label key={dir} style={{ ...row, gridTemplateColumns: "minmax(0, 1fr) minmax(130px, 180px)", alignItems: "center" }}>
+                <span style={{ fontSize: 13, color: "var(--color-text)", overflowWrap: "anywhere" }}>{dir}</span>
+                <select style={formSelectStandard} value={types[dir] ?? ""} onChange={(e) => setType(dir, e.target.value)}>
+                  <option value="">{t(language, "settings.ignore")}</option>
+                  {FOLDER_TYPES.map(([value, key]) => (
+                    <option key={value} value={value}>{t(language, key)}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
 
           {SWITCHES.map(([key, title, text]) => (
             <div key={key} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
@@ -256,6 +250,8 @@ export default function AccountEditor({
               />
             </div>
           ))}
+
+          {form.id !== 0 && <FtpPermissionsPanel language={language} accountId={form.id} />}
         </div>
 
         {error && (
@@ -266,7 +262,7 @@ export default function AccountEditor({
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, padding: "14px 20px", borderTop: "1px solid var(--color-border)" }}>
           <Button variant="ghost" onClick={onClose} disabled={busy === "save"}>{t(language, "common.cancel")}</Button>
           <Button type="submit" variant="primary" icon={Save} disabled={!ready || busy != null}>
-            {t(language, busy === "save" ? (isMain ? "common.saving" : "accounts.connecting") : "common.save")}
+            {t(language, busy === "save" ? "common.saving" : "common.save")}
           </Button>
         </div>
       </form>

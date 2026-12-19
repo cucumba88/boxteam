@@ -2806,14 +2806,27 @@ impl Db {
             return Err("Ya hay una cuenta con ese nombre.".into());
         }
         // The same server, user and folder twice would list every file twice.
-        if a.id != MAIN_ACCOUNT
-            && existing.iter().any(|e| {
-                e.id != a.id
-                    && e.same_endpoint(&a.host, a.port, &a.user)
-                    && e.root.trim_end_matches('/') == a.root.trim_end_matches('/')
-            })
-        {
+        if existing.iter().any(|e| {
+            e.id != a.id
+                && e.same_endpoint(&a.host, a.port, &a.user)
+                && e.root.trim_end_matches('/') == a.root.trim_end_matches('/')
+        }) {
             return Err("Ya tienes una cuenta con ese servidor, usuario y carpeta.".into());
+        }
+
+        // The main account's connection lives in the app config. Saving it
+        // there also moves its stored paths when the root changes.
+        if a.id == MAIN_ACCOUNT {
+            let mut config = self.load_config()?;
+            config.ftp_host = a.host.clone();
+            config.ftp_port = a.port;
+            config.ftp_user = a.user.clone();
+            config.ftp_pass = a.pass.clone();
+            config.ftp_root = a.root.clone();
+            config.ftp_tls = a.tls;
+            config.ftp_tls_accept_invalid_certs = a.tls_accept_invalid_certs;
+            config.folder_types = a.folder_types.clone();
+            self.save_config(&config)?;
         }
 
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
@@ -5882,6 +5895,31 @@ mod tests {
         let before = crate::ftp::ConfigStamp::now(id);
         db.save_ftp_account(FtpAccount { id, pass: "new".into(), ..account("Amigo", "b.example.test") }).expect("save");
         assert!(!before.is_current());
+    }
+
+    #[test]
+    fn the_main_account_is_edited_like_the_others() {
+        let db = in_memory_db();
+        db.save_config(&config_with_port(21)).expect("config");
+        let other = db.save_ftp_account(account("Amigo", "b.example.test")).expect("save");
+        let before = crate::ftp::ConfigStamp::now(MAIN_ACCOUNT);
+        let main = || db.ftp_accounts().expect("list").into_iter().find(|a| a.id == MAIN_ACCOUNT).expect("main");
+
+        db.save_ftp_account(FtpAccount { name: "Casa".into(), ..main() }).expect("rename");
+        assert!(before.is_current(), "a new name is not a new connection");
+
+        db.save_ftp_account(FtpAccount {
+            host: "new.example.test".into(), folder_types: r#"{"Cine HD":"movie"}"#.into(), ..main()
+        }).expect("save");
+        let config = db.load_config().expect("config");
+        assert_eq!((config.ftp_host.as_str(), config.ftp_port), ("new.example.test", 21));
+        assert_eq!(config.folder_types, r#"{"Cine HD":"movie"}"#);
+        assert_eq!(main().host, "new.example.test");
+        assert!(!before.is_current());
+
+        // It can't become a copy of another account.
+        let twin = db.ftp_accounts().expect("list").into_iter().find(|a| a.id == other).expect("other");
+        assert!(db.save_ftp_account(FtpAccount { id: MAIN_ACCOUNT, name: "Casa".into(), ..twin }).is_err());
     }
 
     #[test]

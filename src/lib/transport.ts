@@ -257,7 +257,7 @@ export const WEB_ROUTES: Record<
     "/telegram/test-sample",
     { token: a.token, chat_id: a.chatId },
   ],
-  get_ftp_permissions: ["GET", "/ftp/permissions"],
+  get_ftp_permissions: (a) => ["GET", `/ftp/permissions?account_id=${a.accountId}`],
   list_ftp_accounts: ["GET", "/ftp/accounts/names"],
   get_ftp_accounts: ["GET", "/ftp/accounts"],
   save_ftp_account: (a) => ["PUT", "/ftp/accounts", a.account],

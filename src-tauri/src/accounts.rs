@@ -128,9 +128,6 @@ impl FtpAccount {
         if !COLORS.contains(&self.color.as_str()) {
             self.color = COLORS[0].to_string();
         }
-        if self.id == MAIN_ACCOUNT {
-            return Ok(self);
-        }
         self.host = self.host.trim().to_string();
         self.root = self.root.trim().to_string();
         if self.root.is_empty() {

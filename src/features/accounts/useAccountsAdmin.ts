@@ -42,8 +42,9 @@ export function listRootFolders(a: FtpAccount): Promise<string[]> {
   });
 }
 
-/** Settings → FTP accounts: list, save and remove (admins only on the web). */
-export function useAccountsAdmin() {
+/** Settings → FTP accounts: list, save and remove (admins only on the web).
+ *  `onMainSaved`: the main account shares its connection with the app config. */
+export function useAccountsAdmin(onMainSaved: () => Promise<void>) {
   const [accounts, setAccounts] = useState<FtpAccount[] | null>(null);
   const [error, setError] = useState("");
 
@@ -66,14 +67,14 @@ export function useAccountsAdmin() {
     const previous = accounts?.find((a) => a.id === account.id);
     let next = account;
     const reconnect =
-      account.id !== MAIN_ACCOUNT &&
-      (!previous || CONNECTION.some((key) => previous[key] !== account[key]));
+      !previous || CONNECTION.some((key) => previous[key] !== account[key]);
     if (reconnect) {
       // Connect before saving: a wrong password shows here, in the form.
       const dirs = await listRootFolders(account);
       next = { ...account, folder_types: withInferredTypes(account.folder_types, dirs) };
     }
     await call<number>("save_ftp_account", { account: next });
+    if (account.id === MAIN_ACCOUNT) await onMainSaved();
     // Reloads this list and the shared one, and tries uploads again.
     window.dispatchEvent(new Event(FTP_CONFIG_SAVED_EVENT));
     await refreshFtpAccounts();

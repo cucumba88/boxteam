@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import AppIcon from "./AppIcon";
+import { Activity } from "lucide-react";
+import Button from "./ui/Button";
 import type { AppLanguage } from "../utils/mediaLanguage";
 import { t } from "../utils/i18n";
 import { call, isTauri } from "../lib/transport";
@@ -34,7 +35,6 @@ const ROWS: { key: keyof FtpPermissions; label: MessageKey; hint: MessageKey }[]
 ];
 
 const boxStyle: React.CSSProperties = {
-  marginTop: 14,
   borderRadius: "var(--radius)",
   border: "1px solid color-mix(in srgb, var(--color-border) 74%, transparent)",
   background: "color-mix(in srgb, var(--color-bg) 70%, transparent)",
@@ -77,16 +77,16 @@ function Mark({ ok }: { ok: boolean | null }) {
 }
 
 /**
- * Settings → FTP: what the saved FTP account can actually do in the library
+ * Settings → FTP accounts: what a saved account can actually do in the library
  * root. The backend probes it with a temporary folder and file that it
  * removes afterwards.
  */
 export default function FtpPermissionsPanel({
   language,
-  buttonStyle,
+  accountId,
 }: {
   language: AppLanguage;
-  buttonStyle: React.CSSProperties;
+  accountId: number;
 }) {
   const [perms, setPerms] = useState<FtpPermissions | null>(null);
   const [checking, setChecking] = useState(false);
@@ -96,14 +96,14 @@ export default function FtpPermissionsPanel({
     setChecking(true);
     setFailure("");
     try {
-      setPerms(await call<FtpPermissions>("get_ftp_permissions"));
+      setPerms(await call<FtpPermissions>("get_ftp_permissions", { accountId }));
     } catch (error: unknown) {
       setPerms(null);
       setFailure(String(error));
     } finally {
       setChecking(false);
     }
-  }, []);
+  }, [accountId]);
 
   useEffect(() => {
     void probe();
@@ -128,10 +128,9 @@ export default function FtpPermissionsPanel({
           </div>
           <div style={mutedStyle}>{t(language, "ftp.perm.subtitle")}</div>
         </div>
-        <button type="button" onClick={() => void probe()} disabled={checking} style={buttonStyle}>
-          <AppIcon name="activity" size={15} />
+        <Button size="sm" variant="secondary" icon={Activity} onClick={() => void probe()} disabled={checking}>
           {checking ? t(language, "common.testing") : t(language, "ftp.perm.recheck")}
-        </button>
+        </Button>
       </div>
 
       {failure && <div style={{ ...mutedStyle, color: "var(--color-danger)" }}>{failure}</div>}

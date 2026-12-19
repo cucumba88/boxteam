@@ -13,8 +13,8 @@ const messages = {
 
   "accounts.title": { es: "Cuentas FTP", en: "FTP accounts" },
   "accounts.description": {
-    es: "Suma otros servidores a la misma biblioteca. Cada título indica en qué cuenta está.",
-    en: "Add other servers to the same library. Each title shows which account it is on.",
+    es: "Los servidores de tu biblioteca: conexión, carpetas y permisos de cada uno.",
+    en: "The servers behind your library: connection, folders and permissions of each.",
   },
   "accounts.filter": { es: "Cuenta", en: "Account" },
   "accounts.all": { es: "Todas", en: "All" },
@@ -48,10 +48,6 @@ const messages = {
   "accounts.color.blue": { es: "Azul", en: "Blue" },
   "accounts.color.green": { es: "Verde", en: "Green" },
   "accounts.color.red": { es: "Rojo", en: "Red" },
-  "accounts.mainHint": {
-    es: "El servidor, el usuario y los tipos de carpeta de esta cuenta se cambian en sus apartados de Ajustes.",
-    en: "This account's server, user and folder types are changed in their own sections of Settings.",
-  },
   "accounts.foldersHint": {
     es: "Indica qué hay en cada carpeta. Al guardar se reconocen solas las que lo dicen en su nombre.",
     en: "Say what each folder holds. Saving recognises the ones whose name tells it.",
@@ -837,7 +833,6 @@ const messages = {
     en: "Configure FTP, metadata, downloads, media servers, and library behavior using the same panel style as the rest of the app.",
   },
   "settings.close": { es: "Cerrar ajustes", en: "Close settings" },
-  "settings.ftpTitle": { es: "Servidor FTP", en: "FTP Server" },
   "ftp.tls": { es: "Usar FTPS (TLS explícito)", en: "Use FTPS (explicit TLS)" },
   "ftp.tlsHintOff": {
     es: "Desactivado: usuario, contraseña y archivos viajan sin cifrar. Actívalo si tu servidor admite AUTH TLS.",
@@ -899,17 +894,6 @@ const messages = {
   "settings.password": { es: "Contraseña", en: "Password" },
   "settings.rootPath": { es: "Ruta raíz", en: "Root Path" },
   "settings.testConnection": { es: "Probar conexión", en: "Test Connection" },
-  "settings.browseRoot": { es: "Explorar raíz", en: "Browse Root" },
-  "settings.listing": { es: "Listando…", en: "Listing…" },
-  "settings.rootListing": {
-    es: "Listado raíz ({count})",
-    en: "Root listing ({count})",
-  },
-  "settings.dismiss": { es: "Cerrar", en: "Dismiss" },
-  "settings.emptyDirectory": {
-    es: "(directorio vacío)",
-    en: "(empty directory)",
-  },
   "settings.metaTitle": { es: "Metadatos e idioma", en: "Metadata & Language" },
   "settings.metaDescription": {
     es: "Acceso a TMDB y selección del idioma por defecto al abrir la app.",
@@ -1226,32 +1210,12 @@ const messages = {
     en: "Use your server URL and X-Plex-Token from Plex Web or the claim flow.",
   },
   "settings.folderTypesTitle": { es: "Tipos de carpeta", en: "Folder Types" },
-  "settings.folderTypesDescription": {
-    es: "Asigna tus carpetas raíz del FTP a películas, series, documentales o contenido mixto para mejorar la categorización.",
-    en: "Map your FTP root folders to movies, TV shows, documentaries, or mixed content for better categorization.",
-  },
-  "settings.folderTypesHelp": {
-    es: "Estas asignaciones alimentan las pestañas de categorías, el emparejamiento con TMDB y las carpetas de destino.",
-    en: "These mappings drive category tabs, metadata matching, and destination folders.",
-  },
-  "settings.loadRootFolders": {
-    es: "Cargar carpetas raíz FTP",
-    en: "Load FTP Root Folders",
-  },
   "settings.loading": { es: "Cargando…", en: "Loading…" },
-  "settings.folderRowHelp": {
-    es: "Elige cómo debe aparecer el contenido de esta carpeta raíz en la librería.",
-    en: "Choose how content inside this root folder should appear in the library.",
-  },
   "settings.ignore": { es: "Ignorar", en: "Ignore" },
   "settings.movies": { es: "Películas", en: "Movies" },
   "settings.tvShows": { es: "Series", en: "TV Shows" },
   "settings.documentaries": { es: "Documentales", en: "Documentaries" },
   "settings.mixed": { es: "Mixto (auto-detectar)", en: "Mixed (auto-detect)" },
-  "settings.noRootFolders": {
-    es: "Todavía no se han cargado carpetas raíz del FTP.",
-    en: "No FTP root folders loaded yet.",
-  },
   "settings.footerHelp": {
     es: "Guarda los cambios ahora o guarda y lanza un nuevo escaneo de la librería inmediatamente.",
     en: "Save configuration changes now, or save and trigger a fresh library scan immediately.",
@@ -1351,8 +1315,8 @@ const messages = {
   },
   "settingsNav.connection": { es: "Conexión", en: "Connection" },
   "settingsNav.connectionDesc": {
-    es: "Servidor FTP, descargas, servidores multimedia e interfaz web.",
-    en: "FTP server, downloads, media servers and web interface.",
+    es: "Cuentas FTP, descargas, servidores multimedia e interfaz web.",
+    en: "FTP accounts, downloads, media servers and web interface.",
   },
   "settingsNav.notifications": { es: "Avisos", en: "Notifications" },
   "settingsNav.notificationsDesc": {
