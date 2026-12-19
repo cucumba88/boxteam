@@ -198,6 +198,7 @@ fn build_router(state: AppState) -> Router {
         .route("/watchlist/{tmdb_id}/seasons",  get(handlers::watchlist_seasons_handler))
         .route("/discover",                get(handlers::discover_handler))
         .route("/discover/providers",      get(handlers::discover_providers_handler))
+        .route("/trailers",                get(handlers::trailers_handler))
         .route("/quality-profiles",             get(handlers::get_profiles_handler).post(handlers::create_profile_handler))
         .route("/quality-profiles/{id}",        put(handlers::update_profile_handler).delete(handlers::delete_profile_handler))
         .route("/notifications/subscription",         get(handlers::get_telegram_sub_handler).put(handlers::update_telegram_sub_handler).delete(handlers::revoke_telegram_sub_handler))
@@ -330,6 +331,7 @@ async fn security_headers_middleware(
     // Inline style/script are used by Vite for HMR in dev and by inline `style` attributes
     // throughout the codebase, so 'unsafe-inline' is required. The data: scheme is needed
     // for PWA icons / inline SVGs. wss: covers the live event websocket.
+    // frame-src: YouTube's privacy-enhanced player, for trailers only.
     h.insert(
         "content-security-policy",
         axum::http::HeaderValue::from_static(
@@ -339,6 +341,7 @@ async fn security_headers_middleware(
              style-src 'self' 'unsafe-inline'; \
              script-src 'self' 'unsafe-inline'; \
              font-src 'self' data:; \
+             frame-src https://www.youtube-nocookie.com; \
              frame-ancestors 'none'; \
              base-uri 'self'",
         ),

@@ -89,7 +89,8 @@ export default function WatchlistButton({
   const dialog = (
     // Portal events still bubble through the React tree: keep clicks in the
     // dialog from reaching a card's onClick (which opens the detail page).
-    <span onClick={(e) => e.stopPropagation()}>
+    // No box of its own: an empty one would add a gap in flex rows.
+    <span style={{ display: "contents" }} onClick={(e) => e.stopPropagation()}>
       <ConfirmDialog
         open={confirmRemove}
         title={es ? "Quitar del seguimiento" : "Stop following"}

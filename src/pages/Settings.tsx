@@ -527,7 +527,7 @@ function PreferencesSection({ language }: { language: AppLanguage }) {
   return (
     <SectionCard
       group="general"
-      keywords="pestaña inicial orden vista predeterminada default tab sort view"
+      keywords="pestaña inicial orden vista predeterminada tráiler trailer youtube default tab sort view"
       icon={SlidersHorizontal}
       title={t(language, "settings.preferencesTitle")}
       description={t(language, "settings.preferencesDescription")}
@@ -643,6 +643,25 @@ function PreferencesSection({ language }: { language: AppLanguage }) {
               );
             })}
           </div>
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 16,
+          }}
+        >
+          <div style={{ display: "grid", gap: 4 }}>
+            <span style={labelStyle}>{t(language, "settings.showTrailers")}</span>
+            <span style={subtextStyle}>{t(language, "settings.showTrailersHint")}</span>
+          </div>
+          <Toggle
+            label={t(language, "settings.showTrailers")}
+            checked={prefs.showTrailers}
+            onChange={(showTrailers) => writePrefs({ showTrailers })}
+          />
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end" }}>

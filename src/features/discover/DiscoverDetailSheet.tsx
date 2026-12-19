@@ -5,6 +5,7 @@ import Button from "../../components/ui/Button";
 import StatusBadge from "../../components/ui/StatusBadge";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { useIsMobile } from "../../hooks/useIsMobile";
+import TrailerButton from "../trailers/TrailerButton";
 import { errorMessage } from "../peticiones/types";
 import { shortDate, yearOf } from "./discoverState";
 import { TMDB_BACKDROP, TMDB_POSTER, type DiscoverItem, type DiscoverStatus } from "./types";
@@ -314,6 +315,14 @@ export default function DiscoverDetailSheet({
               justifyContent: "flex-end",
             }}
           >
+            <TrailerButton
+              mediaType={item.media_type === "tv" ? "tv" : "movie"}
+              tmdbId={item.id}
+              title={item.title}
+              language={es ? "es" : "en"}
+              size="md"
+              block={isMobile}
+            />
             {followButton}
             {primary}
           </div>

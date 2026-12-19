@@ -44,6 +44,7 @@ import {
   formatReleaseType,
   formatResolution,
 } from "../lib/format";
+import TrailerButton from "../features/trailers/TrailerButton";
 import WatchlistButton from "../features/watchlist/WatchlistButton";
 import type { AddWatchlistParams } from "../features/watchlist/types";
 
@@ -733,6 +734,15 @@ export default function DetailPage({
                 )}
                 <span>{downloadLabel}</span>
               </button>
+            )}
+
+            {item.tmdb_id != null && (
+              <TrailerButton
+                mediaType={item.tmdb_type === "tv" || item.media_type === "tv" ? "tv" : "movie"}
+                tmdbId={item.tmdb_id}
+                title={title}
+                language={language}
+              />
             )}
 
             {item.tmdb_id != null && watchlistedTmdbIds && onAddToWatchlist && (

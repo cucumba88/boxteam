@@ -357,3 +357,10 @@ pub struct DiscoverQuery {
     pub media_type: String,
     pub provider: Option<i64>,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct TrailersQuery {
+    pub media_type: String,
+    pub tmdb_id: i64,
+    pub language: String,
+}

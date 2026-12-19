@@ -19,6 +19,8 @@ const DESKTOP_ONLY = new Set([
   "check_ffprobe",
   // native folder / settings checks gated in Settings and the wizard
   "open_download_folder",
+  // the browser frames YouTube directly; only the app needs the local page
+  "get_trailer_player_url",
 ]);
 
 type AxumRoute = { method: string; pattern: RegExp; path: string };

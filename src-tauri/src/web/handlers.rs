@@ -1735,6 +1735,23 @@ pub async fn discover_providers_handler(
     Ok(Json(list))
 }
 
+/// GET /trailers?media_type=movie|tv&tmdb_id=<id>&language=es|en
+pub async fn trailers_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<TrailersQuery>,
+) -> ApiResult<Json<Vec<crate::trailers::Trailer>>> {
+    let media = crate::trailers::parse_media(&q.media_type)
+        .ok_or_else(|| ApiError::bad_request("Tipo de contenido desconocido."))?;
+    let language = crate::trailers::parse_language(&q.language)
+        .ok_or_else(|| ApiError::bad_request("Idioma desconocido."))?;
+    let api_key = state.db.load_config().map_err(ApiError::from)?.tmdb_api_key;
+    let list = crate::trailers::fetch(&api_key, media, q.tmdb_id, language)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(list))
+}
+
 // ── WebSocket event stream ────────────────────────────────────────────────────
 
 /// Upgrades a connection to a WebSocket that subscribes to all server-push

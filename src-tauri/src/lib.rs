@@ -16,6 +16,8 @@ mod season_folder;
 mod telegram;
 mod upload_notify;
 mod tmdb;
+mod trailer_player;
+mod trailers;
 mod tvdb;
 mod uploads;
 #[cfg(test)]
@@ -211,6 +213,8 @@ pub fn run() {
             commands::get_tv_seasons,
             commands::get_discover,
             commands::get_discover_providers,
+            commands::get_trailers,
+            commands::get_trailer_player_url,
             commands::get_quality_profiles,
             commands::create_quality_profile,
             commands::update_quality_profile,
