@@ -4033,6 +4033,28 @@ pub async fn get_discover_providers(
     crate::discover::fetch_providers(&config.tmdb_api_key).await
 }
 
+/// Trailer of a title in the app's language, or in English if there is none.
+#[tauri::command]
+pub async fn get_trailer(
+    state: tauri::State<'_, crate::db::Db>,
+    media_type: String,
+    tmdb_id: i64,
+    language: String,
+) -> Result<Option<crate::trailers::Trailer>, String> {
+    let media = crate::trailers::parse_media(&media_type)
+        .ok_or_else(|| "Tipo de contenido desconocido.".to_string())?;
+    let language = crate::trailers::parse_language(&language)
+        .ok_or_else(|| "Idioma desconocido.".to_string())?;
+    let config = state.load_config()?;
+    crate::trailers::fetch(&config.tmdb_api_key, media, tmdb_id, language).await
+}
+
+/// Desktop only: the local page that plays a trailer in the app window.
+#[tauri::command]
+pub async fn get_trailer_player_url(key: String, language: String) -> Result<String, String> {
+    crate::trailer_player::url(&key, &language).await
+}
+
 /// After indexing completes, enqueue FTP files that match a watchlist entry
 /// with `auto_download = 1` and are not already queued or being downloaded.
 pub async fn trigger_watchlist_auto_downloads(

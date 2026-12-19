@@ -13,6 +13,8 @@ export interface UserPrefs {
   defaultSort: Record<SortableTab, SortKey>;
   defaultMovieView: "grouped" | "files";
   defaultTvView: "shows" | "episodes";
+  /** Trailer button on detail pages; off = no trailer lookups at all. */
+  showTrailers: boolean;
 }
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -26,6 +28,7 @@ export const DEFAULT_PREFS: UserPrefs = {
   },
   defaultMovieView: "grouped",
   defaultTvView: "shows",
+  showTrailers: true,
 };
 
 const STORAGE_KEY = "boxteam.prefs.v1";
@@ -99,6 +102,10 @@ export function readPrefs(): UserPrefs {
         parsed.defaultTvView === "shows"
           ? parsed.defaultTvView
           : DEFAULT_PREFS.defaultTvView,
+      showTrailers:
+        typeof parsed.showTrailers === "boolean"
+          ? parsed.showTrailers
+          : DEFAULT_PREFS.showTrailers,
     };
   } catch {
     return DEFAULT_PREFS;

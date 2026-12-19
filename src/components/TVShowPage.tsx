@@ -37,6 +37,7 @@ import { t } from "../utils/i18n";
 import { GENRE_MAP } from "../utils/genres";
 import { folderPath, formatBytes, formatQuality, formatReleaseType, formatResolution } from "../lib/format";
 import IconButton from "./ui/IconButton";
+import TrailerButton from "../features/trailers/TrailerButton";
 import WatchlistButton from "../features/watchlist/WatchlistButton";
 import type { AddWatchlistParams } from "../features/watchlist/types";
 import {
@@ -778,6 +779,14 @@ export default function TVShowPage({
                 a deliberate choice, not a one-click "everything" action. The
                 hero focuses on identity (poster + title + meta) and the
                 Watchlist call-to-action. */}
+            {show.tmdb_id != null && (
+              <TrailerButton
+                mediaType={show.tmdb_type === "movie" ? "movie" : "tv"}
+                tmdbId={show.tmdb_id}
+                title={showTitle}
+                language={language}
+              />
+            )}
             {show.tmdb_id != null && watchlistedTmdbIds && onAddToWatchlist && (
               <WatchlistButton
                 tmdbId={show.tmdb_id}
