@@ -8,12 +8,11 @@ import { openExternal } from "../../lib/openExternal";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { t } from "../../utils/i18n";
 import type { Trailer } from "./types";
-import { usePlayerUrl } from "./useTrailers";
+import { usePlayerUrl } from "./useTrailer";
 import { isPlayerError, LISTEN_MESSAGE, watchUrl } from "./youtube";
 
 interface TrailerDialogProps {
-  /** At least one, best language first. */
-  trailers: Trailer[];
+  trailer: Trailer;
   title: string;
   language: AppLanguage;
   onClose: () => void;
@@ -21,12 +20,10 @@ interface TrailerDialogProps {
 
 /** Plays a trailer over the current page. Bottom sheet on mobile. Nothing is
  *  ever drawn over the video: YouTube's terms forbid it. */
-export default function TrailerDialog({ trailers, title, language, onClose }: TrailerDialogProps) {
+export default function TrailerDialog({ trailer, title, language, onClose }: TrailerDialogProps) {
   const isMobile = useIsMobile();
   const closeRef = useRef<HTMLButtonElement>(null);
   const lastRef = useRef<HTMLButtonElement>(null);
-  const [selected, setSelected] = useState(trailers[0].key);
-  const trailer = trailers.find((v) => v.key === selected) ?? trailers[0];
 
   useEffect(() => {
     const opener = document.activeElement;
@@ -107,7 +104,7 @@ export default function TrailerDialog({ trailers, title, language, onClose }: Tr
           <IconButton ref={closeRef} icon={X} size="lg" label={t(language, "trailer.close")} onClick={onClose} />
         </div>
 
-        {trailers[0].language !== language && (
+        {trailer.language !== language && (
           <div
             role="status"
             style={{
@@ -124,34 +121,16 @@ export default function TrailerDialog({ trailers, title, language, onClose }: Tr
           </div>
         )}
 
-        <Player key={trailer.key} trailer={trailer} language={language} />
+        <Player trailer={trailer} language={language} />
 
         <div
           style={{
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 10,
+            justifyContent: "flex-end",
             padding: pad,
           }}
         >
-          {trailers.length > 1 ? (
-            <div role="group" aria-label={t(language, "trailer.languages")} style={{ display: "flex", gap: 6 }}>
-              {trailers.map((v) => (
-                <Button
-                  key={v.key}
-                  variant={v.key === trailer.key ? "primary" : "secondary"}
-                  aria-pressed={v.key === trailer.key}
-                  onClick={() => setSelected(v.key)}
-                >
-                  {t(language, `trailer.lang.${v.language}`)}
-                </Button>
-              ))}
-            </div>
-          ) : (
-            <span />
-          )}
           <Button
             ref={lastRef}
             icon={ExternalLink}

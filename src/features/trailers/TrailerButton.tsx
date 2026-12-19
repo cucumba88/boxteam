@@ -6,7 +6,7 @@ import { t } from "../../utils/i18n";
 import { usePrefs } from "../../utils/userPrefs";
 import TrailerDialog from "./TrailerDialog";
 import type { TrailerMediaType } from "./types";
-import { useTrailers } from "./useTrailers";
+import { useTrailer } from "./useTrailer";
 
 interface TrailerButtonProps {
   mediaType: TrailerMediaType;
@@ -28,10 +28,10 @@ export default function TrailerButton({
   block = false,
 }: TrailerButtonProps) {
   const { showTrailers } = usePrefs();
-  const trailers = useTrailers(mediaType, tmdbId, language, showTrailers);
+  const trailer = useTrailer(mediaType, tmdbId, language, showTrailers);
   const [open, setOpen] = useState(false);
 
-  if (trailers.length === 0) return null;
+  if (!trailer) return null;
   return (
     <>
       <Button icon={Play} size={size} block={block} onClick={() => setOpen(true)}>
@@ -39,7 +39,7 @@ export default function TrailerButton({
       </Button>
       {open && (
         <TrailerDialog
-          trailers={trailers}
+          trailer={trailer}
           title={title}
           language={language}
           onClose={() => setOpen(false)}

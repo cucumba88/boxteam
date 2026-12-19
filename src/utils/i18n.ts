@@ -236,7 +236,6 @@ const messages = {
   "trailer.dialogLabel": { es: "Tráiler de", en: "Trailer for" },
   "trailer.close": { es: "Cerrar tráiler", en: "Close trailer" },
   "trailer.openYoutube": { es: "Abrir en YouTube", en: "Open in YouTube" },
-  "trailer.languages": { es: "Idioma del tráiler", en: "Trailer language" },
   "trailer.lang.es": { es: "Español", en: "Spanish" },
   "trailer.lang.en": { es: "Inglés", en: "English" },
   "trailer.fallback": {

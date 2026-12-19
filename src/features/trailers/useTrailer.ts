@@ -4,31 +4,29 @@ import type { AppLanguage } from "../../utils/mediaLanguage";
 import type { Trailer, TrailerMediaType } from "./types";
 import { embedUrl } from "./youtube";
 
-const NONE: Trailer[] = [];
-
-/** Trailers of a title, best language first. Empty while loading, when there
- *  are none, when TMDB fails and when `enabled` is off. */
-export function useTrailers(
+/** Trailer of a title in the app's language, or in English if there is none.
+ *  Null while loading, when it has none, when TMDB fails and when `enabled` is off. */
+export function useTrailer(
   mediaType: TrailerMediaType,
   tmdbId: number,
   language: AppLanguage,
   enabled: boolean,
-): Trailer[] {
-  const [trailers, setTrailers] = useState<Trailer[]>(NONE);
+): Trailer | null {
+  const [trailer, setTrailer] = useState<Trailer | null>(null);
   useEffect(() => {
-    setTrailers(NONE);
+    setTrailer(null);
     if (!enabled) return;
     let stale = false;
-    call<Trailer[]>("get_trailers", { mediaType, tmdbId, language })
-      .then((list) => {
-        if (!stale) setTrailers(list);
+    call<Trailer | null>("get_trailer", { mediaType, tmdbId, language })
+      .then((found) => {
+        if (!stale) setTrailer(found);
       })
       .catch((e) => console.error("[trailers] lookup failed", e));
     return () => {
       stale = true;
     };
   }, [mediaType, tmdbId, language, enabled]);
-  return trailers;
+  return trailer;
 }
 
 /** Address to frame for a video: YouTube itself in the browser, the app's

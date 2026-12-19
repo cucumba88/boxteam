@@ -4033,14 +4033,14 @@ pub async fn get_discover_providers(
     crate::discover::fetch_providers(&config.tmdb_api_key).await
 }
 
-/// Trailers of a title: the app's language first, then English.
+/// Trailer of a title in the app's language, or in English if there is none.
 #[tauri::command]
-pub async fn get_trailers(
+pub async fn get_trailer(
     state: tauri::State<'_, crate::db::Db>,
     media_type: String,
     tmdb_id: i64,
     language: String,
-) -> Result<Vec<crate::trailers::Trailer>, String> {
+) -> Result<Option<crate::trailers::Trailer>, String> {
     let media = crate::trailers::parse_media(&media_type)
         .ok_or_else(|| "Tipo de contenido desconocido.".to_string())?;
     let language = crate::trailers::parse_language(&language)

@@ -213,7 +213,7 @@ pub fn run() {
             commands::get_tv_seasons,
             commands::get_discover,
             commands::get_discover_providers,
-            commands::get_trailers,
+            commands::get_trailer,
             commands::get_trailer_player_url,
             commands::get_quality_profiles,
             commands::create_quality_profile,

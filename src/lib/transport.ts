@@ -159,9 +159,9 @@ export const WEB_ROUTES: Record<
     "GET",
     `/discover?kind=${encodeURIComponent(String(a.kind))}&media_type=${encodeURIComponent(String(a.mediaType))}${a.provider != null ? `&provider=${encodeURIComponent(String(a.provider))}` : ""}`,
   ],
-  get_trailers: (a) => [
+  get_trailer: (a) => [
     "GET",
-    `/trailers?media_type=${encodeURIComponent(String(a.mediaType))}&tmdb_id=${encodeURIComponent(String(a.tmdbId))}&language=${encodeURIComponent(String(a.language))}`,
+    `/trailer?media_type=${encodeURIComponent(String(a.mediaType))}&tmdb_id=${encodeURIComponent(String(a.tmdbId))}&language=${encodeURIComponent(String(a.language))}`,
   ],
   get_quality_profiles: ["GET", "/quality-profiles"],
   create_quality_profile: (a) => [

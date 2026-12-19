@@ -1,8 +1,7 @@
 //! Trailers of a film or series: TMDB lists them, YouTube plays them.
 //!
-//! The caller gets at most one trailer per language, the app's language
-//! first and English after it, so the UI only has to play the first one and
-//! offer the other.
+//! The caller gets a single trailer: the best one in the app's language or,
+//! when there is none, the best one in English.
 
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -98,27 +97,23 @@ fn best_in(videos: &[RawVideo], language: &str) -> Option<Trailer> {
         .map(|(_, v)| Trailer { key: v.key.clone(), name: v.name.clone(), language: language.to_string() })
 }
 
-fn pick(videos: &[RawVideo], language: &str) -> Vec<Trailer> {
-    let mut languages = vec![language];
-    if language != FALLBACK_LANGUAGE {
-        languages.push(FALLBACK_LANGUAGE);
-    }
-    languages.into_iter().filter_map(|l| best_in(videos, l)).collect()
+fn pick(videos: &[RawVideo], language: &str) -> Option<Trailer> {
+    best_in(videos, language).or_else(|| best_in(videos, FALLBACK_LANGUAGE))
 }
 
 type CacheMap = HashMap<(&'static str, i64), (Instant, Vec<RawVideo>)>;
 static CACHE: LazyLock<Mutex<CacheMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Trailers of a title, best language first; empty when there are none.
+/// The trailer of a title, or None when it has none.
 /// Errors never carry the api key.
 pub async fn fetch(
     api_key: &str,
     media: &'static str,
     tmdb_id: i64,
     language: &str,
-) -> Result<Vec<Trailer>, String> {
+) -> Result<Option<Trailer>, String> {
     if api_key.trim().is_empty() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
     if let Ok(cache) = CACHE.lock() {
         if let Some((at, videos)) = cache.get(&(media, tmdb_id)) {
@@ -161,20 +156,20 @@ mod tests {
         }
     }
 
-    fn names(videos: &[RawVideo], language: &str) -> Vec<String> {
-        pick(videos, language).into_iter().map(|t| t.name).collect()
+    fn name(videos: &[RawVideo], language: &str) -> Option<String> {
+        pick(videos, language).map(|t| t.name)
     }
 
     #[test]
-    fn app_language_first_then_english() {
+    fn app_language_or_else_english() {
         let videos = [
             video("en", "en", "US", "Trailer", true, "2026-02-01"),
             video("es", "es", "ES", "Trailer", true, "2026-01-01"),
         ];
-        assert_eq!(names(&videos, "es"), ["es", "en"]);
-        assert_eq!(names(&videos, "en"), ["en"]);
-        assert_eq!(names(&videos[..1], "es"), ["en"]);
-        assert!(names(&[], "es").is_empty());
+        assert_eq!(name(&videos, "es").as_deref(), Some("es"));
+        assert_eq!(name(&videos, "en").as_deref(), Some("en"));
+        assert_eq!(name(&videos[..1], "es").as_deref(), Some("en"));
+        assert!(name(&[], "es").is_none());
     }
 
     #[test]
@@ -183,8 +178,8 @@ mod tests {
             video("mx", "es", "MX", "Trailer", true, "2026-03-01"),
             video("es", "es", "ES", "Teaser", false, "2026-01-01"),
         ];
-        assert_eq!(names(&videos, "es"), ["es"]);
-        assert_eq!(names(&videos[..1], "es"), ["mx"]);
+        assert_eq!(name(&videos, "es").as_deref(), Some("es"));
+        assert_eq!(name(&videos[..1], "es").as_deref(), Some("mx"));
     }
 
     #[test]
@@ -195,9 +190,9 @@ mod tests {
             video("old", "en", "US", "Trailer", true, "2026-01-01"),
             video("new", "en", "US", "Trailer", true, "2026-02-01"),
         ];
-        assert_eq!(names(&videos, "en"), ["new"]);
-        assert_eq!(names(&videos[..2], "en"), ["fan"]);
-        assert_eq!(names(&videos[..1], "en"), ["teaser"]);
+        assert_eq!(name(&videos, "en").as_deref(), Some("new"));
+        assert_eq!(name(&videos[..2], "en").as_deref(), Some("fan"));
+        assert_eq!(name(&videos[..1], "en").as_deref(), Some("teaser"));
     }
 
     #[test]
@@ -207,7 +202,7 @@ mod tests {
         let mut bad = video("bad", "en", "US", "Trailer", true, "");
         bad.key = "\"><script>".into();
         let clip = video("clip", "en", "US", "Clip", true, "");
-        assert!(names(&[vimeo, bad, clip], "en").is_empty());
+        assert!(name(&[vimeo, bad, clip], "en").is_none());
     }
 
     #[test]

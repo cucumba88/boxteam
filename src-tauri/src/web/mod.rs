@@ -198,7 +198,7 @@ fn build_router(state: AppState) -> Router {
         .route("/watchlist/{tmdb_id}/seasons",  get(handlers::watchlist_seasons_handler))
         .route("/discover",                get(handlers::discover_handler))
         .route("/discover/providers",      get(handlers::discover_providers_handler))
-        .route("/trailers",                get(handlers::trailers_handler))
+        .route("/trailer",                 get(handlers::trailer_handler))
         .route("/quality-profiles",             get(handlers::get_profiles_handler).post(handlers::create_profile_handler))
         .route("/quality-profiles/{id}",        put(handlers::update_profile_handler).delete(handlers::delete_profile_handler))
         .route("/notifications/subscription",         get(handlers::get_telegram_sub_handler).put(handlers::update_telegram_sub_handler).delete(handlers::revoke_telegram_sub_handler))

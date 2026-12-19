@@ -69,7 +69,7 @@ const media = [
 ];
 const es = { key: ES, name: "Tráiler oficial en español", language: "es" };
 const en = { key: EN, name: "Official Trailer", language: "en" };
-const TRAILERS = { "movie:101": [es, en], "movie:102": [en], "movie:104": [{ ...es, key: BROKEN }], "tv:201": [es], "movie:900": [es, en] };
+const TRAILERS = { "movie:101": { es, en }, "movie:102": { en }, "movie:104": { es: { ...es, key: BROKEN } }, "tv:201": { es }, "movie:900": { es, en } };
 
 const art = (path) => {
   const hue = (Number(path.match(/(\d+)\.jpg$/)?.[1] ?? 0) * 47) % 360;
@@ -114,10 +114,10 @@ if (!real) {
 await page.route(new RegExp(`localhost:${port}/api/`), (r) => {
   const url = new URL(r.request().url());
   const json = (body) => r.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
-  if (url.pathname === "/api/trailers") {
+  if (url.pathname === "/api/trailer") {
     lookups.push(url.search);
-    const list = TRAILERS[`${url.searchParams.get("media_type")}:${url.searchParams.get("tmdb_id")}`] ?? [];
-    return json(url.searchParams.get("language") === "en" ? list.filter((v) => v.language === "en") : list);
+    const list = TRAILERS[`${url.searchParams.get("media_type")}:${url.searchParams.get("tmdb_id")}`] ?? {};
+    return json(list[url.searchParams.get("language")] ?? list.en ?? null);
   }
   return json(STATIC[url.pathname] ?? []);
 });
@@ -138,6 +138,11 @@ const check = async (name, fn) => {
     await shot(`fail-${name.replace(/\W+/g, "-").slice(0, 40)}`);
   }
 };
+// The same stored choice the ES/EN control writes; it sits elsewhere on mobile.
+const switchLanguage = async (language) => {
+  await page.evaluate((l) => localStorage.setItem("boxteam.language", l), language);
+  await page.reload();
+};
 const open = (path) => page.goto(`http://localhost:${port}${path}`);
 const button = () => page.getByRole("button", { name: "Tráiler", exact: true });
 const dialog = () => page.getByRole("dialog", { name: /^Tráiler de/ });
@@ -152,7 +157,7 @@ try {
     await shot("01-ficha");
   });
 
-  await check("it plays in the app's language, and English is one press away", async () => {
+  await check("it plays in the app's language, with no language switch", async () => {
     await button().click();
     assert.match(await frame().getAttribute("src"), new RegExp(`youtube-nocookie\\.com/embed/${ES}\\?autoplay=1.*hl=es`));
     if (!real) await page.frameLocator("iframe").getByText("Reproductor de prueba").waitFor();
@@ -163,14 +168,12 @@ try {
     assert.ok(card.y >= 0 && card.y + card.height <= vh + 1, `fits on screen: ${card.y}+${card.height}`);
     await page.waitForTimeout(real ? 6000 : 300);
     await shot("02-ventana");
-    await dialog().getByRole("button", { name: "Inglés" }).click();
-    assert.match(await frame().getAttribute("src"), new RegExp(`embed/${EN}`));
+    assert.equal(await dialog().getByRole("button").count(), 2, "only close and YouTube");
     assert.equal(await dialog().getByRole("status").count(), 0, "no fallback notice");
   });
 
   if (real) {
     await check("YouTube really plays", async () => {
-      await dialog().getByRole("button", { name: "Español" }).click();
       const player = page.frameLocator("iframe").locator("video");
       await player.waitFor({ state: "attached" });
       await page.waitForTimeout(5000);
@@ -198,13 +201,23 @@ try {
     await page.keyboard.press("Escape");
   });
 
-  await check("only in English: it says so and offers no switch", async () => {
+  await check("only in English: it says so", async () => {
     await open("/peliculas/102");
     await button().click();
     await dialog().getByText("No hay tráiler en español. Se muestra en inglés.").waitFor();
-    assert.equal(await dialog().getByRole("button", { name: "Inglés" }).count(), 0);
     await page.waitForTimeout(300);
     await shot("03-solo-ingles");
+  });
+
+  await check("changing the app's language changes the trailer", async () => {
+    await open("/peliculas/101");
+    await button().waitFor();
+    await switchLanguage("en");
+    await page.getByRole("button", { name: "Trailer", exact: true }).click();
+    const english = page.getByRole("dialog", { name: /^Trailer for/ });
+    assert.match(await english.locator("iframe").getAttribute("src"), new RegExp(`embed/${EN}.*hl=en`));
+    await switchLanguage("es");
+    await button().waitFor();
   });
 
   await check("no trailer, no button", async () => {
