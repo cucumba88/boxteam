@@ -305,9 +305,11 @@ export default memo(function VirtualMediaGrid({
   return (
     <div
       ref={scrollRef}
+      // Its scrollbar space is always reserved: card height depends on the
+      // width, so a scrollbar that comes and goes resizes the cards forever.
+      className="media-grid-scroller"
       style={{
         height: "100%",
-        overflowY: "auto",
         // Prevent iOS Safari from handing off the scroll gesture to a
         // parent scroll container when the user reaches top/bottom.
         overscrollBehavior: "contain",
