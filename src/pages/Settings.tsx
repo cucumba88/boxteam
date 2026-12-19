@@ -49,6 +49,12 @@ import { useTheme } from "../hooks/useTheme";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { GENRE_LIST } from "../utils/genres";
 import {
+  destinationsElsewhere,
+  fillDestinations,
+  resetDestinations,
+  withDownloadFolder,
+} from "../utils/downloadDestinations";
+import {
   SORTABLE_TABS,
   TABS,
   type SortableTab,
@@ -127,6 +133,12 @@ interface Config {
   rating_source_order: string;
   peticiones_url: string;
 }
+
+const DEST_LABELS = {
+  movie_destination: "settings.movies",
+  tv_destination: "settings.tvShows",
+  documentary_destination: "settings.documentaries",
+} as const;
 
 interface GenreDestRule {
   id: string;
@@ -1148,16 +1160,8 @@ export default function Settings({
   useEffect(() => {
     getConfig<Config>()
       .then((cfg) => {
-        const base = cfg.download_folder ?? "";
         const normalized: Config = {
-          ...cfg,
-          movie_destination:
-            cfg.movie_destination || (base ? `${base}/Movies` : ""),
-          tv_destination:
-            cfg.tv_destination || (base ? `${base}/TV Shows` : ""),
-          documentary_destination:
-            cfg.documentary_destination ||
-            (base ? `${base}/Documentaries` : ""),
+          ...fillDestinations(cfg),
           alphabetical_subfolders: cfg.alphabetical_subfolders ?? true,
           genre_destinations: cfg.genre_destinations ?? "[]",
           close_to_tray: cfg.close_to_tray ?? true,
@@ -1602,7 +1606,7 @@ export default function Settings({
     const dir = await open({ directory: true, multiple: false });
     if (typeof dir === "string") {
       setForm((current) =>
-        current ? { ...current, download_folder: dir } : current,
+        current ? withDownloadFolder(current, dir) : current,
       );
     }
   };
@@ -1683,6 +1687,8 @@ export default function Settings({
       return { ...current, genre_destinations: JSON.stringify(updated) };
     });
   };
+
+  const strayDestinations = destinationsElsewhere(form);
 
   return (
     <div
@@ -1983,7 +1989,12 @@ export default function Settings({
                       <input
                         style={{ ...inputStyle, flex: 1 }}
                         value={form.download_folder}
-                        onChange={set("download_folder")}
+                        onChange={(e) => {
+                          const folder = e.target.value;
+                          setForm((c) =>
+                            c ? withDownloadFolder(c, folder) : c,
+                          );
+                        }}
                         placeholder={t(
                           language,
                           "settings.downloadFolderPlaceholder",
@@ -2002,6 +2013,53 @@ export default function Settings({
                     <span style={subtextStyle}>
                       {t(language, "settings.downloadFolderHelp")}
                     </span>
+                    {strayDestinations.length > 0 && (
+                      <div
+                        data-testid="stray-destinations"
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 12,
+                          padding: "0.75rem 0.9rem",
+                          borderRadius: "var(--radius)",
+                          border:
+                            "1px solid color-mix(in srgb, var(--color-warning) 45%, transparent)",
+                          background:
+                            "color-mix(in srgb, var(--color-warning) 10%, transparent)",
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: "1 1 260px" }}>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>
+                            {t(language, "settings.strayDestinations")}
+                          </div>
+                          {strayDestinations.map((field) => (
+                            <div
+                              key={field}
+                              style={{
+                                ...subtextStyle,
+                                overflowWrap: "anywhere",
+                              }}
+                            >
+                              {t(language, DEST_LABELS[field])}: {form[field]}
+                            </div>
+                          ))}
+                        </div>
+                        <button
+                          onClick={() =>
+                            setForm((c) =>
+                              c
+                                ? resetDestinations(c, destinationsElsewhere(c))
+                                : c,
+                            )
+                          }
+                          style={ghostBtn}
+                        >
+                          {t(language, "settings.strayDestinationsFix")}
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div style={fieldStyle}>

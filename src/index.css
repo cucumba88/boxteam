@@ -91,6 +91,19 @@ body,
   border-radius: 9999px;
 }
 
+/* Keeps the scrollbar's space even when everything fits (VirtualMediaGrid).
+   Older WebViews have no scrollbar-gutter: there the (transparent) track is
+   always present. */
+.media-grid-scroller {
+  overflow-y: scroll;
+}
+@supports (scrollbar-gutter: stable) {
+  .media-grid-scroller {
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+}
+
 #root {
   /* Use the *dynamic* viewport so the React mount matches the visible area
      when iOS Safari's URL bar is showing. With `min-height: 100vh` the root

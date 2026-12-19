@@ -1157,6 +1157,14 @@ const messages = {
     es: "/Users/tuusuario/Peliculas",
     en: "/Users/you/Movies",
   },
+  "settings.strayDestinations": {
+    es: "Esto se guarda fuera de la carpeta de descargas:",
+    en: "These are saved outside the download folder:",
+  },
+  "settings.strayDestinationsFix": {
+    es: "Usar la carpeta de descargas",
+    en: "Use the download folder",
+  },
   "settings.downloadFolderHelp": {
     es: "Ejemplo: `Movies/A/Avengers (2012)/file.mkv` y `TV Shows/Show/Season 01/file.mkv`.",
     en: "Example structure: `Movies/A/Avengers (2012)/file.mkv` and `TV Shows/Show/Season 01/file.mkv`.",
