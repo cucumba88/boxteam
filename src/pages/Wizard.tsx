@@ -671,6 +671,7 @@ export default function Wizard({
                 {currentStep.id === "peticiones" && (
                   <StepPeticiones
                     language={language}
+                    ftp={config}
                     defaults={{
                       peticiones_url: config.peticiones_url,
                       peticiones_user: peticionesUser,

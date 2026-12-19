@@ -407,7 +407,7 @@ export default function WebSetupWizard({ onComplete, showPeticiones = false }: W
   };
 
   const STEPS = showPeticiones
-    ? ["Servidor FTP", "API de TMDB", "Peticiones"]
+    ? ["Servidor FTP", "API de TMDB", "Cuenta BoxTeam"]
     : ["Servidor FTP", "API de TMDB"];
 
   return (
@@ -505,10 +505,10 @@ export default function WebSetupWizard({ onComplete, showPeticiones = false }: W
             <div style={{ display: "grid", gap: 20 }}>
               <div>
                 <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--color-text)" }}>
-                  Peticiones <span style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-muted)" }}>(opcional)</span>
+                  Cuenta BoxTeam <span style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-muted)" }}>(opcional)</span>
                 </h2>
                 <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
-                  Conecta tu cuenta para pedir películas y series desde BoxTeam.
+                  Entra para pedir películas y series desde BoxTeam.
                 </p>
               </div>
               <StepPeticiones

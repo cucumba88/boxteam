@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { call } from "../../lib/transport";
+import { forgetPostponed } from "./telegramPrompt";
 import { errorMessage, type PeticionesStatus } from "./types";
 
 export const PETICIONES_ACCOUNT_EVENT = "boxteam:peticiones-account";
@@ -16,6 +17,8 @@ export interface UsePeticionesAccountReturn {
   error: string;
   refresh: () => Promise<void>;
   connect: (username: string, password: string) => Promise<boolean>;
+  /** Signs in with the FTP this BoxTeam uses (desktop only). */
+  connectFtp: () => Promise<boolean>;
   disconnect: () => Promise<void>;
   /** Checks that there is a request server at `url` (not saved yet). */
   testServer: (url: string) => Promise<string>;
@@ -46,13 +49,12 @@ export function usePeticionesAccount(): UsePeticionesAccountReturn {
     return () => window.removeEventListener(PETICIONES_ACCOUNT_EVENT, onChange);
   }, [refresh]);
 
-  const connect = useCallback(async (username: string, password: string) => {
+  const signIn = useCallback(async (login: () => Promise<PeticionesStatus>) => {
     setBusy(true);
     setError("");
     try {
-      setStatus(
-        await call<PeticionesStatus>("connect_peticiones", { username, password }),
-      );
+      setStatus(await login());
+      forgetPostponed();
       announce();
       return true;
     } catch (e) {
@@ -62,6 +64,16 @@ export function usePeticionesAccount(): UsePeticionesAccountReturn {
       setBusy(false);
     }
   }, []);
+
+  const connect = useCallback(
+    (username: string, password: string) =>
+      signIn(() => call<PeticionesStatus>("connect_peticiones", { username, password })),
+    [signIn],
+  );
+  const connectFtp = useCallback(
+    () => signIn(() => call<PeticionesStatus>("connect_peticiones_ftp")),
+    [signIn],
+  );
 
   const disconnect = useCallback(async () => {
     setBusy(true);
@@ -81,7 +93,7 @@ export function usePeticionesAccount(): UsePeticionesAccountReturn {
     [],
   );
 
-  return { status, loading, busy, error, refresh, connect, disconnect, testServer };
+  return { status, loading, busy, error, refresh, connect, connectFtp, disconnect, testServer };
 }
 
 /** Lets the tab report a session that ended on the server. */

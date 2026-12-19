@@ -21,6 +21,8 @@ const DESKTOP_ONLY = new Set([
   "open_download_folder",
   // the browser frames YouTube directly; only the app needs the local page
   "get_trailer_player_url",
+  // uses the stored FTP password, which the web never gets to use
+  "connect_peticiones_ftp",
 ]);
 
 type AxumRoute = { method: string; pattern: RegExp; path: string };

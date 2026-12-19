@@ -3453,13 +3453,13 @@ export default function Settings({
             <SectionCard
               group="connection"
               anchor="peticiones"
-              keywords="peticiones requests pedir votar servidor bot telegram"
+              keywords="cuenta boxteam account peticiones requests pedir votar servidor bot telegram ftp"
               icon={Inbox}
-              title={language === "es" ? "Peticiones" : "Requests"}
+              title={language === "es" ? "Cuenta BoxTeam" : "BoxTeam account"}
               description={
                 language === "es"
-                  ? "Conecta con el servidor de peticiones del grupo para pedir títulos y votar desde BoxTeam."
-                  : "Connect to the group's request server to ask for titles and vote from BoxTeam."
+                  ? "Tu cuenta en el grupo: con ella pides títulos y votas desde BoxTeam."
+                  : "Your account in the group: ask for titles and vote from BoxTeam."
               }
               defaultOpen={focusSection === "peticiones"}
             >
@@ -4294,7 +4294,7 @@ export default function Settings({
                           marginBottom: -1,
                         }}
                       >
-                        {tab === "bot" ? "Canal de anuncios" : "Mis avisos"}
+                        {tab === "bot" ? "Canal de anuncios" : "Mi propio bot"}
                       </button>
                     ))}
                   </div>

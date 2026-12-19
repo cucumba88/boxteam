@@ -5992,6 +5992,47 @@ pub async fn connect_peticiones(
     crate::peticiones::connect(&state, 0, url.as_deref(), &username, &password).await.map_err(String::from)
 }
 
+/// Signs in with the FTP this BoxTeam uses. The first-run wizard passes the
+/// address and the FTP it is about to save.
+#[tauri::command]
+pub async fn connect_peticiones_ftp(
+    state: tauri::State<'_, crate::db::Db>,
+    url: Option<String>,
+    host: Option<String>,
+    port: Option<u16>,
+    username: Option<String>,
+    password: Option<String>,
+) -> Result<crate::peticiones::PeticionesStatus, String> {
+    let wizard = match (&url, host, port, username, password) {
+        (Some(url), Some(host), Some(port), Some(username), Some(password)) => {
+            Some((url.as_str(), crate::peticiones::FtpLogin { host, port, username, password }))
+        }
+        _ => None,
+    };
+    crate::peticiones::connect_ftp(&state, 0, wizard).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn get_peticiones_login_options(
+    state: tauri::State<'_, crate::db::Db>,
+) -> Result<crate::peticiones::LoginOptions, String> {
+    crate::peticiones::login_options(&state, true).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn get_peticiones_profile(
+    state: tauri::State<'_, crate::db::Db>,
+) -> Result<crate::peticiones::Profile, String> {
+    crate::peticiones::profile(&state, 0).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn link_peticiones_telegram(
+    state: tauri::State<'_, crate::db::Db>,
+) -> Result<crate::peticiones::TelegramLink, String> {
+    crate::peticiones::telegram_link(&state, 0).await.map_err(String::from)
+}
+
 #[tauri::command]
 pub async fn disconnect_peticiones(state: tauri::State<'_, crate::db::Db>) -> Result<(), String> {
     crate::peticiones::disconnect(&state, 0).await.map_err(String::from)

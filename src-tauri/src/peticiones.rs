@@ -6,8 +6,9 @@
 //! token stays in BoxTeam's database instead of reaching the frontend.
 //!
 //! The server URL is shared (`AppConfig::peticiones_url`, set in Settings).
-//! Each BoxTeam user links their own request-server account; the link keeps
-//! the session token, never the password.
+//! Each BoxTeam user links their own request-server account ("Cuenta
+//! BoxTeam"); the link keeps the session token, never the password. Where the
+//! server allows it, the account is the person's own FTP user.
 
 use std::time::Duration;
 
@@ -78,6 +79,66 @@ pub struct PeticionesStatus {
     pub role: Option<String>,
 }
 
+/// How this user can sign in on the server set up in Settings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct LoginOptions {
+    /// The server takes FTP users.
+    pub ftp: bool,
+    /// The FTP user BoxTeam itself can sign in with (desktop only, and only
+    /// when the server uses the same FTP).
+    pub own_ftp_user: Option<String>,
+}
+
+/// The account as the server sees it now. Servers before FTP accounts only
+/// send the name and the role.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Profile {
+    pub username: String,
+    pub role: String,
+    /// `None`: the server doesn't say.
+    #[serde(default)]
+    pub telegram_linked: Option<bool>,
+    /// Asking and voting need Telegram linked first.
+    #[serde(default)]
+    pub telegram_required: bool,
+    /// The account still needs an admin's OK.
+    #[serde(default)]
+    pub pending_approval: bool,
+    /// "ftp" or "password".
+    #[serde(default)]
+    pub signed_in_with: Option<String>,
+}
+
+/// A one-time code to link Telegram: open `link`, or send `command` to `bot`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelegramLink {
+    pub bot: String,
+    pub code: String,
+    pub command: String,
+    pub link: String,
+    pub expires_in: i64,
+}
+
+/// FTP credentials to sign in with.
+pub struct FtpLogin {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+}
+
+impl FtpLogin {
+    /// The FTP this BoxTeam is set up with.
+    fn stored(db: &Db) -> Result<Self, PetError> {
+        let c = db.load_config().map_err(PetError::Upstream)?;
+        Ok(Self { host: c.ftp_host, port: c.ftp_port, username: c.ftp_user, password: c.ftp_pass })
+    }
+
+    fn usable(&self) -> bool {
+        !self.host.trim().is_empty() && !self.username.trim().is_empty() && !self.password.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AskResult {
     /// "created", "voted", "already_voted" or "updated" (had voted; changed
@@ -115,10 +176,13 @@ impl From<PetError> for String {
     }
 }
 
-const NO_SERVER: &str = "Aún no hay servidor de peticiones. Añade su dirección en Ajustes → Peticiones.";
-const NO_ACCOUNT: &str = "Conecta tu cuenta de peticiones en Ajustes → Peticiones.";
+const NO_SERVER: &str = "Aún no hay servidor de peticiones. Añade su dirección en Ajustes → Cuenta BoxTeam.";
+const NO_ACCOUNT: &str = "Conecta tu cuenta en Ajustes → Cuenta BoxTeam.";
+const NO_FTP_LOGIN: &str = "Este servidor todavía no admite entrar con el FTP. Entra con tu usuario y tu contraseña.";
+const OTHER_FTP: &str =
+    "Esta BoxTeam usa un FTP distinto al del servidor, así que no le he enviado tu contraseña. Entra con tu usuario y tu contraseña.";
 const EXPIRED: &str =
-    "Tu sesión en el servidor de peticiones ha caducado. Vuelve a conectar tu cuenta en Ajustes → Peticiones.";
+    "Tu sesión ha caducado. Vuelve a entrar en Ajustes → Cuenta BoxTeam.";
 
 /// Checks and normalises the server URL typed in Settings: http(s) only, no
 /// user:password part, no query or fragment, no trailing slash.
@@ -300,7 +364,7 @@ pub async fn connect(
 ) -> Result<PeticionesStatus, PetError> {
     let username = username.trim();
     if username.is_empty() || password.is_empty() {
-        return Err(PetError::Invalid("Escribe tu usuario y tu contraseña de peticiones.".to_string()));
+        return Err(PetError::Invalid("Escribe tu usuario y tu contraseña.".to_string()));
     }
     if username.len() > 64 || password.len() > 256 {
         return Err(PetError::Invalid("Usuario o contraseña demasiado largos.".to_string()));
@@ -315,8 +379,79 @@ pub async fn connect(
         }
         None => server_url(db)?,
     };
+    sign_in(db, user_id, url, explicit.is_some(), "/api/auth/login", username, password).await
+}
+
+/// Signs in with an FTP user. Before the password leaves this computer the
+/// server is asked whether it uses that same FTP; it only gets the password
+/// if it does. Desktop only: on the web the stored password is redacted, and
+/// sending it to a server whose address can be edited there would undo that.
+///
+/// `url` and `ftp` come together, from the first-run wizard, where nothing is
+/// saved yet. Without them both are the ones in Settings.
+pub async fn connect_ftp(
+    db: &Db,
+    user_id: i64,
+    wizard: Option<(&str, FtpLogin)>,
+) -> Result<PeticionesStatus, PetError> {
+    let explicit = wizard.is_some();
+    let (url, ftp) = match wizard {
+        Some((raw, ftp)) => {
+            test_server(raw).await?;
+            (normalize_url(raw).map_err(PetError::Invalid)?, ftp)
+        }
+        None => (server_url(db)?, FtpLogin::stored(db)?),
+    };
+    if !ftp.usable() {
+        return Err(PetError::Invalid("Configura antes tu FTP en BoxTeam.".to_string()));
+    }
+    match ftp_match(&url, &ftp.host, ftp.port).await? {
+        FtpMatch { enabled: false, .. } => return Err(PetError::Invalid(NO_FTP_LOGIN.to_string())),
+        FtpMatch { same: false, .. } => return Err(PetError::Invalid(OTHER_FTP.to_string())),
+        _ => {}
+    }
+    sign_in(db, user_id, url, explicit, "/api/auth/ftp", ftp.username.trim(), &ftp.password).await
+}
+
+#[derive(Default, Deserialize)]
+struct FtpMatch {
+    enabled: bool,
+    #[serde(rename = "match")]
+    same: bool,
+}
+
+async fn ftp_match(url: &str, host: &str, port: u16) -> Result<FtpMatch, PetError> {
+    let body = serde_json::json!({ "host": host.trim(), "port": port });
+    match send(Method::POST, endpoint(url, "/api/auth/ftp/match")?, None, Some(body)).await {
+        Ok(m) => required(m),
+        // A server from before FTP accounts doesn't know the route.
+        Err(CallError::Unauthorized(_) | CallError::Other(PetError::Invalid(_))) => Ok(FtpMatch::default()),
+        Err(CallError::Other(e)) => Err(e),
+    }
+}
+
+/// `own`: BoxTeam may sign in with the FTP password it has (desktop).
+pub async fn login_options(db: &Db, own: bool) -> Result<LoginOptions, PetError> {
+    let url = server_url(db)?;
+    let ftp = FtpLogin::stored(db)?;
+    let found = ftp_match(&url, &ftp.host, ftp.port).await?;
+    Ok(LoginOptions {
+        ftp: found.enabled,
+        own_ftp_user: (own && found.enabled && found.same && ftp.usable()).then(|| ftp.username.trim().to_string()),
+    })
+}
+
+async fn sign_in(
+    db: &Db,
+    user_id: i64,
+    url: String,
+    explicit: bool,
+    path: &str,
+    username: &str,
+    password: &str,
+) -> Result<PeticionesStatus, PetError> {
     let body = serde_json::json!({ "username": username, "password": password });
-    let login: LoginResponse = match send(Method::POST, endpoint(&url, "/api/auth/login")?, None, Some(body)).await {
+    let login: LoginResponse = match send(Method::POST, endpoint(&url, path)?, None, Some(body)).await {
         Ok(r) => required(r)?,
         Err(CallError::Unauthorized(m)) => return Err(PetError::Invalid(m)),
         Err(CallError::Other(e)) => return Err(e),
@@ -327,7 +462,7 @@ pub async fn connect(
     }
     db.upsert_peticiones_account(user_id, &url, &login.user.username, &login.user.role, &login.token)
         .map_err(PetError::Upstream)?;
-    if explicit.is_some() {
+    if explicit {
         // First-run wizard: there may be no config yet (status() would fail),
         // and it doesn't hold this URL until the wizard saves it.
         return Ok(PeticionesStatus {
@@ -373,6 +508,29 @@ async fn with_session<T: DeserializeOwned>(
         }
         Err(CallError::Other(e)) => Err(e),
     }
+}
+
+/// The account as it is now on the server. Linking Telegram can change the
+/// name and the role, so the stored link follows.
+pub async fn profile(db: &Db, user_id: i64) -> Result<Profile, PetError> {
+    let me: Profile = required(with_session(db, user_id, Method::GET, "/api/me", None).await?)?;
+    if let Some(a) = db.get_peticiones_account(user_id).map_err(PetError::Upstream)? {
+        if a.username != me.username || a.role != me.role {
+            db.upsert_peticiones_account(user_id, &a.server_url, &me.username, &me.role, &a.token)
+                .map_err(PetError::Upstream)?;
+        }
+    }
+    Ok(me)
+}
+
+/// A new code to link Telegram; the one before stops working.
+pub async fn telegram_link(db: &Db, user_id: i64) -> Result<TelegramLink, PetError> {
+    let link: TelegramLink = required(with_session(db, user_id, Method::POST, "/api/me/telegram", None).await?)?;
+    // The app opens it: nothing but Telegram.
+    if !link.link.starts_with("https://t.me/") {
+        return Err(PetError::Upstream("El servidor ha devuelto un enlace de Telegram no válido.".to_string()));
+    }
+    Ok(link)
 }
 
 /// `sort`: "votes" (most voted, ties to the oldest), "oldest" or "newest".
@@ -687,5 +845,133 @@ mod tests {
         assert!(check_ask("movie", 603, Some(1)).is_err());
         assert!(check_ask("book", 1, None).is_err());
         assert!(check_ask("movie", 0, None).is_err());
+    }
+
+    use axum::{
+        extract::State,
+        http::{HeaderMap, StatusCode as Http},
+        routing::{get, post},
+        Json, Router,
+    };
+    use serde_json::{json, Value};
+    use std::sync::{Arc, Mutex};
+
+    /// What reached the fake server: (path, body).
+    type Seen = Arc<Mutex<Vec<(String, Value)>>>;
+
+    async fn serve(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
+        format!("http://{addr}")
+    }
+
+    /// A request server whose FTP is ftp.example:21, user "lucia".
+    async fn ftp_server(seen: Seen) -> String {
+        async fn same(State(seen): State<Seen>, Json(b): Json<Value>) -> Json<Value> {
+            let same = b["host"] == "ftp.example" && b["port"] == 21;
+            seen.lock().expect("seen").push(("match".into(), b));
+            Json(json!({ "enabled": true, "match": same }))
+        }
+        async fn login(State(seen): State<Seen>, Json(b): Json<Value>) -> (Http, Json<Value>) {
+            let ok = b["username"] == "lucia" && b["password"] == "clave";
+            seen.lock().expect("seen").push(("ftp".into(), b));
+            if ok {
+                (Http::OK, Json(json!({ "token": "t1", "user": { "username": "lucia", "role": "user" } })))
+            } else {
+                (Http::UNAUTHORIZED, Json(json!({ "error": "Usuario o contraseña incorrectos." })))
+            }
+        }
+        async fn me(h: HeaderMap) -> (Http, Json<Value>) {
+            if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer t1") {
+                return (Http::UNAUTHORIZED, Json(json!({ "error": "no" })));
+            }
+            (Http::OK, Json(json!({ "username": "Lucía", "role": "admin", "telegram_linked": true,
+                "telegram_required": false, "pending_approval": false, "signed_in_with": "ftp" })))
+        }
+        async fn code() -> Json<Value> {
+            Json(json!({ "bot": "bot", "code": "A", "command": "/vincular A", "link": "https://malo.example/x", "expires_in": 600 }))
+        }
+        serve(
+            Router::new()
+                .route("/api/health", get(|| async { Json(json!({ "service": "boxteam-peticiones", "version": "1" })) }))
+                .route("/api/auth/ftp/match", post(same))
+                .route("/api/auth/ftp", post(login))
+                .route("/api/me", get(me))
+                .route("/api/me/telegram", post(code))
+                .with_state(seen),
+        )
+        .await
+    }
+
+    fn db_with(url: &str, host: &str, pass: &str) -> Db {
+        let db = Db::in_memory_for_tests();
+        for (k, v) in [("peticiones_url", url), ("ftp_host", host), ("ftp_port", "21"), ("ftp_user", "lucia"), ("ftp_pass", pass), ("tmdb_api_key", "")] {
+            db.set_config_for_tests(k, v);
+        }
+        db
+    }
+
+    #[tokio::test]
+    async fn ftp_sign_in_uses_the_stored_ftp_and_follows_the_profile() {
+        let url = ftp_server(Seen::default()).await;
+        let db = db_with(&url, "ftp.example", "clave");
+        let own = login_options(&db, true).await.expect("options");
+        assert_eq!(own, LoginOptions { ftp: true, own_ftp_user: Some("lucia".into()) });
+        // The web never offers the stored FTP.
+        assert_eq!(login_options(&db, false).await.expect("options").own_ftp_user, None);
+
+        let st = connect_ftp(&db, 0, None).await.expect("sign in");
+        assert!(st.connected && st.username.as_deref() == Some("lucia"));
+        let me = profile(&db, 0).await.expect("profile");
+        assert_eq!(me.telegram_linked, Some(true));
+        let st = status(&db, 0).await.expect("status");
+        assert_eq!((st.username.as_deref(), st.role.as_deref()), (Some("Lucía"), Some("admin")));
+        // Only Telegram links are handed to the app.
+        assert!(matches!(telegram_link(&db, 0).await, Err(PetError::Upstream(_))));
+    }
+
+    #[tokio::test]
+    async fn ftp_password_stays_home_when_the_server_uses_another_ftp() {
+        let seen = Seen::default();
+        let url = ftp_server(seen.clone()).await;
+        let db = db_with(&url, "otro.example", "clave");
+        assert_eq!(login_options(&db, true).await.expect("options"), LoginOptions { ftp: true, own_ftp_user: None });
+        assert_eq!(connect_ftp(&db, 0, None).await.unwrap_err(), PetError::Invalid(OTHER_FTP.into()));
+        let seen = seen.lock().expect("seen");
+        assert!(seen.iter().all(|(path, body)| path == "match" && !body.to_string().contains("clave")));
+    }
+
+    #[tokio::test]
+    async fn wrong_ftp_password_is_not_an_ended_session() {
+        let url = ftp_server(Seen::default()).await;
+        let db = db_with(&url, "ftp.example", "mala");
+        assert!(matches!(connect_ftp(&db, 0, None).await, Err(PetError::Invalid(_))));
+        assert!(!status(&db, 0).await.expect("status").connected);
+    }
+
+    #[tokio::test]
+    async fn the_wizard_signs_in_before_anything_is_saved() {
+        let url = ftp_server(Seen::default()).await;
+        let db = Db::in_memory_for_tests();
+        let ftp = FtpLogin { host: "ftp.example".into(), port: 21, username: "lucia".into(), password: "clave".into() };
+        let st = connect_ftp(&db, 0, Some((&url, ftp))).await.expect("sign in");
+        assert!(st.connected && st.server_url == url);
+    }
+
+    #[tokio::test]
+    async fn servers_without_ftp_accounts_keep_the_password_form() {
+        let url = serve(
+            Router::new().route("/api/me", get(|| async { Json(json!({ "username": "laura", "role": "user" })) })),
+        )
+        .await;
+        let db = db_with(&url, "ftp.example", "clave");
+        assert_eq!(login_options(&db, true).await.expect("options"), LoginOptions::default());
+        assert_eq!(connect_ftp(&db, 0, None).await.unwrap_err(), PetError::Invalid(NO_FTP_LOGIN.into()));
+        db.upsert_peticiones_account(0, &url, "laura", "user", "t").expect("account");
+        let me = profile(&db, 0).await.expect("profile");
+        assert!(me.telegram_linked.is_none() && !me.telegram_required && !me.pending_approval);
     }
 }
