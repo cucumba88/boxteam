@@ -13,6 +13,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import { AccountDot } from "../accounts/AccountTag";
+import type { FtpAccountSummary } from "../accounts/types";
 import { canAutodl } from "./autodl";
 import { isOpen, qualityBadges, type Peticion, type PeticionStatus } from "./types";
 
@@ -88,6 +90,8 @@ interface PeticionCardProps {
   /** 1-based position in the open list, or null. */
   rank: number | null;
   es: boolean;
+  /** Set when there are requests from more than one FTP. */
+  ftp?: FtpAccountSummary;
   busy: boolean;
   /** Marked to download by itself once it's on the FTP. */
   autodl: boolean;
@@ -101,7 +105,7 @@ const line: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOver
 
 /** Poster and three lines, always: every card is the same height. Notes,
  *  reasons and the staff's buttons are in the details, one click away. */
-export default function PeticionCard({ r, rank, es, busy, autodl, autodlBusy, onAutodl, onVote, onOpen }: PeticionCardProps) {
+export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBusy, onAutodl, onVote, onOpen }: PeticionCardProps) {
   const meta = STATUS_META[r.status];
   const StatusIcon = meta.icon;
   const open = isOpen(r.status);
@@ -228,6 +232,23 @@ export default function PeticionCard({ r, rank, es, busy, autodl, autodlBusy, on
           </span>
           {season && <span style={{ ...pill, background: "color-mix(in srgb, black 72%, transparent)" }}>{season}</span>}
         </div>
+        {ftp && (
+          <span
+            title={`FTP · ${ftp.name}`}
+            data-peticion-ftp={ftp.id}
+            style={{
+              ...pill,
+              position: "absolute",
+              top: 36,
+              left: 8,
+              maxWidth: "calc(100% - 16px)",
+              background: "color-mix(in srgb, black 72%, transparent)",
+            }}
+          >
+            <AccountDot color={ftp.color} size={7} onDark />
+            <span style={{ ...line, lineHeight: 1.3 }}>{ftp.name}</span>
+          </span>
+        )}
         <button
           type="button"
           onClick={clickVote}

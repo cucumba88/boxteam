@@ -5,7 +5,7 @@ import { PROVIDER_BY_ID } from "../../utils/providers";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import PeticionAskModal from "../peticiones/PeticionAskModal";
 import { usePeticiones } from "../peticiones/usePeticiones";
-import { usePeticionesProfile } from "../peticiones/usePeticionesProfile";
+import { usePeticionesProfiles } from "../peticiones/usePeticionesProfiles";
 import { useWhenLinked } from "../peticiones/useWhenLinked";
 import type { UseWatchlistReturn } from "../watchlist/useWatchlist";
 import type { QuickAction } from "./DiscoverCard";
@@ -53,7 +53,8 @@ interface DiscoverTabProps {
   libraryKeys: Set<string>;
   watchlist: UseWatchlistReturn;
   /** A request server is linked, so titles can be asked for. */
-  peticionesConnected: boolean;
+  /** FTP accounts whose request server the user is signed in to. */
+  peticionesAccounts: number[];
   onOpenInLibrary: (item: DiscoverItem) => void;
   onOpenPeticionesSettings: () => void;
 }
@@ -65,7 +66,7 @@ export default function DiscoverTab({
   language,
   libraryKeys,
   watchlist,
-  peticionesConnected,
+  peticionesAccounts,
   onOpenInLibrary,
   onOpenPeticionesSettings,
 }: DiscoverTabProps) {
@@ -76,8 +77,9 @@ export default function DiscoverTab({
   const [openItem, setOpenItem] = useState<DiscoverItem | null>(null);
   const [asking, setAsking] = useState<DiscoverItem | null>(null);
   const today = useMemo(() => todayIso(), []);
-  const peticiones = usePeticiones(peticionesConnected);
-  const whenLinked = useWhenLinked(usePeticionesProfile(peticionesConnected), es);
+  const peticionesConnected = peticionesAccounts.length > 0;
+  const peticiones = usePeticiones(peticionesAccounts);
+  const { whenLinked, ready } = useWhenLinked(peticionesAccounts, usePeticionesProfiles(peticionesAccounts), es);
   const recent = useDiscoverRow({ kind: "recent", mediaType: media, provider: platform }, true);
   const tmdbProviders = useDiscoverProviders();
 
@@ -141,7 +143,7 @@ export default function DiscoverTab({
           );
       }
     },
-    [es, follow, onOpenInLibrary],
+    [es, follow, onOpenInLibrary, whenLinked],
   );
 
   const segment = (value: DiscoverMediaFilter, label: string) => {
@@ -360,6 +362,7 @@ export default function DiscoverTab({
           language={language}
           search={peticiones.search}
           seasons={peticiones.seasons}
+          accounts={ready}
           onAsk={peticiones.ask}
           initial={{
             id: asking.id,

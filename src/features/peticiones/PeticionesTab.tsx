@@ -19,8 +19,9 @@ import {
 } from "../transfers/TransferUI";
 import PeticionAskModal from "./PeticionAskModal";
 import { usePeticiones } from "./usePeticiones";
-import { usePeticionesAccount } from "./usePeticionesAccount";
-import { usePeticionesProfile } from "./usePeticionesProfile";
+import { useFtpAccounts } from "../accounts/accountsStore";
+import { usePeticionesLinks } from "./usePeticionesAccount";
+import { usePeticionesProfiles } from "./usePeticionesProfiles";
 import AccountNotice from "./AccountNotice";
 import { useWhenLinked } from "./useWhenLinked";
 import { usePeticionAutodl } from "./autodl";
@@ -32,6 +33,7 @@ import { rememberQuality } from "./WishFields";
 import {
   filterRequests,
   isStaffRole,
+  requestKey,
   type AskResult,
   type Peticion,
   type PeticionStatus,
@@ -66,11 +68,12 @@ interface PeticionesTabProps {
 export default function PeticionesTab({ language, onOpenSettings }: PeticionesTabProps) {
   const es = language === "es";
   const isMobile = useIsMobile();
-  const account = usePeticionesAccount();
-  const connected = Boolean(account.status?.connected);
-  const staff = connected && isStaffRole(account.status?.role);
-  const profile = usePeticionesProfile(connected);
-  const whenLinked = useWhenLinked(profile, es);
+  const { links, connected, loading: linksLoading } = usePeticionesLinks();
+  const profiles = usePeticionesProfiles(connected);
+  const { whenLinked, ready } = useWhenLinked(connected, profiles, es);
+  const ftpAccounts = useFtpAccounts();
+  /** Requests from more than one FTP: each one says which. */
+  const several = connected.length > 1;
   const [filter, setFilter] = useState<PeticionesFilter>("open");
   const [sort, setSortState] = useState<PeticionesSort>(savedSort);
   const setSort = (s: PeticionesSort) => {
@@ -82,10 +85,10 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
     }
   };
   const pet = usePeticiones(connected, sort);
-  const autodl = usePeticionAutodl(connected);
+  const autodl = usePeticionAutodl(connected.length > 0);
   const [autodlFor, setAutodlFor] = useState<Peticion | null>(null);
   const saveAutodl = async (r: Peticion, profileId: number | null) => {
-    const wasOn = autodl.marks.has(r.id);
+    const wasOn = autodl.marks.has(requestKey(r));
     try {
       await autodl.save(r, profileId);
       setAutodlFor(null);
@@ -108,10 +111,10 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
     }
   };
   const [asking, setAsking] = useState(false);
-  const [detailId, setDetailId] = useState<number | null>(null);
-  const detail = detailId != null ? pet.requests.find((r) => r.id === detailId) ?? null : null;
-  const [votingId, setVotingId] = useState<number | null>(null);
-  const votingOn = votingId != null ? pet.requests.find((r) => r.id === votingId) ?? null : null;
+  const [detailKey, setDetailKey] = useState<string | null>(null);
+  const detail = detailKey != null ? pet.requests.find((r) => requestKey(r) === detailKey) ?? null : null;
+  const [votingKey, setVotingKey] = useState<string | null>(null);
+  const votingOn = votingKey != null ? pet.requests.find((r) => requestKey(r) === votingKey) ?? null : null;
   const [query, setQuery] = useState("");
 
   const onAsked = (result: AskResult) => {
@@ -138,10 +141,10 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const count = (f: PeticionesFilter) =>
     pet.loaded ? filterRequests(pet.requests, f).length : undefined;
 
-  if (account.loading) return null;
+  if (linksLoading) return null;
 
-  if (!account.status?.server_url || !connected) {
-    const noServer = !account.status?.server_url;
+  if (connected.length === 0) {
+    const noServer = links.length === 0;
     return (
       <div style={{ height: "100%", overflowY: "auto" }}>
         <TransferEmpty
@@ -169,7 +172,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const saveVote = async (r: Peticion, wish: PeticionWish) => {
     const result = await pet.vote(r, wish);
     // On an error the dialog closes too: the message shows above the list.
-    setVotingId(null);
+    setVotingKey(null);
     if (!result) return;
     rememberQuality(wish.quality);
     pushToast({
@@ -188,7 +191,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const changeStatus = async (r: Peticion, status: PeticionStatus, reason?: string) => {
     // On an error the details stay open and show it.
     if (!(await pet.setStatus(r, status, reason))) return;
-    setDetailId(null);
+    setDetailKey(null);
     const done: Record<PeticionStatus, string> = es
       ? { pending: "Petición reabierta", accepted: "Petición aceptada", uploaded: "Marcada como subida", rejected: "Petición rechazada" }
       : { pending: "Request reopened", accepted: "Request accepted", uploaded: "Marked as uploaded", rejected: "Request rejected" };
@@ -283,7 +286,9 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
         }
       />
       <TransferBody>
-        <AccountNotice language={language} profile={profile} />
+        {connected.map((id) => (
+          <AccountNotice key={id} language={language} profile={profiles.get(id) ?? null} accountId={id} showFtp={several} />
+        ))}
         {pet.error && (
           <div
             role="alert"
@@ -338,20 +343,21 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
           >
             {shown.map((r) => (
               <PeticionCard
-                key={r.id}
+                key={requestKey(r)}
                 r={r}
                 // Position in the open list (in the chosen order), not after filtering by text.
                 rank={filter === "open" ? inTab.indexOf(r) + 1 : null}
                 es={es}
-                busy={pet.busyId === r.id}
-                autodl={autodl.marks.has(r.id)}
-                autodlBusy={autodl.busyId === r.id}
+                ftp={several ? ftpAccounts.find((a) => a.id === r.account_id) : undefined}
+                busy={pet.busyKey === requestKey(r)}
+                autodl={autodl.marks.has(requestKey(r))}
+                autodlBusy={autodl.busyKey === requestKey(r)}
                 onAutodl={() => setAutodlFor(r)}
-                onVote={() => (r.voted_by_me ? void pet.unvote(r) : whenLinked(() => setVotingId(r.id)))}
+                onVote={() => (r.voted_by_me ? void pet.unvote(r) : whenLinked(() => setVotingKey(requestKey(r)), r.account_id))}
                 onOpen={() => {
                   // The details show errors too: not one from before.
                   pet.clearError();
-                  setDetailId(r.id);
+                  setDetailKey(requestKey(r));
                 }}
               />
             ))}
@@ -362,8 +368,8 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
         <PeticionAutodlDialog
           language={language}
           request={autodlFor}
-          currentProfile={autodl.marks.get(autodlFor.id) ?? null}
-          busy={autodl.busyId === autodlFor.id}
+          currentProfile={autodl.marks.get(requestKey(autodlFor)) ?? null}
+          busy={autodl.busyKey === requestKey(autodlFor)}
           onSave={(profileId) => void saveAutodl(autodlFor, profileId)}
           onClose={() => setAutodlFor(null)}
         />
@@ -372,25 +378,26 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
         <PeticionDetailDialog
           language={language}
           request={detail}
-          staff={staff}
-          busy={pet.busyId === detail.id}
+          staff={isStaffRole(links.find((l) => l.account_id === detail.account_id)?.role)}
+          showFtp={several}
+          busy={pet.busyKey === requestKey(detail)}
           error={pet.error}
           onEditVote={() => {
-            setDetailId(null);
-            setVotingId(detail.id);
+            setDetailKey(null);
+            whenLinked(() => setVotingKey(requestKey(detail)), detail.account_id);
           }}
           onStatus={(status, reason) => void changeStatus(detail, status, reason)}
           onSaveNote={(note) => saveNote(detail, note)}
-          onClose={() => setDetailId(null)}
+          onClose={() => setDetailKey(null)}
         />
       )}
       {votingOn && (
         <PeticionVoteDialog
           language={language}
           request={votingOn}
-          busy={pet.busyId === votingOn.id}
+          busy={pet.busyKey === requestKey(votingOn)}
           onSave={(wish) => void saveVote(votingOn, wish)}
-          onClose={() => setVotingId(null)}
+          onClose={() => setVotingKey(null)}
         />
       )}
       {asking && (
@@ -398,6 +405,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
           language={language}
           search={pet.search}
           seasons={pet.seasons}
+          accounts={ready}
           onAsk={pet.ask}
           onDone={onAsked}
           onClose={() => setAsking(false)}

@@ -1,11 +1,23 @@
 import { Clock, Send } from "lucide-react";
 import Button from "../../components/ui/Button";
 import type { AppLanguage } from "../../utils/mediaLanguage";
+import AccountTag from "../accounts/AccountTag";
 import { openTelegramLink } from "./telegramPrompt";
 import type { PeticionesProfile } from "./types";
 
 /** What still keeps this account from asking and voting, if anything. */
-export default function AccountNotice({ language, profile }: { language: AppLanguage; profile: PeticionesProfile | null }) {
+export default function AccountNotice({
+  language,
+  profile,
+  accountId,
+  showFtp = false,
+}: {
+  language: AppLanguage;
+  profile: PeticionesProfile | null;
+  accountId: number;
+  /** Says which FTP it is about. */
+  showFtp?: boolean;
+}) {
   const es = language === "es";
   if (!profile || (!profile.pending_approval && !profile.telegram_required)) return null;
   const Icon = profile.pending_approval ? Clock : Send;
@@ -26,6 +38,7 @@ export default function AccountNotice({ language, profile }: { language: AppLang
       }}
     >
       <Icon size={16} aria-hidden="true" style={{ color: "var(--color-primary)", flexShrink: 0 }} />
+      {showFtp && <AccountTag accountId={accountId} />}
       <span style={{ flex: "1 1 200px" }}>
         {profile.pending_approval
           ? es
@@ -36,7 +49,7 @@ export default function AccountNotice({ language, profile }: { language: AppLang
             : "Link your Telegram to ask for titles and vote."}
       </span>
       {!profile.pending_approval && (
-        <Button size="sm" variant="primary" onClick={openTelegramLink}>
+        <Button size="sm" variant="primary" onClick={() => openTelegramLink(accountId)}>
           {es ? "Vincular Telegram" : "Link Telegram"}
         </Button>
       )}

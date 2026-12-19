@@ -427,7 +427,7 @@ export default function WebSetupWizard({ onComplete, isAdmin = false }: WebSetup
     }
   };
 
-  const STEPS = showPeticiones
+  const STEPS = isAdmin
     ? ["Cuentas FTP", "API de TMDB", "Cuenta BoxTeam"]
     : ["Cuentas FTP", "API de TMDB"];
 

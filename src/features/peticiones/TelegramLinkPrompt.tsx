@@ -10,7 +10,8 @@ import { call } from "../../lib/transport";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { errorMessage, type PeticionesProfile, type TelegramLink } from "./types";
 import { announcePeticionesAccountChange } from "./usePeticionesAccount";
-import { usePeticionesProfile } from "./usePeticionesProfile";
+import { usePeticionesProfiles } from "./usePeticionesProfiles";
+import AccountTag from "../accounts/AccountTag";
 import { onOpenTelegramLink, postpone, postponedFor, shouldPrompt } from "./telegramPrompt";
 
 /** How often the open dialog checks whether Telegram got linked. */
@@ -18,25 +19,42 @@ const POLL_MS = 2500;
 
 /** Mounted once in the main screen. Opens by itself after signing in without
  *  Telegram, and whenever something asks for it (openTelegramLink). */
-export default function TelegramLinkPrompt({ language, connected }: { language: AppLanguage; connected: boolean }) {
-  const profile = usePeticionesProfile(connected);
-  const [open, setOpen] = useState(false);
+export default function TelegramLinkPrompt({ language, accounts }: { language: AppLanguage; accounts: number[] }) {
+  const profiles = usePeticionesProfiles(accounts);
+  /** FTP account whose Telegram is being linked. */
+  const [open, setOpen] = useState<number | null>(null);
 
-  useEffect(() => onOpenTelegramLink(() => setOpen(true)), []);
+  useEffect(() => onOpenTelegramLink(setOpen), []);
+  // One at a time: closing it looks for the next one.
   useEffect(() => {
-    if (shouldPrompt(profile, postponedFor())) setOpen(true);
-  }, [profile]);
+    if (open != null) return;
+    const next = accounts.find((id) => shouldPrompt(profiles.get(id) ?? null, postponedFor(id)));
+    if (next != null) setOpen(next);
+  }, [accounts, profiles, open]);
 
   const close = useCallback(() => {
-    if (profile) postpone(profile.username);
-    setOpen(false);
-  }, [profile]);
+    const profile = open != null ? profiles.get(open) : undefined;
+    if (open != null && profile) postpone(open, profile.username);
+    setOpen(null);
+  }, [open, profiles]);
 
-  if (!open || !connected) return null;
-  return <TelegramLinkDialog language={language} onClose={close} />;
+  if (open == null || !accounts.includes(open)) return null;
+  return (
+    <TelegramLinkDialog key={open} language={language} accountId={open} showFtp={accounts.length > 1} onClose={close} />
+  );
 }
 
-function TelegramLinkDialog({ language, onClose }: { language: AppLanguage; onClose: () => void }) {
+function TelegramLinkDialog({
+  language,
+  accountId,
+  showFtp,
+  onClose,
+}: {
+  language: AppLanguage;
+  accountId: number;
+  showFtp: boolean;
+  onClose: () => void;
+}) {
   const es = language === "es";
   const isMobile = useIsMobile();
   const [link, setLink] = useState<TelegramLink | null>(null);
@@ -50,11 +68,11 @@ function TelegramLinkDialog({ language, onClose }: { language: AppLanguage; onCl
     setLink(null);
     setExpired(false);
     try {
-      setLink(await call<TelegramLink>("link_peticiones_telegram"));
+      setLink(await call<TelegramLink>("link_peticiones_telegram", { accountId }));
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, []);
+  }, [accountId]);
 
   // Each code cancels the one before, so only ask once: StrictMode mounts
   // twice, and the first answer could arrive last.
@@ -76,7 +94,7 @@ function TelegramLinkDialog({ language, onClose }: { language: AppLanguage; onCl
     const timer = window.setInterval(() => {
       if (checking) return;
       checking = true;
-      call<PeticionesProfile>("get_peticiones_profile")
+      call<PeticionesProfile>("get_peticiones_profile", { accountId })
         .then((me) => {
           if (!alive) return;
           if (me.pending_approval) {
@@ -97,7 +115,7 @@ function TelegramLinkDialog({ language, onClose }: { language: AppLanguage; onCl
       alive = false;
       window.clearInterval(timer);
     };
-  }, [es, onClose]);
+  }, [es, accountId, onClose]);
 
   // The reminders change too while the account waits for the OK.
   useEffect(() => {
@@ -167,6 +185,7 @@ function TelegramLinkDialog({ language, onClose }: { language: AppLanguage; onCl
         >
           <Send size={17} aria-hidden="true" style={{ color: "var(--color-primary)" }} />
           <h2 style={{ margin: 0, fontSize: 16, fontWeight: 650, color: "var(--color-text)", flex: 1 }}>{heading}</h2>
+          {showFtp && <AccountTag accountId={accountId} />}
           <IconButton size="sm" variant="ghost" icon={X} label={es ? "Cerrar" : "Close"} onClick={onClose} />
         </div>
         <div style={{ padding: 18, display: "flex", flexDirection: "column", gap: 16 }}>

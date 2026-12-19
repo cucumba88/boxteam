@@ -25,6 +25,11 @@ export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+/** FTP account of a request-server call; without one the backend uses the main. */
+function onFtp(a: Record<string, unknown>, separator = "?"): string {
+  return a.accountId == null ? "" : `${separator}account_id=${Number(a.accountId)}`;
+}
+
 // Command-name → [HTTP method, URL path] mapping for web mode
 export const WEB_ROUTES: Record<
   string,
@@ -211,54 +216,55 @@ export const WEB_ROUTES: Record<
   revoke_telegram_sub: ["DELETE", "/notifications/subscription"],
   // Request server (Settings → Cuenta BoxTeam, Peticiones tab)
   test_peticiones_server: (a) => ["POST", "/peticiones/test", { url: a.url }],
-  get_peticiones_status: ["GET", "/peticiones/account"],
+  list_peticiones_accounts: ["GET", "/peticiones/accounts"],
+  get_peticiones_status: (a) => ["GET", `/peticiones/account${onFtp(a)}`],
   connect_peticiones: (a) => [
     "POST",
-    "/peticiones/account",
+    `/peticiones/account${onFtp(a)}`,
     { username: a.username, password: a.password, url: a.url },
   ],
-  get_peticiones_login_options: ["GET", "/peticiones/login"],
-  get_peticiones_profile: ["GET", "/peticiones/profile"],
-  link_peticiones_telegram: ["POST", "/peticiones/telegram"],
-  disconnect_peticiones: ["DELETE", "/peticiones/account"],
+  get_peticiones_login_options: (a) => ["GET", `/peticiones/login${onFtp(a)}`],
+  get_peticiones_profile: (a) => ["GET", `/peticiones/profile${onFtp(a)}`],
+  link_peticiones_telegram: (a) => ["POST", `/peticiones/telegram${onFtp(a)}`],
+  disconnect_peticiones: (a) => ["DELETE", `/peticiones/account${onFtp(a)}`],
   list_peticiones: (a) => [
     "GET",
-    `/peticiones?filter=${encodeURIComponent(String(a.filter))}&sort=${encodeURIComponent(String(a.sort ?? "votes"))}`,
+    `/peticiones?filter=${encodeURIComponent(String(a.filter))}&sort=${encodeURIComponent(String(a.sort ?? "votes"))}${onFtp(a, "&")}`,
   ],
   ask_peticion: (a) => [
     "POST",
-    "/peticiones",
+    `/peticiones${onFtp(a)}`,
     { media_type: a.mediaType, tmdb_id: a.tmdbId, season: a.season, quality: a.quality ?? null, note: a.note ?? null },
   ],
-  unvote_peticion: (a) => ["DELETE", `/peticiones/${a.id}/vote`],
+  unvote_peticion: (a) => ["DELETE", `/peticiones/${a.id}/vote${onFtp(a)}`],
   set_peticion_status: (a) => [
     "POST",
-    `/peticiones/${a.id}/status`,
+    `/peticiones/${a.id}/status${onFtp(a)}`,
     { status: a.status, reason: a.reason },
   ],
-  set_peticion_note: (a) => ["POST", `/peticiones/${a.id}/note`, { note: a.note }],
+  set_peticion_note: (a) => ["POST", `/peticiones/${a.id}/note${onFtp(a)}`, { note: a.note }],
   list_peticion_autodl: ["GET", "/peticiones/autodl"],
   set_peticion_autodl: (a) => [
     "PUT",
-    `/peticiones/${a.id}/autodl`,
+    `/peticiones/${a.id}/autodl${onFtp(a)}`,
     { media_type: a.mediaType, tmdb_id: a.tmdbId, season: a.season ?? null, title: a.title, enabled: a.enabled, profile_id: a.profileId ?? null },
   ],
   // Announcement channel (Settings → Avisos → Canal de anuncios)
   check_telegram_setup: (a) => [
     "POST",
     "/telegram/setup-check",
-    { token: a.token, chat_id: a.chatId },
+    { token: a.token, chat_id: a.chatId, account_id: a.accountId ?? null },
   ],
-  detect_telegram_chat: (a) => ["POST", "/telegram/detect-chat", { token: a.token }],
+  detect_telegram_chat: (a) => ["POST", "/telegram/detect-chat", { token: a.token, account_id: a.accountId ?? null }],
   test_telegram: (a) => [
     "POST",
     "/telegram/test",
-    { token: a.token, chat_id: a.chatId },
+    { token: a.token, chat_id: a.chatId, account_id: a.accountId ?? null },
   ],
   test_telegram_upload_sample: (a) => [
     "POST",
     "/telegram/test-sample",
-    { token: a.token, chat_id: a.chatId },
+    { token: a.token, chat_id: a.chatId, account_id: a.accountId ?? null },
   ],
   get_ftp_permissions: (a) => ["GET", `/ftp/permissions?account_id=${a.accountId}`],
   list_ftp_accounts: ["GET", "/ftp/accounts/names"],

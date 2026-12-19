@@ -10,6 +10,7 @@ import { formInputStandard, formSelectStandard } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import type { FolderTypeValue } from "../../utils/folderTypes";
 import { t } from "../../utils/i18n";
+import TelegramSetupWizard from "../notifications/TelegramSetupWizard";
 import { readFolderTypes, withInferredTypes } from "./folderTypes";
 import { ACCOUNT_COLORS, MAIN_ACCOUNT, type AccountColor, type FtpAccount } from "./types";
 import { FtpConnectError, listRootFolders } from "./useAccountsAdmin";
@@ -80,6 +81,7 @@ export default function AccountEditor({
   const [dirs, setDirs] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<"dirs" | "save" | null>(null);
   const [error, setError] = useState("");
+  const [ownChannel, setOwnChannel] = useState(account.telegram_chat_id !== "" || account.telegram_bot_token !== "");
   const titleId = useId();
   const isMain = form.id === MAIN_ACCOUNT;
   const patch = (values: Partial<FtpAccount>) => setForm((f) => ({ ...f, ...values }));
@@ -262,6 +264,48 @@ export default function AccountEditor({
               />
             </div>
           ))}
+
+          {!draft && isMain && <span style={hint}>{t(language, "accounts.mainElsewhere")}</span>}
+          {!draft && !isMain && (
+            <Field text={t(language, "accounts.boxteamUrl")}>
+              {(id) => (
+                <>
+                  <input id={id} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false}
+                    placeholder="https://peticiones.example.com" style={formInputStandard}
+                    value={form.peticiones_url} onChange={(e) => patch({ peticiones_url: e.target.value })} />
+                  <span style={hint}>{t(language, "accounts.boxteamUrlHint")}</span>
+                </>
+              )}
+            </Field>
+          )}
+          {!draft && !isMain && form.notify_telegram && (
+            <div style={{ display: "grid", gap: 10 }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+                <div style={{ display: "grid", gap: 2 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, color: "var(--color-text)" }}>{t(language, "accounts.ownChannel")}</span>
+                  <span style={hint}>{t(language, "accounts.ownChannelHint")}</span>
+                </div>
+                <Toggle
+                  label={t(language, "accounts.ownChannel")}
+                  checked={ownChannel}
+                  onChange={(on) => {
+                    setOwnChannel(on);
+                    if (!on) patch({ telegram_bot_token: "", telegram_chat_id: "" });
+                  }}
+                />
+              </div>
+              {ownChannel && (
+                <TelegramSetupWizard
+                  language={language}
+                  token={form.telegram_bot_token}
+                  chatId={form.telegram_chat_id}
+                  accountId={form.id || undefined}
+                  onTokenChange={(value) => patch({ telegram_bot_token: value })}
+                  onChatIdChange={(value) => patch({ telegram_chat_id: value })}
+                />
+              )}
+            </div>
+          )}
 
           {form.id !== 0 && <FtpPermissionsPanel language={language} accountId={form.id} />}
         </div>

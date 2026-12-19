@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { call } from "../../lib/transport";
-import type { Peticion } from "./types";
+import { requestKey, type Peticion } from "./types";
 
 /** The ask modal's switch remembers its last value: that is the default
  *  for the next request. */
@@ -52,6 +52,7 @@ export function pickProfile(ids: number[], wanted: number | null): number | null
 
 /** One marked request as the backend lists it. */
 export interface PeticionAutodl {
+  account_id: number;
   peticion_id: number;
   profile_id: number;
 }
@@ -68,6 +69,7 @@ export async function setPeticionAutodl(
   profileId: number | null = null,
 ): Promise<void> {
   await call("set_peticion_autodl", {
+    accountId: r.account_id,
     id: r.id,
     mediaType: r.media_type,
     tmdbId: r.tmdb_id,
@@ -81,17 +83,17 @@ export async function setPeticionAutodl(
 }
 
 export interface UsePeticionAutodlReturn {
-  /** Marked requests: id → quality profile. */
-  marks: Map<number, number>;
+  /** Marked requests: `requestKey` → quality profile. */
+  marks: Map<string, number>;
   /** Turns it on (or changes the profile) with a profile, or off with null. */
   save: (r: Peticion, profileId: number | null) => Promise<void>;
-  /** Id being changed. */
-  busyId: number | null;
+  /** `requestKey` being changed. */
+  busyKey: string | null;
 }
 
 export function usePeticionAutodl(enabled: boolean): UsePeticionAutodlReturn {
-  const [marks, setMarks] = useState<Map<number, number>>(new Map());
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [marks, setMarks] = useState<Map<string, number>>(new Map());
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!enabled) {
@@ -100,7 +102,7 @@ export function usePeticionAutodl(enabled: boolean): UsePeticionAutodlReturn {
     }
     try {
       const list = await call<PeticionAutodl[]>("list_peticion_autodl");
-      setMarks(new Map(list.map((m) => [m.peticion_id, m.profile_id])));
+      setMarks(new Map(list.map((m) => [requestKey({ account_id: m.account_id, id: m.peticion_id }), m.profile_id])));
     } catch {
       /* the list keeps its last value; the request list shows the error */
     }
@@ -114,19 +116,19 @@ export function usePeticionAutodl(enabled: boolean): UsePeticionAutodlReturn {
   }, [load]);
 
   const save = useCallback(async (r: Peticion, profileId: number | null) => {
-    setBusyId(r.id);
+    setBusyKey(requestKey(r));
     try {
       await setPeticionAutodl(r, profileId != null, profileId);
       setMarks((prev) => {
         const m = new Map(prev);
-        if (profileId != null) m.set(r.id, profileId);
-        else m.delete(r.id);
+        if (profileId != null) m.set(requestKey(r), profileId);
+        else m.delete(requestKey(r));
         return m;
       });
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   }, []);
 
-  return { marks, save, busyId };
+  return { marks, save, busyKey };
 }

@@ -19,6 +19,12 @@ export interface FtpAccount extends FtpAccountSummary {
   folder_types: string;
   count_peticiones: boolean;
   notify_telegram: boolean;
+  /** Its own request server, "" = none. The main account's, like its channel,
+   *  is edited in its Settings section and ignored here. */
+  peticiones_url: string;
+  /** Own announcement channel, "" = the main one. Masked on the web. */
+  telegram_bot_token: string;
+  telegram_chat_id: string;
   last_indexed_at: string | null;
   last_error: string | null;
 }

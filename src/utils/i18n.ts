@@ -80,13 +80,27 @@ const messages = {
   },
   "accounts.peticiones": { es: "Cuenta para Peticiones", en: "Counts for Requests" },
   "accounts.peticionesHint": {
-    es: "Lo que haya en esta cuenta cierra las peticiones del grupo.",
-    en: "Titles on this account close the group's requests.",
+    es: "Lo que haya en esta cuenta cierra las peticiones de su grupo.",
+    en: "Titles on this account close its group's requests.",
   },
   "accounts.telegram": { es: "Avisar en Telegram", en: "Announce on Telegram" },
   "accounts.telegramHint": {
     es: "Las subidas a esta cuenta se anuncian en el canal.",
     en: "Uploads to this account are announced in the channel.",
+  },
+  "accounts.mainElsewhere": {
+    es: "La dirección de la Cuenta BoxTeam y el canal de Telegram de esta cuenta están en sus apartados de Ajustes.",
+    en: "This account's BoxTeam account address and Telegram channel are in their own Settings sections.",
+  },
+  "accounts.boxteamUrl": { es: "Dirección de la Cuenta BoxTeam", en: "BoxTeam account address" },
+  "accounts.boxteamUrlHint": {
+    es: "El servidor de peticiones de este FTP. Déjala vacía si no tiene. Al guardar, entra desde Ajustes → Cuenta BoxTeam.",
+    en: "This FTP's request server. Leave it empty if it has none. Once saved, sign in from Settings → BoxTeam account.",
+  },
+  "accounts.ownChannel": { es: "Canal de Telegram propio", en: "Own Telegram channel" },
+  "accounts.ownChannelHint": {
+    es: "Si no lo activas, se anuncian en el canal de la cuenta principal.",
+    en: "When off, they are announced in the main account's channel.",
   },
 
   "common.loading": { es: "Cargando…", en: "Loading…" },

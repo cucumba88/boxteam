@@ -7,6 +7,7 @@ import type { DiscoverItem } from "./types";
 const item = (id: number, media_type: "movie" | "tv"): DiscoverItem => ({ id, media_type, title: `T${id}` });
 
 const request = (tmdb_id: number, media_type: "movie" | "tv", status: Peticion["status"]): Peticion => ({
+  account_id: 1,
   id: tmdb_id,
   media_type,
   tmdb_id,

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { call } from "../../lib/transport";
+import { FTP_CONFIG_SAVED_EVENT } from "../../components/FtpPermissionsPanel";
 import { forgetPostponed } from "./telegramPrompt";
-import { errorMessage, type PeticionesStatus } from "./types";
+import { connectedLinks, errorMessage, type PeticionesStatus } from "./types";
 
 export const PETICIONES_ACCOUNT_EVENT = "boxteam:peticiones-account";
 
@@ -24,9 +25,9 @@ export interface UsePeticionesAccountReturn {
   testServer: (url: string) => Promise<string>;
 }
 
-/** The caller's request-server account. The token never reaches the
+/** The caller's request-server account on one FTP account. The token never reaches the
  *  frontend: BoxTeam's backend keeps it and makes every call. */
-export function usePeticionesAccount(): UsePeticionesAccountReturn {
+export function usePeticionesAccount(accountId: number): UsePeticionesAccountReturn {
   const [status, setStatus] = useState<PeticionesStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -34,13 +35,13 @@ export function usePeticionesAccount(): UsePeticionesAccountReturn {
 
   const refresh = useCallback(async () => {
     try {
-      setStatus(await call<PeticionesStatus>("get_peticiones_status"));
+      setStatus(await call<PeticionesStatus>("get_peticiones_status", { accountId }));
     } catch (e) {
       setError(errorMessage(e));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [accountId]);
 
   useEffect(() => {
     void refresh();
@@ -54,7 +55,7 @@ export function usePeticionesAccount(): UsePeticionesAccountReturn {
     setError("");
     try {
       setStatus(await login());
-      forgetPostponed();
+      forgetPostponed(accountId);
       announce();
       return true;
     } catch (e) {
@@ -63,30 +64,30 @@ export function usePeticionesAccount(): UsePeticionesAccountReturn {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [accountId]);
 
   const connect = useCallback(
     (username: string, password: string) =>
-      signIn(() => call<PeticionesStatus>("connect_peticiones", { username, password })),
-    [signIn],
+      signIn(() => call<PeticionesStatus>("connect_peticiones", { accountId, username, password })),
+    [signIn, accountId],
   );
   const connectFtp = useCallback(
-    () => signIn(() => call<PeticionesStatus>("connect_peticiones_ftp")),
-    [signIn],
+    () => signIn(() => call<PeticionesStatus>("connect_peticiones_ftp", { accountId })),
+    [signIn, accountId],
   );
 
   const disconnect = useCallback(async () => {
     setBusy(true);
     setError("");
     try {
-      await call("disconnect_peticiones");
+      await call("disconnect_peticiones", { accountId });
       announce();
     } catch (e) {
       setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [accountId]);
 
   const testServer = useCallback(
     (url: string) => call<string>("test_peticiones_server", { url }),
@@ -94,6 +95,47 @@ export function usePeticionesAccount(): UsePeticionesAccountReturn {
   );
 
   return { status, loading, busy, error, refresh, connect, connectFtp, disconnect, testServer };
+}
+
+export interface UsePeticionesLinksReturn {
+  /** The link of every FTP account that has a request server. */
+  links: PeticionesStatus[];
+  /** FTP accounts to take requests from. Same array while they don't change. */
+  connected: number[];
+  loading: boolean;
+}
+
+/** The caller's accounts on every FTP, for the screens that show them all. */
+export function usePeticionesLinks(): UsePeticionesLinksReturn {
+  const [links, setLinks] = useState<PeticionesStatus[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      call<PeticionesStatus[]>("list_peticiones_accounts")
+        .then((list) => {
+          if (alive) setLinks(list);
+        })
+        .catch((e: unknown) => console.error("[peticiones] accounts failed:", errorMessage(e)))
+        .finally(() => {
+          if (alive) setLoading(false);
+        });
+    };
+    refresh();
+    const events = [PETICIONES_ACCOUNT_EVENT, FTP_CONFIG_SAVED_EVENT];
+    for (const name of events) window.addEventListener(name, refresh);
+    return () => {
+      alive = false;
+      for (const name of events) window.removeEventListener(name, refresh);
+    };
+  }, []);
+
+  const key = connectedLinks(links)
+    .map((l) => l.account_id)
+    .join(",");
+  const connected = useMemo(() => (key ? key.split(",").map(Number) : []), [key]);
+  return { links, connected, loading };
 }
 
 /** Lets the tab report a session that ended on the server. */

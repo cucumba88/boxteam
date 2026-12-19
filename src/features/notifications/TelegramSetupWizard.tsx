@@ -26,6 +26,8 @@ interface TelegramSetupWizardProps {
   chatId: string;
   onTokenChange: (token: string) => void;
   onChatIdChange: (chatId: string) => void;
+  /** FTP account the channel is for (none = the main channel). */
+  accountId?: number;
 }
 
 const labelStyle: React.CSSProperties = {
@@ -220,12 +222,14 @@ export default function TelegramSetupWizard({
   chatId,
   onTokenChange,
   onChatIdChange,
+  accountId,
 }: TelegramSetupWizardProps) {
   const setup = useTelegramSetup({
     language,
     token,
     chatId,
     setChatId: onChatIdChange,
+    accountId,
   });
   const { check, checkIsCurrent, checking } = setup;
   const stale = checking || (check !== null && !checkIsCurrent);
