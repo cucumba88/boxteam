@@ -99,6 +99,8 @@ import { useNotices } from "../features/notices/useNotices";
 import { noticeTarget, type Notice } from "../features/notices/types";
 import PeticionesTab from "../features/peticiones/PeticionesTab";
 import TelegramLinkPrompt from "../features/peticiones/TelegramLinkPrompt";
+import TelegramReminder, { useTelegramPending } from "../features/peticiones/TelegramReminder";
+import { openTelegramLink } from "../features/peticiones/telegramPrompt";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
 import { usePeticionesLinks } from "../features/peticiones/usePeticionesAccount";
 import { usePeticionesOpenCount } from "../features/peticiones/usePeticionesOpenCount";
@@ -1116,6 +1118,8 @@ export default function Library({
       switchTab("downloads");
     }
   };
+  const peticiones = usePeticionesLinks();
+  const telegramPending = useTelegramPending(peticiones.links, peticiones.connected);
   const notices = useNotices(language, openNotice);
   const bell = (
     <NoticesBell
@@ -1126,6 +1130,7 @@ export default function Library({
         setSettingsFocus("notices");
         setShowSettings(true);
       }}
+      onLinkTelegram={telegramPending == null ? undefined : () => openTelegramLink(telegramPending)}
     />
   );
 
@@ -1245,7 +1250,6 @@ export default function Library({
   // Memoised so the memos that depend on it (sidebar, command palette)
   // don't rebuild on every Library render.
   // Peticiones only shows once a request server is set up in Settings.
-  const peticiones = usePeticionesLinks();
   const peticionesTabVisible = peticiones.links.length > 0;
   const peticionesOpen = usePeticionesOpenCount(peticiones.connected);
   const visibleTabs = useMemo(
@@ -2842,6 +2846,15 @@ export default function Library({
           }
           completionFlash={completionFlash}
           onCompletionFlashClear={dismissCompletion}
+        />
+      )}
+
+      {telegramPending != null && (
+        <TelegramReminder
+          key={telegramPending}
+          language={language}
+          accountId={telegramPending}
+          showFtp={peticiones.links.length > 1}
         />
       )}
 
