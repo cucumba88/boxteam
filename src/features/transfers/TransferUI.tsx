@@ -99,12 +99,14 @@ export function TransferToolbar({
   );
 }
 
-export function TransferBody({ children }: { children: ReactNode }) {
+/** `wide`: a poster grid, edge to edge like the library, instead of a
+ *  centred column of rows. */
+export function TransferBody({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
     <div
       style={{
-        padding: "16px 1.5rem calc(80px + env(safe-area-inset-bottom, 0px))",
-        maxWidth: 1100,
+        padding: `${wide ? "24px" : "16px"} 1.5rem calc(80px + env(safe-area-inset-bottom, 0px))`,
+        maxWidth: wide ? undefined : 1100,
         margin: "0 auto",
         width: "100%",
         display: "flex",

@@ -226,6 +226,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
 
   return (
     <div
+      data-peticiones-pane
       style={{
         height: "100%",
         overflowY: "auto",
@@ -311,7 +312,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
           </>
         }
       />
-      <TransferBody>
+      <TransferBody wide>
         {pet.error && (
           <div
             role="alert"
@@ -360,8 +361,9 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
-              gap: "20px 14px",
+              // Same columns and gap as VirtualMediaGrid.
+              gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
+              gap: 16,
             }}
           >
             {shown.map((r) => (

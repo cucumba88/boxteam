@@ -236,6 +236,16 @@ try {
     const sizes = await page.locator("article.media-card").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
     assert.equal(new Set(sizes).size, 1, `heights ${sizes}`);
   });
+  await check("the grid lines up with the library's: same columns, edge to edge", async () => {
+    const { first, width, pane } = await page.locator("article.media-card").first().evaluate((el) => {
+      const card = el.getBoundingClientRect();
+      const grid = el.parentElement.getBoundingClientRect();
+      return { first: card.width, width: grid.width, pane: el.closest("[data-peticiones-pane]").clientWidth };
+    });
+    assert.equal(Math.round(width), pane - 48);
+    const cols = Math.floor((width + 16) / (160 + 16));
+    assert.ok(Math.abs(first - (width - 16 * (cols - 1)) / cols) < 1, `card ${first} in ${width}`);
+  });
   await check("the details show the staff note, the votes and the members' notes", async () => {
     await openDetails("Dune: Parte dos");
     await dialog.getByText("No hay versión en 4K todavía", { exact: false }).waitFor();
