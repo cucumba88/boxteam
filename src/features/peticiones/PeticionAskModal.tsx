@@ -14,6 +14,20 @@ import WishFields, { initialWish, rememberQuality, wishChanged } from "./WishFie
 import type { TmdbSearchResult } from "./usePeticiones";
 import { canAutodl, saveAutodlDefault, savedAutodlDefault, setPeticionAutodl } from "./autodl";
 import AutodlProfileField from "./AutodlProfileField";
+import { useFtpAccounts } from "../accounts/accountsStore";
+
+/** FTP last asked on, when there are several. */
+const FTP_KEY = "boxteam.peticiones.ftp";
+
+function initialFtp(accounts: number[]): number {
+  try {
+    const saved = Number(localStorage.getItem(FTP_KEY));
+    if (accounts.includes(saved)) return saved;
+  } catch {
+    /* storage off */
+  }
+  return accounts[0];
+}
 
 const TMDB_IMG = "https://image.tmdb.org/t/p/w154";
 
@@ -38,7 +52,9 @@ interface PeticionAskModalProps {
   language: AppLanguage;
   search: (query: string, mediaType: "movie" | "tv") => Promise<TmdbSearchResult[]>;
   seasons: (tmdbId: number) => Promise<TmdbSeason[]>;
-  onAsk: (mediaType: "movie" | "tv", tmdbId: number, season: number | null, wish: PeticionWish) => Promise<AskResult>;
+  /** FTP accounts to ask through. With one there is nothing to choose. */
+  accounts: number[];
+  onAsk: (accountId: number, mediaType: "movie" | "tv", tmdbId: number, season: number | null, wish: PeticionWish) => Promise<AskResult>;
   onDone: (result: AskResult) => void;
   onClose: () => void;
   /** Opens straight on this title (Descubrir): no search step, and going
@@ -52,6 +68,7 @@ export default function PeticionAskModal({
   language,
   search,
   seasons,
+  accounts,
   onAsk,
   onDone,
   onClose,
@@ -60,6 +77,16 @@ export default function PeticionAskModal({
   const es = language === "es";
   const isMobile = useIsMobile();
   const [mediaType, setMediaType] = useState<"movie" | "tv">(initial?.media_type ?? "movie");
+  const [ftp, setFtpState] = useState(() => initialFtp(accounts));
+  const ftpAccounts = useFtpAccounts();
+  const setFtp = (id: number) => {
+    setFtpState(id);
+    try {
+      localStorage.setItem(FTP_KEY, String(id));
+    } catch {
+      /* storage off */
+    }
+  };
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<TmdbSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -76,12 +103,14 @@ export default function PeticionAskModal({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  // Every request (any state), so results can say what was already asked.
+  // Every request of that FTP (any state), so results can say what was
+  // already asked there.
   const [existing, setExisting] = useState<Peticion[]>([]);
 
   useEffect(() => {
     let alive = true;
-    call<Peticion[]>("list_peticiones", { filter: "all" })
+    setExisting([]);
+    call<Peticion[]>("list_peticiones", { accountId: ftp, filter: "all" })
       .then((list) => {
         if (alive) setExisting(list);
       })
@@ -89,7 +118,7 @@ export default function PeticionAskModal({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [ftp]);
 
   const requestsFor = (type: "movie" | "tv", tmdbId: number) =>
     existing.filter((p) => p.media_type === type && p.tmdb_id === tmdbId);
@@ -163,7 +192,7 @@ export default function PeticionAskModal({
     setSending(true);
     setError("");
     try {
-      const result = await onAsk(mediaType, selected.id, mediaType === "tv" ? season : null, wish);
+      const result = await onAsk(ftp, mediaType, selected.id, mediaType === "tv" ? season : null, wish);
       rememberQuality(wish.quality);
       onDone(result);
       if (autodlActive && autodlProfile != null && canAutodl(result.request)) {
@@ -200,7 +229,7 @@ export default function PeticionAskModal({
     setWish(initialWish(votedMatch));
     // Another title or season; a reload of the same one keeps what's typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [votedId, selected?.id]);
+  }, [votedId, selected?.id, ftp]);
   const willVote = !!match && isOpen(match.status) && !match.voted_by_me;
   const offerAutodl = !alreadyVoted && match?.status !== "rejected";
   const autodlActive = autodl && offerAutodl;
@@ -276,6 +305,36 @@ export default function PeticionAskModal({
             <X size={18} />
           </button>
         </div>
+
+        {accounts.length > 1 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              flexWrap: "wrap",
+              padding: "10px 16px",
+              borderBottom: "1px solid var(--color-border)",
+            }}
+          >
+            <label htmlFor="peticion-ftp" style={labelStyle}>
+              {es ? "¿A qué FTP se lo pides?" : "Which FTP do you ask?"}
+            </label>
+            <select
+              id="peticion-ftp"
+              value={ftp}
+              disabled={sending}
+              onChange={(e) => setFtp(Number(e.target.value))}
+              style={{ ...formSelectStandard, width: "auto", flex: "1 1 160px", minWidth: 0 }}
+            >
+              {accounts.map((id) => (
+                <option key={id} value={id}>
+                  {ftpAccounts.find((a) => a.id === id)?.name ?? "FTP"}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {selected ? (
           <div style={{ padding: 18, display: "flex", flexDirection: "column", gap: 16, overflowY: "auto" }}>

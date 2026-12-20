@@ -93,8 +93,9 @@ import type {
 } from "../features/watchlist/types";
 import UploadsTab from "../features/uploads/UploadsTab";
 import PeticionesTab from "../features/peticiones/PeticionesTab";
+import TelegramLinkPrompt from "../features/peticiones/TelegramLinkPrompt";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
-import { usePeticionesAccount } from "../features/peticiones/usePeticionesAccount";
+import { usePeticionesLinks } from "../features/peticiones/usePeticionesAccount";
 import { usePeticionesOpenCount } from "../features/peticiones/usePeticionesOpenCount";
 import { useUploads } from "../features/uploads/useUploads";
 import { useAuth } from "../lib/AuthContext";
@@ -1201,9 +1202,9 @@ export default function Library({
   // Memoised so the memos that depend on it (sidebar, command palette)
   // don't rebuild on every Library render.
   // Peticiones only shows once a request server is set up in Settings.
-  const peticionesAccount = usePeticionesAccount();
-  const peticionesTabVisible = Boolean(peticionesAccount.status?.server_url);
-  const peticionesOpen = usePeticionesOpenCount(Boolean(peticionesAccount.status?.connected));
+  const peticiones = usePeticionesLinks();
+  const peticionesTabVisible = peticiones.links.length > 0;
+  const peticionesOpen = usePeticionesOpenCount(peticiones.connected);
   const visibleTabs = useMemo(
     () =>
       TABS.filter(
@@ -1214,11 +1215,11 @@ export default function Library({
     [uploadsTabVisible, peticionesTabVisible],
   );
   useEffect(() => {
-    if (activeTab === "peticiones" && !peticionesAccount.loading && !peticionesTabVisible) {
+    if (activeTab === "peticiones" && !peticiones.loading && !peticionesTabVisible) {
       switchTab("all");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, peticionesAccount.loading, peticionesTabVisible]);
+  }, [activeTab, peticiones.loading, peticionesTabVisible]);
   const mobileBottomTabs = visibleTabs.filter((tab) =>
     (["all", "movie", "tv", "watchlist", "downloads"] as TabId[]).includes(
       tab.id,
@@ -3844,7 +3845,7 @@ export default function Library({
                   language={language}
                   libraryKeys={discoverLibraryKeys}
                   watchlist={watchlist}
-                  peticionesConnected={Boolean(peticionesAccount.status?.connected)}
+                  peticionesAccounts={peticiones.connected}
                   onOpenInLibrary={(item) => handleOpenFromDiscover(item.id, item.media_type)}
                   onOpenPeticionesSettings={() => {
                     setSettingsFocus("peticiones");
@@ -4219,6 +4220,7 @@ export default function Library({
           </div>,
           document.body,
         )}
+      <TelegramLinkPrompt language={language} links={peticiones.links} />
     </AppShell>
   );
 }

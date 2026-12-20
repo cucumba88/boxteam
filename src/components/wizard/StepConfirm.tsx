@@ -8,7 +8,7 @@ import type { FtpAccount } from "../../features/accounts/types";
 import type { WizardConfig } from "./types";
 import { WizardFooter, wizardSectionCard, wizardSubtext } from "./wizardUi";
 
-export type ConfirmEditTarget = "ftp" | "tmdb" | "downloads" | "peticiones";
+export type ConfirmEditTarget = "ftp" | "tmdb" | "downloads";
 
 const responsiveSummaryGrid: React.CSSProperties = {
   display: "grid",
@@ -81,10 +81,18 @@ function SummaryCard({
   );
 }
 
+function PeticionesLine({ language, url }: { language: AppLanguage; url: string }) {
+  if (!url) return null;
+  return (
+    <div style={{ ...wizardSubtext, overflowWrap: "anywhere" }}>
+      {t(language, "wizard.stepPeticiones")}: {url}
+    </div>
+  );
+}
+
 export default function StepConfirm({
   config,
   extraAccounts,
-  peticionesUser,
   language,
   onComplete,
   onBack,
@@ -92,8 +100,6 @@ export default function StepConfirm({
 }: {
   config: WizardConfig;
   extraAccounts: FtpAccount[];
-  /** Account linked in the Peticiones step ("" = skipped). */
-  peticionesUser: string;
   language: AppLanguage;
   onComplete: (options?: { startIndexing?: boolean }) => void;
   onBack: () => void;
@@ -137,12 +143,14 @@ export default function StepConfirm({
             {config.ftp_root || "/"}
             {config.ftp_tls ? " · FTPS" : ""}
           </div>
+          <PeticionesLine language={language} url={config.peticiones_url} />
           {extraAccounts.map((a) => (
             <div key={a.name} style={{ marginTop: 6 }}>
               <div style={valueStyle}>{a.name}</div>
               <div style={{ ...wizardSubtext, overflowWrap: "anywhere" }}>
                 {a.user}@{a.host}
               </div>
+              <PeticionesLine language={language} url={a.peticiones_url} />
             </div>
           ))}
         </SummaryCard>
@@ -178,26 +186,6 @@ export default function StepConfirm({
           <div style={wizardSubtext}>
             {t(language, "settings.maxConcurrent")}: {config.max_concurrent_downloads}
           </div>
-        </SummaryCard>
-
-        <SummaryCard
-          icon="inbox"
-          title={t(language, "wizard.stepPeticiones")}
-          editLabel={editLabel}
-          onEdit={() => onEdit("peticiones")}
-        >
-          {config.peticiones_url ? (
-            <>
-              <div style={valueStyle}>{peticionesUser}</div>
-              <div style={{ ...wizardSubtext, overflowWrap: "anywhere" }}>
-                {config.peticiones_url}
-              </div>
-            </>
-          ) : (
-            <div style={{ ...valueStyle, fontWeight: 600, color: "var(--color-text-muted)" }}>
-              {t(language, "wizard.peticionesNotSet")}
-            </div>
-          )}
         </SummaryCard>
       </div>
 

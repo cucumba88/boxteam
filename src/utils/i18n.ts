@@ -80,13 +80,29 @@ const messages = {
   },
   "accounts.peticiones": { es: "Cuenta para Peticiones", en: "Counts for Requests" },
   "accounts.peticionesHint": {
-    es: "Lo que haya en esta cuenta cierra las peticiones del grupo.",
-    en: "Titles on this account close the group's requests.",
+    es: "Lo que haya en esta cuenta cierra las peticiones de su grupo.",
+    en: "Titles on this account close its group's requests.",
   },
   "accounts.telegram": { es: "Avisar en Telegram", en: "Announce on Telegram" },
   "accounts.telegramHint": {
     es: "Las subidas a esta cuenta se anuncian en el canal.",
     en: "Uploads to this account are announced in the channel.",
+  },
+  "accounts.mainElsewhere": {
+    es: "El canal de Telegram de esta cuenta se configura en Ajustes → Avisos.",
+    en: "This account's Telegram channel is set up in Settings → Notifications.",
+  },
+  "accounts.mineDescription": { es: "Conecta tu Telegram en cada una para pedir títulos y votar.", en: "Connect your Telegram on each one to ask for titles and vote." },
+  "accounts.mineNone": { es: "Ninguna tiene peticiones. Las activa un administrador.", en: "None has requests. An admin can turn them on." },
+  "accounts.boxteamUrl": { es: "Dirección de peticiones", en: "Requests address" },
+  "accounts.boxteamUrlHint": {
+    es: "Para pedir títulos y votar en el grupo de este FTP. Déjala vacía si no tiene. Al guardar podrás conectar tu Telegram.",
+    en: "To ask for titles and vote in this FTP's group. Leave it empty if it has none. Once saved you can connect your Telegram.",
+  },
+  "accounts.ownChannel": { es: "Canal de Telegram propio", en: "Own Telegram channel" },
+  "accounts.ownChannelHint": {
+    es: "Si no lo activas, se anuncian en el canal de la cuenta principal.",
+    en: "When off, they are announced in the main account's channel.",
   },
 
   "common.loading": { es: "Cargando…", en: "Loading…" },
@@ -719,26 +735,11 @@ const messages = {
   },
   "wizard.stepPeticiones": { es: "Peticiones", en: "Requests" },
   "wizard.stepPeticionesDesc": {
-    es: "Opcional: conecta tu cuenta para pedir películas y series desde la app.",
-    en: "Optional: link your account to ask for films and shows from the app.",
+    es: "Opcional: conecta tu Telegram para pedir títulos y votar.",
+    en: "Optional: connect your Telegram to ask for titles and vote.",
   },
-  "wizard.peticionesUrl": { es: "Dirección del servidor", en: "Server address" },
-  "wizard.peticionesUser": { es: "Usuario", en: "Username" },
-  "wizard.peticionesPass": { es: "Contraseña", en: "Password" },
-  "wizard.peticionesHowTo": {
-    es: "¿No tienes cuenta? Escribe /peticiones por privado a {bot} en Telegram y te manda la dirección, el usuario y la contraseña.",
-    en: "No account? Send /peticiones in a private chat to {bot} on Telegram and it sends you the address, username and password.",
-  },
-  "wizard.peticionesConnect": { es: "Comprobar y conectar", en: "Check and connect" },
-  "wizard.peticionesConnecting": { es: "Comprobando…", en: "Checking…" },
-  "wizard.peticionesConnectedAs": { es: "Conectado como {user}", en: "Connected as {user}" },
-  "wizard.peticionesChange": { es: "Usar otra cuenta", en: "Use another account" },
-  "wizard.peticionesLater": {
-    es: "Puedes hacerlo luego en Ajustes → Conexión → Peticiones.",
-    en: "You can do it later in Settings → Connection → Requests.",
-  },
-  "wizard.peticionesSkip": { es: "Saltar este paso", en: "Skip this step" },
-  "wizard.peticionesNotSet": { es: "Sin configurar", en: "Not set up" },
+  "wizard.peticionesLater": { es: "También puedes hacerlo después en Ajustes → Cuentas FTP.", en: "You can also do it later in Settings → FTP accounts." },
+  "wizard.peticionesFinish": { es: "Empezar", en: "Start" },
   "wizard.stepConfirm": { es: "Confirmar", en: "Confirm" },
   "wizard.stepDataDir": { es: "Almacenamiento", en: "Storage" },
   "wizard.dataDir": {

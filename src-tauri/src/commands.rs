@@ -5311,13 +5311,13 @@ fn spawn_upload_job(
         // batches still notify. For grouped uploads we only notify once,
         // when the group reaches `all_finished` for the first time.
         {
-            let tg_token = config.telegram_bot_token.clone();
-            let tg_chat = config.telegram_chat_id.clone();
-            // A private account is not announced in the group's channel.
-            let announced = db
+            // Each FTP account can have its own channel; a private one is not
+            // announced anywhere.
+            let channel = db
                 .ftp_accounts()
-                .is_ok_and(|all| all.iter().any(|a| a.id == account_id && a.notify_telegram));
-            if announced && !tg_token.is_empty() && !tg_chat.is_empty() {
+                .ok()
+                .and_then(|all| crate::accounts::telegram_channel(&all, account_id));
+            if let Some((tg_token, tg_chat)) = channel {
                 // For grouped uploads, claim the notification slot atomically:
                 // only the first task to observe `all_finished` AND insert into
                 // `notified_groups` proceeds. Singletons (no group_id) only
@@ -6133,74 +6133,134 @@ pub async fn revoke_telegram_sub(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 // ── Request server ("peticiones") ─────────────────────────────────────────────
-// Desktop twins of the /peticiones web routes. The desktop is user 0.
+// Desktop twins of the /peticiones web routes. The desktop is user 0, and
+// `account_id` the FTP account whose request server is used (none = main).
+
+use crate::peticiones::Who;
 
 #[tauri::command]
 pub async fn test_peticiones_server(url: String) -> Result<String, String> {
     crate::peticiones::test_server(&url).await.map_err(String::from)
 }
 
+/// The links on every FTP account that has a request server.
+#[tauri::command]
+pub async fn list_peticiones_accounts(
+    state: tauri::State<'_, crate::db::Db>,
+) -> Result<Vec<crate::peticiones::PeticionesStatus>, String> {
+    crate::peticiones::statuses(&state, 0).await.map_err(String::from)
+}
+
 #[tauri::command]
 pub async fn get_peticiones_status(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
 ) -> Result<crate::peticiones::PeticionesStatus, String> {
-    crate::peticiones::status(&state, 0).await.map_err(String::from)
+    crate::peticiones::status(&state, Who::new(0, account_id)).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn connect_peticiones(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     username: String,
     password: String,
-    url: Option<String>,
 ) -> Result<crate::peticiones::PeticionesStatus, String> {
-    crate::peticiones::connect(&state, 0, url.as_deref(), &username, &password).await.map_err(String::from)
+    crate::peticiones::connect(&state, Who::new(0, account_id), &username, &password).await.map_err(String::from)
+}
+
+/// «Conectar Telegram»: a link and a code for the bot.
+#[tauri::command]
+pub async fn start_peticiones_telegram(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::TelegramLink, String> {
+    crate::peticiones::start_telegram(&state, Who::new(0, account_id)).await.map_err(String::from)
 }
 
 #[tauri::command]
-pub async fn disconnect_peticiones(state: tauri::State<'_, crate::db::Db>) -> Result<(), String> {
-    crate::peticiones::disconnect(&state, 0).await.map_err(String::from)
+pub async fn poll_peticiones_telegram(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::TelegramLogin, String> {
+    crate::peticiones::poll_telegram(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn get_peticiones_login_options(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::LoginOptions, String> {
+    crate::peticiones::login_options(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn get_peticiones_profile(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::Profile, String> {
+    crate::peticiones::profile(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn link_peticiones_telegram(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::TelegramLink, String> {
+    crate::peticiones::telegram_link(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn disconnect_peticiones(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<(), String> {
+    crate::peticiones::disconnect(&state, Who::new(0, account_id)).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn list_peticiones(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     filter: String,
     sort: Option<String>,
 ) -> Result<Vec<crate::peticiones::Peticion>, String> {
     let sort = sort.unwrap_or_else(|| "votes".to_string());
-    crate::peticiones::list(&state, 0, &filter, &sort).await.map_err(String::from)
+    crate::peticiones::list(&state, Who::new(0, account_id), &filter, &sort).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn set_peticion_note(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     id: i64,
     note: String,
 ) -> Result<crate::peticiones::Peticion, String> {
-    crate::peticiones::set_note(&state, 0, id, &note).await.map_err(String::from)
+    crate::peticiones::set_note(&state, Who::new(0, account_id), id, &note).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn ask_peticion(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     media_type: String,
     tmdb_id: i64,
     season: Option<i64>,
     quality: Option<String>,
     note: Option<String>,
 ) -> Result<crate::peticiones::AskResult, String> {
-    crate::peticiones::ask(&state, 0, &media_type, tmdb_id, season, quality, note).await.map_err(String::from)
+    crate::peticiones::ask(&state, Who::new(0, account_id), &media_type, tmdb_id, season, quality, note).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn set_peticion_status(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     id: i64,
     status: String,
     reason: Option<String>,
 ) -> Result<crate::peticiones::Peticion, String> {
-    crate::peticiones::set_status(&state, 0, id, &status, reason).await.map_err(String::from)
+    crate::peticiones::set_status(&state, Who::new(0, account_id), id, &status, reason).await.map_err(String::from)
 }
 
 /// Requests marked to download by themselves, with their quality profile.
@@ -6218,6 +6278,7 @@ pub async fn set_peticion_autodl(
     state: tauri::State<'_, crate::db::Db>,
     queue_state: tauri::State<'_, crate::downloads::SharedQueue>,
     app: tauri::AppHandle,
+    account_id: Option<i64>,
     id: i64,
     media_type: String,
     tmdb_id: i64,
@@ -6232,6 +6293,7 @@ pub async fn set_peticion_autodl(
         state.inner().clone(),
         queue_state.inner().clone(),
         window,
+        account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT),
         id,
         &media_type,
         tmdb_id,
@@ -6248,6 +6310,7 @@ pub fn apply_peticion_autodl(
     db: crate::db::Db,
     queue: crate::downloads::SharedQueue,
     window: Option<tauri::WebviewWindow>,
+    account_id: i64,
     id: i64,
     media_type: &str,
     tmdb_id: i64,
@@ -6271,7 +6334,7 @@ pub fn apply_peticion_autodl(
         .filter(|id| profiles.iter().any(|p| p.id == *id))
         .or_else(|| profiles.first().map(|p| p.id))
         .unwrap_or(1);
-    db.set_peticion_autodl(id, tmdb_id, media_type, season, &title, profile_id, enabled)?;
+    db.set_peticion_autodl(account_id, id, tmdb_id, media_type, season, &title, profile_id, enabled)?;
     if enabled {
         tokio::spawn(async move {
             trigger_watchlist_auto_downloads(db, queue, window).await;
@@ -6283,9 +6346,10 @@ pub fn apply_peticion_autodl(
 #[tauri::command]
 pub async fn unvote_peticion(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     id: i64,
 ) -> Result<String, String> {
-    crate::peticiones::unvote(&state, 0, id).await.map_err(String::from)
+    crate::peticiones::unvote(&state, Who::new(0, account_id), id).await.map_err(String::from)
 }
 
 // `start_indexing_internal` requires a live FTP connection and a Tauri

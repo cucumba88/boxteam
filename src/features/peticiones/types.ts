@@ -20,6 +20,8 @@ export type PeticionStatus = "pending" | "accepted" | "uploaded" | "rejected";
 
 /** One request as the request server lists it. */
 export interface Peticion {
+  /** FTP account it came through. `id` is only unique together with it. */
+  account_id: number;
   id: number;
   media_type: "movie" | "tv";
   tmdb_id: number;
@@ -49,8 +51,43 @@ export interface Peticion {
   voters?: PeticionVoter[];
 }
 
-/** The caller's link to the request server (Settings → Peticiones). */
+/** How the caller can sign in on the request server. */
+export interface PeticionesLoginOptions {
+  /** «Conectar Telegram» works there. */
+  telegram: boolean;
+}
+
+/** How a Telegram sign-in is going. */
+export interface TelegramLogin {
+  state: "waiting" | "ok" | "refused" | "expired";
+  /** The bot is already asking them to confirm. */
+  seen: boolean;
+  error: string | null;
+  status: PeticionesStatus | null;
+}
+
+/** The account as the request server has it now. */
+export interface PeticionesProfile {
+  username: string;
+  role: string;
+  /** null: a server from before Telegram links doesn't say. */
+  telegram_linked: boolean | null;
+}
+
+export interface TelegramLink {
+  bot: string;
+  code: string;
+  /** What to send the bot by hand. */
+  command: string;
+  link: string;
+  /** Seconds. */
+  expires_in: number;
+}
+
+/** The caller's link to the request server (Settings → Cuentas FTP). */
 export interface PeticionesStatus {
+  /** FTP account it belongs to. */
+  account_id: number;
   /** "" = no server set up. */
   server_url: string;
   connected: boolean;
@@ -75,6 +112,39 @@ export function isStaffRole(role: string | null | undefined): boolean {
 
 export function isOpen(status: PeticionStatus): boolean {
   return status === "pending" || status === "accepted";
+}
+
+/** Each FTP's server numbers its own requests: this is unique across them. */
+export function requestKey(r: Pick<Peticion, "account_id" | "id">): string {
+  return `${r.account_id}:${r.id}`;
+}
+
+/** The links to show requests from: the connected ones, and each server once
+ *  when two FTP accounts share it. */
+export function connectedLinks(links: PeticionesStatus[]): PeticionesStatus[] {
+  const seen = new Set<string>();
+  return links.filter((l) => l.connected && !seen.has(l.server_url) && seen.add(l.server_url));
+}
+
+/** Lists of several servers as one, in the order each server uses: open
+ *  requests first, then `sort`. A single list stays as the server sent it. */
+export function mergeRequests(lists: Peticion[][], sort: PeticionesSort): Peticion[] {
+  if (lists.length < 2) return lists[0] ?? [];
+  const closed = (r: Peticion) => (isOpen(r.status) ? 0 : 1);
+  const oldest = (a: Peticion, b: Peticion) => a.created_at - b.created_at;
+  const by: Record<PeticionesSort, (a: Peticion, b: Peticion) => number> = {
+    votes: (a, b) => b.votes - a.votes || oldest(a, b),
+    oldest,
+    newest: (a, b) => oldest(b, a),
+  };
+  return lists.flat().sort((a, b) => closed(a) - closed(b) || by[sort](a, b));
+}
+
+/** The FTP accounts to offer signing in on: each server once, and none the
+ *  caller is already in through another FTP account. */
+export function linksToOffer(links: PeticionesStatus[]): number[] {
+  const seen = new Set(links.filter((l) => l.connected).map((l) => l.server_url));
+  return links.filter((l) => !seen.has(l.server_url) && seen.add(l.server_url)).map((l) => l.account_id);
 }
 
 /** What people chose, as badges: "UHD" when they agree, "UHD 2" and "HD 1"

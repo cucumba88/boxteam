@@ -5,6 +5,7 @@ import type { AppLanguage } from "../../utils/mediaLanguage";
 import { t } from "../../utils/i18n";
 import AccountEditor from "./AccountEditor";
 import AccountRow, { accountMuted } from "./AccountRow";
+import { checkBoxteamUrl } from "./BoxteamUrlField";
 import { draftConflict, MAX_EXTRA_ACCOUNTS } from "./draftAccounts";
 import type { FtpAccount } from "./types";
 import { connectAccount, emptyAccount, nextColor } from "./useAccountsAdmin";
@@ -32,6 +33,7 @@ export default function WizardAccounts({
     const others = accounts.filter((_, i) => i !== editing);
     const conflict = draftConflict(language, account, main, others);
     if (conflict) throw conflict;
+    await checkBoxteamUrl(account.peticiones_url, editing != null ? accounts[editing]?.peticiones_url : "");
     const connected = await connectAccount(account);
     onChange(
       editing != null && editing < accounts.length

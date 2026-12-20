@@ -7,12 +7,15 @@ import { useIsMobile } from "../../hooks/useIsMobile";
 import { formInputStandard } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { pill, QualityBadges, seasonCode, STATUS_BG, STATUS_META, TMDB_IMG } from "./PeticionCard";
+import AccountTag from "../accounts/AccountTag";
 import { isOpen, type Peticion, type PeticionStatus } from "./types";
 
 interface PeticionDetailDialogProps {
   language: AppLanguage;
   request: Peticion;
   staff: boolean;
+  /** Says which FTP it was asked on. */
+  showFtp: boolean;
   busy: boolean;
   error: string;
   /** Vote, or change the quality and note of the vote already there. */
@@ -29,6 +32,7 @@ export default function PeticionDetailDialog({
   language,
   request: r,
   staff,
+  showFtp,
   busy,
   error,
   onEditVote,
@@ -128,6 +132,7 @@ export default function PeticionDetailDialog({
                 <StatusIcon size={12} strokeWidth={2.6} aria-hidden="true" />
                 {es ? meta.es : meta.en}
               </span>
+              {showFtp && <AccountTag accountId={r.account_id} />}
             </div>
             <IconButton size="sm" variant="ghost" icon={X} label={es ? "Cerrar" : "Close"} onClick={onClose} />
           </div>

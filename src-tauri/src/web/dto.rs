@@ -287,6 +287,9 @@ pub struct TelegramChannelRequest {
     pub token: String,
     #[serde(default)]
     pub chat_id: String,
+    /// FTP account whose stored token a redacted one stands for.
+    #[serde(default)]
+    pub account_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -305,10 +308,6 @@ pub struct PeticionesTestRequest {
 pub struct PeticionesLoginRequest {
     pub username: String,
     pub password: String,
-    /// First-run wizard only: the server URL it is about to save. Admin-only,
-    /// because it makes BoxTeam call a URL the caller picked.
-    #[serde(default)]
-    pub url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

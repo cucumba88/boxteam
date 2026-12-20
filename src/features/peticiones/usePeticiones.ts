@@ -4,10 +4,13 @@ import type { TmdbSeason } from "../watchlist/types";
 import { announcePeticionesAccountChange } from "./usePeticionesAccount";
 import { announceOpenCount } from "./usePeticionesOpenCount";
 import { pushToast } from "../../components/Toaster";
+import { refreshFtpAccounts } from "../accounts/accountsStore";
 import { setPeticionAutodl } from "./autodl";
 import {
   errorMessage,
   filterRequests,
+  mergeRequests,
+  requestKey,
   type AskResult,
   type Peticion,
   type PeticionStatus,
@@ -36,10 +39,11 @@ export interface UsePeticionesReturn {
   loaded: boolean;
   error: string;
   clearError: () => void;
-  /** Id of the request an action is running on. */
-  busyId: number | null;
+  /** `requestKey` of the request an action is running on. */
+  busyKey: string | null;
   refresh: () => Promise<void>;
-  ask: (mediaType: "movie" | "tv", tmdbId: number, season: number | null, wish: PeticionWish) => Promise<AskResult>;
+  /** `accountId`: the FTP account to ask through. */
+  ask: (accountId: number, mediaType: "movie" | "tv", tmdbId: number, season: number | null, wish: PeticionWish) => Promise<AskResult>;
   /** Votes it, or changes the quality and note of the vote already there. */
   vote: (r: Peticion, wish: PeticionWish) => Promise<AskResult | null>;
   unvote: (r: Peticion) => Promise<void>;
@@ -50,17 +54,27 @@ export interface UsePeticionesReturn {
   seasons: (tmdbId: number) => Promise<TmdbSeason[]>;
 }
 
-/** Every request of the linked server, in one order. The tabs (open, my votes,
+/** "Amigo: no responde": says which FTP failed when there are several. */
+async function failureText(failures: { accountId: number; message: string }[], several: boolean): Promise<string> {
+  if (!several) return failures[0].message;
+  const names = new Map((await refreshFtpAccounts()).map((a) => [a.id, a.name]));
+  return failures.map((f) => `${names.get(f.accountId) ?? "FTP"}: ${f.message}`).join(" ");
+}
+
+/** Every request of the linked servers, one per FTP account, in one order. The tabs (open, my votes,
  * all) are filtered from this list, so each one's count is known up front. */
 export function usePeticiones(
-  enabled: boolean,
+  accounts: number[],
   sort: PeticionesSort = "votes",
 ): UsePeticionesReturn {
+  const enabled = accounts.length > 0;
   const [requests, setRequests] = useState<Peticion[]>([]);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  /** Last list of each account, to keep showing the one that fails. */
+  const lists = useRef(new Map<number, Peticion[]>());
   const latest = useRef(0);
 
   /** An ended session drops the link on the backend: tell Settings. */
@@ -82,18 +96,29 @@ export function usePeticiones(
     }
     const id = ++latest.current;
     setLoading(true);
-    try {
-      const list = await call<Peticion[]>("list_peticiones", { filter: "all", sort });
-      if (id !== latest.current) return;
-      setRequests(list);
+    const answers = await Promise.allSettled(
+      accounts.map((accountId) => call<Peticion[]>("list_peticiones", { accountId, filter: "all", sort })),
+    );
+    if (id !== latest.current) return;
+    const failures: { accountId: number; message: string }[] = [];
+    answers.forEach((answer, i) => {
+      if (answer.status === "fulfilled") lists.current.set(accounts[i], answer.value);
+      else failures.push({ accountId: accounts[i], message: errorMessage(answer.reason) });
+    });
+    const known = accounts.flatMap((a) => {
+      const list = lists.current.get(a);
+      return list ? [list] : [];
+    });
+    if (known.length > 0) {
+      setRequests(mergeRequests(known, sort));
       setLoaded(true);
-      setError("");
-    } catch (e) {
-      if (id === latest.current) fail(e);
-    } finally {
-      if (id === latest.current) setLoading(false);
     }
-  }, [enabled, sort, fail]);
+    const text = failures.length > 0 ? await failureText(failures, accounts.length > 1) : "";
+    if (id !== latest.current) return;
+    if (text) fail(text);
+    else setError("");
+    setLoading(false);
+  }, [enabled, accounts, sort, fail]);
 
   useEffect(() => {
     void refresh();
@@ -125,12 +150,13 @@ export function usePeticiones(
   }, [enabled, refresh]);
 
   const replace = useCallback((updated: Peticion) => {
-    setRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    setRequests((prev) => prev.map((r) => (requestKey(r) === requestKey(updated) ? updated : r)));
   }, []);
 
   const ask = useCallback(
-    async (mediaType: "movie" | "tv", tmdbId: number, season: number | null, wish: PeticionWish) => {
+    async (accountId: number, mediaType: "movie" | "tv", tmdbId: number, season: number | null, wish: PeticionWish) => {
       const result = await call<AskResult>("ask_peticion", {
+        accountId,
         mediaType,
         tmdbId,
         season,
@@ -145,9 +171,10 @@ export function usePeticiones(
 
   const vote = useCallback(
     async (r: Peticion, wish: PeticionWish) => {
-      setBusyId(r.id);
+      setBusyKey(requestKey(r));
       try {
         const result = await call<AskResult>("ask_peticion", {
+          accountId: r.account_id,
           mediaType: r.media_type,
           tmdbId: r.tmdb_id,
           season: r.season,
@@ -160,7 +187,7 @@ export function usePeticiones(
         fail(e);
         return null;
       } finally {
-        setBusyId(null);
+        setBusyKey(null);
       }
     },
     [replace, fail],
@@ -168,11 +195,11 @@ export function usePeticiones(
 
   const unvote = useCallback(
     async (r: Peticion) => {
-      setBusyId(r.id);
+      setBusyKey(requestKey(r));
       try {
-        const outcome = await call<string>("unvote_peticion", { id: r.id });
+        const outcome = await call<string>("unvote_peticion", { accountId: r.account_id, id: r.id });
         if (outcome === "request_deleted") {
-          setRequests((prev) => prev.filter((x) => x.id !== r.id));
+          setRequests((prev) => prev.filter((x) => requestKey(x) !== requestKey(r)));
           // A withdrawn request will never be uploaded: drop its mark too.
           void setPeticionAutodl(r, false).catch(() => undefined);
           pushToast({ kind: "info", title: "Petición retirada", subject: r.title });
@@ -183,7 +210,7 @@ export function usePeticiones(
       } catch (e) {
         fail(e);
       } finally {
-        setBusyId(null);
+        setBusyKey(null);
       }
     },
     [refresh, fail],
@@ -191,9 +218,10 @@ export function usePeticiones(
 
   const setStatus = useCallback(
     async (r: Peticion, status: PeticionStatus, reason?: string) => {
-      setBusyId(r.id);
+      setBusyKey(requestKey(r));
       try {
         const updated = await call<Peticion>("set_peticion_status", {
+          accountId: r.account_id,
           id: r.id,
           status,
           reason: reason ?? null,
@@ -204,7 +232,7 @@ export function usePeticiones(
         fail(e);
         return false;
       } finally {
-        setBusyId(null);
+        setBusyKey(null);
       }
     },
     [replace, fail],
@@ -212,16 +240,16 @@ export function usePeticiones(
 
   const setNote = useCallback(
     async (r: Peticion, note: string) => {
-      setBusyId(r.id);
+      setBusyKey(requestKey(r));
       try {
-        const updated = await call<Peticion>("set_peticion_note", { id: r.id, note });
+        const updated = await call<Peticion>("set_peticion_note", { accountId: r.account_id, id: r.id, note });
         replace(updated);
         return true;
       } catch (e) {
         fail(e);
         return false;
       } finally {
-        setBusyId(null);
+        setBusyKey(null);
       }
     },
     [replace, fail],
@@ -238,5 +266,5 @@ export function usePeticiones(
     [],
   );
 
-  return { requests, loading, loaded, error, clearError, busyId, refresh, ask, vote, unvote, setStatus, setNote, search, seasons };
+  return { requests, loading, loaded, error, clearError, busyKey, refresh, ask, vote, unvote, setStatus, setNote, search, seasons };
 }

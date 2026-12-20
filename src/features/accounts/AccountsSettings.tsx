@@ -4,6 +4,7 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import Button from "../../components/ui/Button";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { t } from "../../utils/i18n";
+import PeticionesLogin from "../peticiones/PeticionesLogin";
 import AccountEditor from "./AccountEditor";
 import AccountRow, { accountMuted } from "./AccountRow";
 import { MAIN_ACCOUNT, type FtpAccount } from "./types";
@@ -94,7 +95,9 @@ export default function AccountsSettings({
                   setRemoving(a);
                 }
           }
-        />
+        >
+          <PeticionesLogin language={language} accountId={a.id} serverUrl={a.peticiones_url} />
+        </AccountRow>
       ))}
 
       <div>

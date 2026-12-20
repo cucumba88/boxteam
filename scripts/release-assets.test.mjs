@@ -66,7 +66,11 @@ test("the repo's own versions agree with each other", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   const cargoToml = fs.readFileSync(path.join(root, "src-tauri", "Cargo.toml"), "utf8");
-  assert.deepEqual(versionMismatches(`v${packageJson.version}`, { packageJson, cargoToml }), []);
+  // A beta branch carries X.Y.Z-beta.N, which is never a release tag: compare it without the suffix.
+  const { version } = packageJson;
+  const release = version.replace(/-beta\.\d+$/, "");
+  const files = { packageJson: { ...packageJson, version: release }, cargoToml: cargoToml.replace(`"${version}"`, `"${release}"`) };
+  assert.deepEqual(versionMismatches(`v${release}`, files), []);
 });
 
 test("updaterPlatform maps the installers the in-app updater can install", () => {
