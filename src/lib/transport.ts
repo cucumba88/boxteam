@@ -265,6 +265,8 @@ export const WEB_ROUTES: Record<
   get_download_stats: ["GET", "/stats/downloads"],
   get_group_stats: (a) => ["GET", `/stats/group${onFtp(a)}`],
   set_stats_named: (a) => ["PUT", `/stats/named${onFtp(a)}`, { named: a.named }],
+  get_stats_share: ["GET", "/stats/share"],
+  set_stats_share: (a) => ["PUT", "/stats/share", { enabled: a.enabled }],
   plex_missing_season: (a) => ["GET", `/plex/missing-season/${a.tmdbId}`],
   list_peticion_autodl: ["GET", "/peticiones/autodl"],
   set_peticion_autodl: (a) => [

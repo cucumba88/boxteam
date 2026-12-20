@@ -70,6 +70,25 @@ export function useStats(accounts: number[]): UseStatsReturn {
   );
 }
 
+/** Whether my downloads add to the group's totals; null while it loads. */
+export function useStatsShare(): { share: boolean | null; setShare: (on: boolean) => Promise<void> } {
+  const [share, set] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    call<{ enabled: boolean }>("get_stats_share")
+      .then((s) => alive && set(s.enabled))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const setShare = useCallback(async (on: boolean) => {
+    await call<void>("set_stats_share", { enabled: on });
+    set(on);
+  }, []);
+  return { share, setShare };
+}
+
 /** Saves the image of the year. False if the person cancelled. */
 export async function saveImage(png: Blob, name: string): Promise<boolean> {
   if (isTauri()) {

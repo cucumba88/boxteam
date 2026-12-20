@@ -281,7 +281,7 @@ const PETICIONES_TABLES_SQL: &str = "
 /// Tables holding web access, parents first. Kept from the running database
 /// when a backup is restored from the web interface. Static names: they are
 /// interpolated into SQL, so never build this from input.
-const WEB_ACCESS_TABLES: [&str; 13] = [
+const WEB_ACCESS_TABLES: [&str; 14] = [
     "web_users",
     "web_sessions",
     "web_otp_challenges",
@@ -295,6 +295,7 @@ const WEB_ACCESS_TABLES: [&str; 13] = [
     "plex_accounts",
     "plex_titles",
     "download_log",
+    "stats_share",
 ];
 
 /// Live login material stripped from a downloaded backup.
@@ -1232,6 +1233,7 @@ impl Db {
         conn.execute_batch(crate::plex::TABLES_SQL)?;
         crate::plex::migrate(conn);
         conn.execute_batch(crate::stats::TABLES_SQL)?;
+        crate::stats::migrate(conn)?;
         Self::migrate_peticiones_to_accounts(conn)?;
 
         // One-time backfill: seed grab-history from already-completed downloads
@@ -2424,7 +2426,7 @@ impl Db {
         conn.execute("DELETE FROM web_users WHERE id=?1", params![id])
             .map_err(|e| e.to_string())?;
         // No FK (user 0 is the desktop): drop what is theirs by hand.
-        for table in ["peticiones_accounts", "notices", "notice_off", "notice_cursors", "plex_accounts", "plex_titles", "download_log"] {
+        for table in ["peticiones_accounts", "notices", "notice_off", "notice_cursors", "plex_accounts", "plex_titles", "download_log", "stats_share"] {
             conn.execute(&format!("DELETE FROM {table} WHERE user_id=?1"), params![id])
                 .map_err(|e| e.to_string())?;
         }
@@ -3120,6 +3122,7 @@ impl Db {
             "plex_accounts",
             "plex_titles",
             "download_log",
+            "stats_share",
         ] {
             tx.execute(&format!("DELETE FROM {table}"), [])
                 .map_err(|e| format!("factory reset: {table}: {e}"))?;

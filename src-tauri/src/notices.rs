@@ -125,6 +125,21 @@ pub fn leave(db: &Db, user_id: i64, kind: &str, title: &str, data: &Value) -> Re
     Ok(())
 }
 
+/// Something to know once in a lifetime, whatever they switched off.
+pub fn leave_once(db: &Db, user_id: i64, kind: &str) -> Result<(), String> {
+    let n = db
+        .conn()?
+        .execute(
+            "INSERT OR IGNORE INTO notices (user_id, kind, title, data, source, created_at) VALUES (?1, ?2, '', '{}', ?2, ?3)",
+            params![user_id, kind, chrono::Utc::now().timestamp()],
+        )
+        .map_err(|e| e.to_string())?;
+    if n > 0 {
+        changed();
+    }
+    Ok(())
+}
+
 // ── Storage ──────────────────────────────────────────────────────────────────
 
 /// Leaves a notice unless that topic is off or the same `source` was there.

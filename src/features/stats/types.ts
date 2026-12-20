@@ -10,6 +10,42 @@ export interface Downloaded {
   genres: number[];
   files: number;
   bytes: number;
+  /** TMDB path or whole address. */
+  poster: string | null;
+  /** Files known to be 1080p, and 4K. */
+  hd: number;
+  uhd: number;
+  /** Unix seconds of the last one. */
+  last: number;
+  /** One per file: weekday (0 = Monday) × 8 + stretch of three hours. */
+  slots: number[];
+}
+
+export interface TopTitle {
+  media_type: "movie" | "tv";
+  tmdb_id: number;
+  title: string;
+  poster_path: string | null;
+  people: number;
+}
+
+/** What was downloaded in a month ("2026-12") or a year ("2026"). */
+export interface Period {
+  people: number;
+  /** False: too few people for the group's figures, so they don't come. */
+  enough: boolean;
+  files: number;
+  bytes: number;
+  titles: number;
+  movies: number;
+  tv: number;
+  hd: number;
+  uhd: number;
+  top: TopTitle[];
+  /** In the group, people; in mine, titles. Most first. */
+  genres: { id: number; people: number }[];
+  /** 7 × 8, Monday first, three hours each. */
+  slots: number[];
 }
 
 export interface MyMonth {
@@ -50,6 +86,8 @@ export interface MemberStats {
   named: boolean | null;
   mine: MyMonth[];
   group: GroupStats;
+  /** By month and year; null when that server doesn't add downloads up. */
+  downloads: Record<string, Period> | null;
 }
 
 export const MONTHS = 12;
@@ -93,6 +131,90 @@ const TV_GENRES: Record<number, number[]> = { 10759: [28, 12], 10765: [878, 14],
 
 function knownGenres(ids: number[]): number[] {
   return [...new Set(ids.flatMap((id) => TV_GENRES[id] ?? [id]))].filter((id) => id in GENRE_MAP);
+}
+
+/** The same genres with names, adding up the joint ones. */
+export function namedGenres(genres: Period["genres"]): Period["genres"] {
+  const sum = new Map<number, number>();
+  for (const g of genres) for (const id of knownGenres([g.id])) sum.set(id, (sum.get(id) ?? 0) + g.people);
+  return [...sum].map(([id, people]) => ({ id, people })).sort((a, b) => b.people - a.people || a.id - b.id);
+}
+
+export const SLOTS = 7 * 8;
+
+/** What I downloaded in a month or a year. */
+export function myPeriod(period: string, downloads: Downloaded[]): Period {
+  const rows = downloads.filter((d) => d.month.startsWith(period));
+  const titles = new Map(rows.map((d) => [d.key, d]));
+  const all = [...titles.values()];
+  const slots = new Array<number>(SLOTS).fill(0);
+  for (const d of rows) for (const s of d.slots) if (s in slots) slots[s] += 1;
+  const sum = (pick: (d: Downloaded) => number) => rows.reduce((total, d) => total + pick(d), 0);
+  return {
+    people: 1,
+    enough: true,
+    files: sum((d) => d.files),
+    bytes: sum((d) => d.bytes),
+    titles: all.length,
+    movies: all.filter((d) => d.media_type === "movie").length,
+    tv: all.filter((d) => d.media_type === "tv").length,
+    hd: sum((d) => d.hd),
+    uhd: sum((d) => d.uhd),
+    top: [],
+    genres: all.flatMap((d) => knownGenres(d.genres)).reduce<Period["genres"]>((list, id) => {
+      const had = list.find((g) => g.id === id);
+      if (had) had.people += 1;
+      else list.push({ id, people: 1 });
+      return list;
+    }, []).sort((a, b) => b.people - a.people || a.id - b.id),
+    slots,
+  };
+}
+
+/** My titles of a period, the last downloaded first. */
+export function lastTitles(period: string, downloads: Downloaded[]): Downloaded[] {
+  const seen = new Set<string>();
+  return downloads
+    .filter((d) => d.month.startsWith(period))
+    .sort((a, b) => b.last - a.last)
+    .filter((d) => !seen.has(d.key) && !!seen.add(d.key));
+}
+
+/** "movie:5" → what opens its page; null without a TMDB match. */
+export function tmdbOf(key: string): { mediaType: "movie" | "tv"; tmdbId: number } | null {
+  const m = /^(movie|tv):(\d+)$/.exec(key);
+  return m ? { mediaType: m[1] as "movie" | "tv", tmdbId: Number(m[2]) } : null;
+}
+
+/** "diciembre de 2026", "2026". */
+export function periodName(period: string, es: boolean): string {
+  const year = period.slice(0, 4);
+  if (period.length === 4) return year;
+  return `${monthName(Number(period.slice(5)) - 1, es, "long")}${es ? " de " : " "}${year}`;
+}
+
+/** Months to choose for a year, the latest first; none after `now`. */
+export function periodsOf(year: number, now: Date): string[] {
+  const last = year === now.getFullYear() ? now.getMonth() + 1 : MONTHS;
+  return monthsOf(year).slice(0, last).reverse();
+}
+
+const dayName = (day: number, es: boolean) =>
+  // 2026-06-01 was a Monday.
+  new Date(2026, 5, 1 + day).toLocaleDateString(es ? "es-ES" : "en-GB", { weekday: "long" });
+
+/** "viernes de 21 a 24 h": when most is downloaded; null with nothing. */
+export function busiest(slots: number[], es: boolean): string | null {
+  const most = Math.max(0, ...slots);
+  if (most === 0) return null;
+  const at = slots.indexOf(most);
+  return slotName(at, es);
+}
+
+export function slotName(at: number, es: boolean): string {
+  const from = (at % 8) * 3;
+  const day = dayName(Math.floor(at / 8), es);
+  return es ? `${day} de ${from} a ${from + 3} h` : `${day} ${from}:00–${from + 3}:00`;
 }
 
 const monthIndex = (month: string) => Number(month.slice(5, 7)) - 1;

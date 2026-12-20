@@ -2118,6 +2118,24 @@ pub async fn set_stats_named_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// GET /stats/share — whether the caller's downloads add to the group's totals.
+pub async fn stats_share_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::stats::Share>> {
+    crate::stats::share_of(&state.db, user.id).map(Json).map_err(ApiError::from)
+}
+
+/// PUT /stats/share
+pub async fn set_stats_share_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<StatsShareRequest>,
+) -> ApiResult<StatusCode> {
+    crate::stats::set_share(&state.db, user.id, body.enabled, chrono::Utc::now().timestamp()).map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// GET /plex — the caller's own Plex account (never its session).
 pub async fn plex_account_handler(
     AuthUser(user): AuthUser,

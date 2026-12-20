@@ -98,6 +98,13 @@ export function noticeText(n: Notice, language: AppLanguage): { what: string; de
           ? "Tienes el máximo de peticiones abiertas. Se pedirá sola cuando se libere una."
           : "You have the most open requests allowed. It will be requested when one closes.",
       };
+    case "stats_share":
+      return {
+        what: es ? "Estadísticas del grupo" : "Group statistics",
+        detail: es
+          ? "Tus próximas descargas se suman sin tu nombre. Toca para verlo o desactivarlo."
+          : "Your next downloads are added without your name. Tap to see it or switch it off.",
+      };
     case "plex_ended":
       return {
         what: es ? "Tu sesión de Plex ha terminado" : "Your Plex session ended",
@@ -130,6 +137,7 @@ const isRequestKind = (kind: string) => kind.startsWith("request_") || kind === 
 
 /** The title, with the season a request is about. */
 export function noticeTitle(n: Notice, language: AppLanguage): string {
+  if (n.kind === "stats_share") return language === "es" ? "Lo más descargado, entre todos" : "Most downloaded, all together";
   const isRequest = isRequestKind(n.kind);
   if (!isRequest || n.data.season == null) return n.title;
   return `${n.title} · ${language === "es" ? "T" : "S"}${n.data.season}`;
@@ -143,7 +151,8 @@ export type NoticeTarget =
   | { to: "downloads" }
   /** What the Plex list left to choose, on top of Seguimiento. */
   | { to: "plex" }
-  | { to: "plex_settings" };
+  | { to: "plex_settings" }
+  | { to: "stats" };
 
 export function noticeTarget(n: Notice): NoticeTarget | null {
   const d = n.data;
@@ -156,6 +165,7 @@ export function noticeTarget(n: Notice): NoticeTarget | null {
   if (n.kind === "download_done" && d.account_id != null && d.ftp_path) {
     return { to: "file", accountId: d.account_id, ftpPath: d.ftp_path };
   }
+  if (n.kind === "stats_share") return { to: "stats" };
   if (n.kind === "plex_ended") return { to: "plex_settings" };
   if (n.kind.startsWith("plex_")) return { to: "plex" };
   return n.kind.startsWith("download_") ? { to: "downloads" } : null;

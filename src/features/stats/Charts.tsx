@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { axisTop, monthName } from "./types";
+import { useState, type CSSProperties } from "react";
+import { axisTop, busiest, monthName, slotName } from "./types";
 
 export interface Series {
   label: string;
@@ -146,23 +146,55 @@ interface Part {
   value: number;
 }
 
-export function RankBars({ title, rows, empty }: { title: string; rows: Part[]; empty: string }) {
-  const most = Math.max(1, ...rows.map((r) => r.value));
+/** Genres as tiles: the area is the share. Two rows, so the names fit. */
+export function GenreMap({ title, rows, total }: { title: string; rows: Part[]; total: number }) {
+  const lines = rows.length > 3 ? [rows.slice(0, 2), rows.slice(2)] : [rows];
+  const sum = (list: Part[]) => list.reduce((n, r) => n + r.value, 0);
+  const most = rows[0]?.value ?? 1;
   return (
-    <div className="stats-card">
-      <span className="stats-card-title">{title}</span>
-      {rows.length === 0 && <span className="stats-muted">{empty}</span>}
-      <ol className="stats-rank">
-        {rows.map((r) => (
-          <li key={r.label}>
-            <span className="stats-rank-name">{r.label}</span>
-            <span className="stats-rank-track">
-              <span className="stats-fill-0" style={{ width: `${(r.value / most) * 100}%` }} />
-            </span>
-            <span className="stats-rank-value">{r.value}</span>
-          </li>
+    <section className="stats-block">
+      <h3>{title}</h3>
+      <div className="stats-tiles">
+        {lines.map((line) => (
+          <ol key={line[0]?.label} style={{ flexGrow: sum(line) }}>
+            {line.map((r) => (
+              <li key={r.label} style={{ flexGrow: r.value, "--share": `${40 + (r.value / most) * 40}%` } as CSSProperties}>
+                <strong>{r.label}</strong>
+                <span>{Math.round((r.value / total) * 100)} %</span>
+              </li>
+            ))}
+          </ol>
         ))}
-      </ol>
-    </div>
+      </div>
+    </section>
+  );
+}
+
+/** Days by stretches of three hours; the busiest one is said in words. */
+export function HourMap({ title, slots, es }: { title: string; slots: number[]; es: boolean }) {
+  const most = Math.max(1, ...slots);
+  const top = busiest(slots, es);
+  const days = es ? "LMXJVSD" : "MTWTFSS";
+  return (
+    <section className="stats-block">
+      <h3>{title}</h3>
+      <div className="stats-hours" role="img" aria-label={top ? (es ? `Sobre todo, ${top}` : `Mostly ${top}`) : title}>
+        {[...days].map((day, d) => (
+          <div key={d}>
+            <span>{day}</span>
+            {slots.slice(d * 8, d * 8 + 8).map((n, h) => (
+              <i key={h} title={`${slotName(d * 8 + h, es)}: ${n}`} style={{ "--share": `${n === 0 ? 0 : 18 + (n / most) * 82}%` } as CSSProperties} />
+            ))}
+          </div>
+        ))}
+        <div>
+          <span />
+          {[0, 3, 6, 9, 12, 15, 18, 21].map((h) => (
+            <span key={h}>{h} h</span>
+          ))}
+        </div>
+      </div>
+      {top && <p className="stats-muted">{es ? `Sobre todo, ${top}.` : `Mostly ${top}.`}</p>}
+    </section>
   );
 }

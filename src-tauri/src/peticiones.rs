@@ -158,6 +158,9 @@ pub struct MemberStats {
     pub named: Option<bool>,
     pub mine: Vec<MyMonth>,
     pub group: GroupStats,
+    /// What the group downloads, by month and year; null on an older server.
+    #[serde(default)]
+    pub downloads: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -348,6 +351,9 @@ struct Health {
     /// Servers before the statistics don't send it.
     #[serde(default)]
     stats: bool,
+    /// Servers before the group's download totals don't send it.
+    #[serde(default)]
+    download_stats: bool,
 }
 
 /// Settings' "Probar" button: is there a request server at that URL?
@@ -717,6 +723,16 @@ pub async fn stats(db: &Db, who: Who) -> Result<Option<MemberStats>, PetError> {
 }
 
 /// Appear with one's name in the group's statistics, or only in the totals.
+/// Whether that server adds up what the group downloads.
+pub async fn adds_downloads(db: &Db, who: Who) -> Result<bool, PetError> {
+    Ok(health(&server_url(db, who)?).await?.download_stats)
+}
+
+pub async fn send_downloads(db: &Db, who: Who, body: serde_json::Value) -> Result<(), PetError> {
+    with_session::<serde_json::Value>(db, who, Method::POST, "/api/stats/downloads", Some(body)).await?;
+    Ok(())
+}
+
 pub async fn set_stats_named(db: &Db, who: Who, named: bool) -> Result<(), PetError> {
     let body = serde_json::json!({ "named": named });
     with_session::<serde_json::Value>(db, who, Method::PUT, "/api/stats/named", Some(body)).await?;

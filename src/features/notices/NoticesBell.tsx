@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bell, CheckCheck, CircleAlert, Download, Inbox, Send, Settings as SettingsIcon, Tv, type LucideIcon } from "lucide-react";
+import { BarChart3, Bell, CheckCheck, CircleAlert, Download, Inbox, Send, Settings as SettingsIcon, Tv, type LucideIcon } from "lucide-react";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import IconButton from "../../components/ui/IconButton";
 import { noticeAge, noticeText, noticeTitle, type Notice } from "./types";
@@ -23,6 +23,7 @@ interface NoticesBellProps {
 function iconOf(kind: string): LucideIcon {
   if (kind === "download_failed") return CircleAlert;
   if (kind === "download_done") return Download;
+  if (kind === "stats_share") return BarChart3;
   return kind === "followed" ? Tv : Inbox;
 }
 

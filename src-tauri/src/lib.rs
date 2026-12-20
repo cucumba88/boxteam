@@ -293,6 +293,8 @@ pub fn run() {
             stats::get_download_stats,
             stats::get_group_stats,
             stats::set_stats_named,
+            stats::get_stats_share,
+            stats::set_stats_share,
             stats::save_stats_image,
         ])
         .on_window_event(|window, event| {
@@ -412,6 +414,7 @@ pub fn run() {
             // Spawn WEBGUI HTTP server if enabled in config
             web::spawn_if_enabled(db.clone(), queue.clone(), app.handle().clone());
             notices::start(app.handle().clone(), db.clone());
+            stats::start(db.clone());
             plex::start(app.handle().clone(), db.clone(), queue.clone());
             let current_version = app.package_info().version.to_string();
 

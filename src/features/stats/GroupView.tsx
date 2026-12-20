@@ -1,12 +1,14 @@
-import { useState } from "react";
-import { Clock, Inbox, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { BarChart3 } from "lucide-react";
 import { pushToast } from "../../components/Toaster";
 import Toggle from "../../components/Toggle";
 import Button from "../../components/ui/Button";
 import { errorMessage } from "../peticiones/types";
-import { TransferStats } from "../transfers/TransferUI";
-import { MonthChart, SplitBar } from "./Charts";
-import { formatWait, monthsOf, type MemberStats, type StatsTitle } from "./types";
+import type { AppLanguage } from "../../utils/mediaLanguage";
+import { MonthChart } from "./Charts";
+import { downloadFigures, Figures, Habits, Hero, Rail, type CoverTitle } from "./Cover";
+import { formatWait, monthsOf, periodName, type MemberStats, type StatsTitle } from "./types";
+import { useStatsShare } from "./useStats";
 
 type SaveNamed = (named: boolean) => Promise<void>;
 
@@ -36,8 +38,8 @@ export function NamedQuestion({ group, save, es }: { group?: string; save: SaveN
       </strong>
       <p>
         {es
-          ? "Si dices que sí, los demás verán cuántas peticiones y votos llevas. Si no, solo cuentas en los totales, sin nombre. Tus descargas no se envían en ningún caso."
-          : "If you say yes, the others see how many requests and votes you have. If not, you only count in the totals, without a name. Your downloads are never sent."}
+          ? "Si dices que sí, los demás verán cuántas peticiones y votos llevas, nunca qué descargas. Si no, solo cuentas en los totales, sin nombre."
+          : "If you say yes, the others see how many requests and votes you have, never what you download. If not, you only count in the totals, without a name."}
       </p>
       <div className="stats-ask-row">
         <Button variant="primary" size="sm" disabled={busy} onClick={() => void choose(true)}>
@@ -51,55 +53,49 @@ export function NamedQuestion({ group, save, es }: { group?: string; save: SaveN
   );
 }
 
-export default function GroupView({ stats, year, save, es }: { stats: MemberStats; year: number; save: SaveNamed; es: boolean }) {
-  const { group, named } = stats;
+export default function GroupView({
+  stats,
+  period,
+  save,
+  language,
+  onOpenTitle,
+}: {
+  stats: MemberStats;
+  /** "2026-12" or "2026". */
+  period: string;
+  save: SaveNamed;
+  language: AppLanguage;
+  onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
+}) {
+  const es = language === "es";
+  const { group, named, downloads } = stats;
   const { busy, choose } = useSaveNamed(save, es);
+  const year = Number(period.slice(0, 4));
   const byMonth = new Map(group.months.map((m) => [m.month, m]));
   const months = monthsOf(year).map((m) => byMonth.get(m));
-  const requested = months.map((m) => m?.requested ?? 0);
-  const uploaded = months.map((m) => m?.uploaded ?? 0);
-  const total = (list: number[]) => list.reduce((a, b) => a + b, 0);
+  const inPeriod = group.months.filter((m) => m.month.startsWith(period));
+  const asked = inPeriod.reduce((n, m) => n + m.requested, 0);
+  const uploaded = inPeriod.reduce((n, m) => n + m.uploaded, 0);
   const now = Date.now() / 1000;
   return (
     <>
-      <TransferStats
-        stats={[
-          { icon: Inbox, label: es ? `Peticiones en ${year}` : `Requests in ${year}`, value: String(total(requested)), tone: "primary" },
-          { icon: Upload, label: es ? `Subidas en ${year}` : `Uploads in ${year}`, value: String(total(uploaded)), tone: "primary" },
-          {
-            icon: Clock,
-            label: es ? "De media hasta subirse, en total" : "Average until uploaded, all time",
-            value: group.avg_wait == null ? "–" : formatWait(group.avg_wait, es),
-            tone: "primary",
-          },
+      <GroupDownloads downloads={downloads} period={period} language={language} onOpenTitle={onOpenTitle} />
+      <h2 className="stats-heading">{es ? "Peticiones" : "Requests"}</h2>
+      <Figures
+        figures={[
+          { value: String(asked), label: es ? "pedidas" : "asked for" },
+          { value: String(uploaded), label: es ? "subidas" : "uploaded" },
+          { value: group.avg_wait == null ? "–" : formatWait(group.avg_wait, es), label: es ? "de espera media" : "average wait" },
         ]}
       />
       <MonthChart
-        title={es ? "Peticiones y subidas por mes" : "Requests and uploads by month"}
+        title={es ? `Peticiones y subidas en ${year}` : `Requests and uploads in ${year}`}
         es={es}
         series={[
-          { label: es ? "Pedidas" : "Requested", values: requested },
-          { label: es ? "Subidas" : "Uploaded", values: uploaded },
+          { label: es ? "Pedidas" : "Requested", values: months.map((m) => m?.requested ?? 0) },
+          { label: es ? "Subidas" : "Uploaded", values: months.map((m) => m?.uploaded ?? 0) },
         ]}
       />
-      <div className="stats-pair">
-        <SplitBar
-          title={es ? "Calidad que se pide, en total" : "Quality asked for, all time"}
-          parts={[
-            { label: "HD", value: group.hd },
-            { label: "UHD", value: group.uhd },
-          ]}
-          empty={es ? "Nadie ha elegido calidad todavía." : "Nobody has chosen a quality yet."}
-        />
-        <SplitBar
-          title={es ? "Películas y series, en total" : "Movies and series, all time"}
-          parts={[
-            { label: es ? "Películas" : "Movies", value: group.movies },
-            { label: "Series", value: group.tv },
-          ]}
-          empty={es ? "Todavía no hay peticiones." : "No requests yet."}
-        />
-      </div>
       <div className="stats-pair">
         <TitleList
           title={es ? "Lo más votado" : "Most voted"}
@@ -152,6 +148,97 @@ export default function GroupView({ stats, year, save, es }: { stats: MemberStat
         )}
       </section>
     </>
+  );
+}
+
+function GroupDownloads({
+  downloads,
+  period,
+  language,
+  onOpenTitle,
+}: {
+  downloads: MemberStats["downloads"];
+  period: string;
+  language: AppLanguage;
+  onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
+}) {
+  const es = language === "es";
+  const p = downloads?.[period];
+  if (!p?.enough) {
+    const [title, body] = !downloads
+      ? es
+        ? ["Lo más descargado llegará pronto", "Saldrá cuando se actualice el servidor de peticiones de este grupo."]
+        : ["Most downloaded is coming", "It will show up once this group's request server is updated."]
+      : es
+        ? [
+            `Aún no hay descargas suficientes de ${periodName(period, es)}`,
+            "Saldrán cuando al menos dos personas hayan descargado algo con esta versión de BoxTeam o una posterior.",
+          ]
+        : [
+            `Not enough downloads in ${periodName(period, es)} yet`,
+            "They show up once at least two people have downloaded something with this version of BoxTeam or a later one.",
+          ];
+    return (
+      <section className="stats-card stats-soon">
+        <BarChart3 size={22} aria-hidden="true" />
+        <strong>{title}</strong>
+        <p className="stats-muted">{body}</p>
+      </section>
+    );
+  }
+  const people = (n: number) => (es ? `${n} personas` : `${n} people`);
+  const titles: CoverTitle[] = p.top.map((t) => ({
+    key: `${t.media_type}:${t.tmdb_id}`,
+    title: t.title,
+    poster: t.poster_path,
+    detail: people(t.people),
+    open: () => onOpenTitle(t.tmdb_id, t.media_type),
+  }));
+  const label = es ? "Lo más descargado" : "Most downloaded";
+  return (
+    <>
+      {titles.length > 0 ? (
+        <div className="stats-cover">
+          <Hero label={label} first={titles[0]} />
+          {titles.length > 1 && <Rail label={label} titles={titles.slice(1)} from={2} />}
+        </div>
+      ) : (
+        <p className="stats-muted">
+          {es ? "Todavía no hay ningún título que hayan descargado dos personas." : "No title has been downloaded by two people yet."}
+        </p>
+      )}
+      <Figures figures={[...downloadFigures(p, es), { value: String(p.people), label: es ? "participan" : "taking part" }]} />
+      <Habits period={p} mine={false} language={language} />
+    </>
+  );
+}
+
+/** Adding my downloads to the group's totals, on or off. */
+export function ShareCard({ es, shown, onShown }: { es: boolean; shown: boolean; onShown: () => void }) {
+  const { share, setShare } = useStatsShare();
+  const { busy, choose } = useSaveNamed(setShare, es);
+  const card = useRef<HTMLElement | null>(null);
+  const ready = share != null;
+  useEffect(() => {
+    if (!shown || !ready) return;
+    card.current?.scrollIntoView({ block: "center" });
+    card.current?.focus({ preventScroll: true });
+    onShown();
+  }, [shown, ready, onShown]);
+  if (share == null) return null;
+  const title = es ? "Sumar mis descargas a los totales del grupo" : "Add my downloads to the group's totals";
+  return (
+    <section ref={card} tabIndex={-1} className="stats-card stats-share" aria-label={title}>
+      <div className="stats-named">
+        <strong>{title}</strong>
+        <Toggle checked={share} disabled={busy} onChange={(on) => void choose(on)} label={title} />
+      </div>
+      <p className="stats-muted">
+        {es
+          ? "Se envía el título, el tamaño, la calidad y el día y la hora aproximada de cada descarga nueva. El servidor de tu grupo solo guarda sumas: ni quién eres ni tu IP. Un título sale cuando lo han descargado al menos dos personas. Si lo desactivas, dejas de sumar, pero lo ya sumado no se puede quitar porque no sabemos cuál es tuyo."
+          : "We send the title, size, quality, and the day and approximate time of each new download. Your group's server only keeps sums: not who you are nor your IP. A title shows up once at least two people have downloaded it. If you switch it off you stop adding, but what was already added can't be taken out because we don't know which is yours."}
+      </p>
+    </section>
   );
 }
 

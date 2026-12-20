@@ -373,6 +373,11 @@ pub struct StatsNamedRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct StatsShareRequest {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct OptionalIdRequest {
     #[serde(default)]
     pub id: Option<i64>,
