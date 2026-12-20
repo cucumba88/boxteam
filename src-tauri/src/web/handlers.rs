@@ -2090,6 +2090,34 @@ pub async fn set_notice_topic_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// GET /stats/downloads — what the caller downloaded.
+pub async fn download_stats_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::stats::Downloaded>>> {
+    crate::stats::downloaded(&state.db, user.id).map(Json).map_err(ApiError::from)
+}
+
+/// GET /stats/group — the request server's figures, with the caller's session.
+pub async fn group_stats_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<Option<crate::peticiones::MemberStats>>> {
+    crate::peticiones::stats(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
+/// PUT /stats/named — appear with one's name in the group's statistics, or not.
+pub async fn set_stats_named_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Json(body): Json<StatsNamedRequest>,
+) -> ApiResult<StatusCode> {
+    crate::peticiones::set_stats_named(&state.db, Who::new(user.id, on.account_id), body.named).await.map_err(pet_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// GET /plex — the caller's own Plex account (never its session).
 pub async fn plex_account_handler(
     AuthUser(user): AuthUser,

@@ -368,6 +368,11 @@ pub struct TrailerQuery {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct StatsNamedRequest {
+    pub named: bool,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct OptionalIdRequest {
     #[serde(default)]
     pub id: Option<i64>,

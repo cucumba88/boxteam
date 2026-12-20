@@ -16,6 +16,7 @@ mod plex;
 mod finale_card;
 mod poster_badge;
 mod season_folder;
+mod stats;
 mod telegram;
 mod upload_notify;
 mod tmdb;
@@ -289,6 +290,10 @@ pub fn run() {
             plex::list_plex_titles,
             plex::answer_plex_title,
             plex::plex_missing_season,
+            stats::get_download_stats,
+            stats::get_group_stats,
+            stats::set_stats_named,
+            stats::save_stats_image,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

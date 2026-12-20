@@ -229,6 +229,9 @@ fn build_router(state: AppState) -> Router {
         .route("/plex/titles",                          get(handlers::list_plex_titles_handler))
         .route("/plex/titles/answer",                   post(handlers::answer_plex_title_handler))
         .route("/plex/missing-season/{tmdb_id}",        get(handlers::plex_missing_season_handler))
+        .route("/stats/downloads",                      get(handlers::download_stats_handler))
+        .route("/stats/group",                          get(handlers::group_stats_handler))
+        .route("/stats/named",                          put(handlers::set_stats_named_handler))
         .route("/ws",                                   get(handlers::ws_handler))
         .layer(auth_mw)
         .with_state(api_state);

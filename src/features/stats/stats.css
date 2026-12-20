@@ -1,0 +1,317 @@
+.stats-tab {
+  --stats-0: var(--color-primary);
+  --stats-1: var(--color-warning);
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+}
+
+.stats-fill-0 {
+  background: var(--stats-0);
+}
+
+.stats-fill-1 {
+  background: var(--stats-1);
+}
+
+.stats-card {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.stats-card-head,
+.stats-named {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+}
+
+.stats-card-title {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.stats-muted {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
+.stats-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+}
+
+.stats-legend > span,
+.stats-tip > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stats-key {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.stats-pair {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+}
+
+/* ── By month ─────────────────────────────────────────────────────────── */
+
+.stats-plot,
+.stats-axis {
+  margin-left: 58px;
+}
+
+.stats-plot {
+  position: relative;
+  height: 170px;
+  margin-top: 8px;
+}
+
+.stats-grid {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+}
+
+.stats-grid span {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: -8px;
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+.stats-columns {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+.stats-month {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px 4px 0 0;
+  background: none;
+  cursor: default;
+}
+
+.stats-month:hover,
+.stats-month:focus-visible {
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+
+.stats-column {
+  flex: 0 1 24px;
+  min-width: 0;
+  border-radius: 4px 4px 0 0;
+}
+
+.stats-tip {
+  position: absolute;
+  bottom: calc(100% - 34px);
+  transform: translateX(-50%);
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface-2);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.stats-tip[data-side="start"] {
+  transform: translateX(-20%);
+}
+
+.stats-tip[data-side="end"] {
+  transform: translateX(-80%);
+}
+
+.stats-axis {
+  display: flex;
+  margin-top: -6px;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.stats-axis span {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+}
+
+.stats-table summary {
+  width: fit-content;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.stats-table {
+  overflow-x: auto;
+}
+
+.stats-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 7px 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 50%, transparent);
+}
+
+.stats-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.stats-table :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* ── Shares, ranks and lists ──────────────────────────────────────────── */
+
+.stats-split {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.stats-split span {
+  flex-basis: 4px;
+}
+
+.stats-rank,
+.stats-titles {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+
+.stats-rank li {
+  display: grid;
+  grid-template-columns: minmax(90px, 150px) 1fr 32px;
+  align-items: center;
+  gap: 10px;
+}
+
+.stats-rank-track span {
+  display: block;
+  height: 12px;
+  border-radius: 0 4px 4px 0;
+}
+
+.stats-rank-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-titles li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stats-titles li > :last-child {
+  flex-shrink: 0;
+}
+
+.stats-title-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stats-named {
+  padding-top: 4px;
+  font-size: 13.5px;
+}
+
+/* ── The question and the card ────────────────────────────────────────── */
+
+.stats-ask {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.stats-ask p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 13.5px;
+}
+
+.stats-ask-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stats-year {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  text-align: center;
+}
+
+.stats-year canvas {
+  width: min(100%, 420px);
+  height: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.stats-error {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  color: var(--color-danger);
+  font-size: 13px;
+}

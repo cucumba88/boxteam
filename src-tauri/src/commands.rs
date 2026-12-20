@@ -200,6 +200,10 @@ pub(crate) fn spawn_download_job_pub(
         // Failures since the last new byte. A cut connection is tried again
         // by itself and goes on from the partial file.
         let mut failures = 0usize;
+        // A copy already complete on disk ends well without downloading:
+        // that isn't one more download for the statistics.
+        let had_file = !replace_existing && std::path::Path::new(&local_path).exists();
+        let moved = std::sync::atomic::AtomicBool::new(false);
         let result = loop {
             let known_size = queue_state.lock().unwrap().items.iter()
                 .find(|i| i.id == id)
@@ -228,6 +232,7 @@ pub(crate) fn spawn_download_job_pub(
                         .compare_exchange(u64::MAX, done, Ordering::SeqCst, Ordering::SeqCst)
                         .is_ok();
                     let recovered = !first && !advanced.swap(true, Ordering::SeqCst);
+                    moved.fetch_or(!first, Ordering::SeqCst);
                     let mut was_retrying = false;
                     {
                         let mut queue = queue_state.lock().unwrap();
@@ -313,6 +318,9 @@ pub(crate) fn spawn_download_job_pub(
                 };
                 persist_download_state(&db, &queue_state);
                 if let Some(item) = finished {
+                    if !had_file || moved.load(Ordering::SeqCst) {
+                        crate::stats::download_ended(&db, &item);
+                    }
                     crate::notices::download_ended(&db, &item);
                     notify_download_done(&db, &item).await;
                 }
