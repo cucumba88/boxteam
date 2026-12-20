@@ -90,6 +90,9 @@ const handle = (cmd, a) => {
       state.accounts = [...state.accounts.filter((x) => x.id !== id), { ...a.account, id }];
       return id;
     }
+    case "list_peticiones_accounts": case "list_plex_titles": return [];
+    case "get_plex_account": return { connected: false };
+    case "get_notices": return { unread: 0, notices: [], off: [] };
     case "get_uploads": return { paused: false, queue_mode: false, items: [] };
     case "plugin:app|version": return "0.0.0-e2e";
     case "get_all_media": case "get_watchlist": case "get_downloads": case "get_quality_profiles": return [];
@@ -150,6 +153,7 @@ const openWeb = async (role) => {
     if (path === "/api/server-info") return json({ bootstrap_required: false, has_config: state.config != null });
     if (path === "/api/auth/me") return json({ id: 1, email: "e2e@example.invalid", role, disabled: false });
     if (path === "/api/indexing/status") return json({ running: false });
+    if (path === "/api/notices") return json({ unread: 0, notices: [], off: [] });
     const cmd = API[`${request.method()} ${path}`];
     if (!cmd) return json([]);
     const body = request.postData() ? request.postDataJSON() : {};
@@ -188,8 +192,6 @@ const finishDesktop = async () => {
   await next();
   await page.locator("#wiz-dl-max").waitFor();
   await next();
-  await page.locator("#wiz-pet-url").waitFor();
-  await page.getByRole("button", { name: "Saltar este paso" }).click();
   await next();
   await finishButton().waitFor();
 };
@@ -261,8 +263,7 @@ await check("web admin: adds a second account", async () => {
   await shot("24-asistente-web");
   await next();
   await page.getByPlaceholder(/API key v3/).fill("0123456789abcdef0123456789abcdef");
-  await next();
-  await page.getByRole("button", { name: "Saltar y empezar" }).click();
+  await page.getByRole("button", { name: /Guardar|Finalizar|Empezar/ }).last().click();
   await library();
   assert.deepEqual(state.accounts.map((a) => a.name), ["Principal", "Casa"]);
 });

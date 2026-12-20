@@ -71,6 +71,8 @@ try {
     const saved = [];
     const answers = {
       "/api/server-info": { bootstrap_required: false, has_config: true },
+      "/api/notices": { unread: 0, notices: [], off: [] },
+      "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
       "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
       "/api/settings/has-config": true,
       "/api/settings": settings,
@@ -86,9 +88,10 @@ try {
     });
     await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
     await page.goto(`http://localhost:${port}/ajustes`);
-    await page.getByRole("button", { name: /^Avisos/ }).first().click();
-    const channelTab = page.getByRole("button", { name: "Canal de anuncios" });
-    if (!(await channelTab.isVisible())) await page.getByRole("button", { name: /Notificaciones.*canal de anuncios/s }).last().click();
+    // Not the bell, which has the same name.
+    await page.getByRole("button", { name: /^Avisos/ }).nth(1).click();
+    await page.getByRole("button", { name: /^Notificaciones/ }).last().click();
+    const channelTab = page.getByRole("button", { name: "Canal de anuncios", exact: true });
     await channelTab.click();
     const toggle = page.getByRole("switch", { name: "Avisar del final de temporada" });
     await toggle.waitFor();
@@ -113,7 +116,7 @@ try {
       const calls = (window.__tauriCalls = []);
       const name = "Infamia (2026) S01E06 WEB DL 1080p.mkv";
       const answers = {
-        has_config: true, get_settings: cfg, load_config: cfg, get_config: cfg,
+        list_peticiones_accounts: [], get_plex_account: { connected: false }, list_plex_titles: [], get_notices: { unread: 0, notices: [], off: [] }, has_config: true, get_settings: cfg, load_config: cfg, get_config: cfg,
         check_ftp_write_permission: true, get_all_media: [], get_watchlist: [], get_downloads: [], get_quality_profiles: [],
         get_uploads: { paused: false, queue_mode: false, items: [] },
         is_portable_mode: false, get_db_path: "/tmp/e2e/library.db", "plugin:app|version": "0.0.0-e2e",
