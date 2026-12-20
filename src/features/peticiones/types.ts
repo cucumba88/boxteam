@@ -147,6 +147,21 @@ export function linksToOffer(links: PeticionesStatus[]): number[] {
   return links.filter((l) => !seen.has(l.server_url) && seen.add(l.server_url)).map((l) => l.account_id);
 }
 
+/** The FTP accounts where this person still has no Telegram: those to sign in
+ *  on, and those in use through a password. Staff do it in the dashboard. */
+export function linksWithoutTelegram(
+  links: PeticionesStatus[],
+  profiles: ReadonlyMap<number, PeticionesProfile>,
+): number[] {
+  const byPassword = connectedLinks(links)
+    .filter((l) => {
+      const me = profiles.get(l.account_id);
+      return me?.telegram_linked === false && !isStaffRole(me.role);
+    })
+    .map((l) => l.account_id);
+  return [...linksToOffer(links), ...byPassword];
+}
+
 /** What people chose, as badges: "UHD" when they agree, "UHD 2" and "HD 1"
  *  when they don't, nothing when nobody said. */
 export function qualityBadges(

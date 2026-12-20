@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bell, CheckCheck, CircleAlert, Download, Inbox, Settings as SettingsIcon, Tv, type LucideIcon } from "lucide-react";
+import { Bell, CheckCheck, CircleAlert, Download, Inbox, Send, Settings as SettingsIcon, Tv, type LucideIcon } from "lucide-react";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import IconButton from "../../components/ui/IconButton";
 import { noticeAge, noticeText, noticeTitle, type Notice } from "./types";
@@ -16,6 +16,8 @@ interface NoticesBellProps {
   notices: UseNoticesReturn;
   onOpen: (n: Notice) => void;
   onOpenSettings: () => void;
+  /** Their Telegram isn't linked yet: a dot, and this on top of the list. */
+  onLinkTelegram?: () => void;
 }
 
 function iconOf(kind: string): LucideIcon {
@@ -47,7 +49,7 @@ function Thumb({ notice }: { notice: Notice }) {
 }
 
 /** The bell with the unread count, and its panel. */
-export default function NoticesBell({ language, notices: list, onOpen, onOpenSettings }: NoticesBellProps) {
+export default function NoticesBell({ language, notices: list, onOpen, onOpenSettings, onLinkTelegram }: NoticesBellProps) {
   const es = language === "es";
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
@@ -92,7 +94,9 @@ export default function NoticesBell({ language, notices: list, onOpen, onOpenSet
 
   const now = Date.now() / 1000;
   const label =
-    unread === 0
+    unread === 0 && onLinkTelegram
+      ? es ? "Avisos: conecta tu Telegram" : "Notices: connect your Telegram"
+      : unread === 0
       ? es ? "Avisos" : "Notices"
       : es ? `Avisos: ${unread} sin leer` : `Notices: ${unread} unread`;
 
@@ -110,6 +114,7 @@ export default function NoticesBell({ language, notices: list, onOpen, onOpenSet
       >
         <Bell size={17} strokeWidth={2.1} aria-hidden="true" />
         {unread > 0 && <span className="notices-bell-count">{unread > 99 ? "99+" : unread}</span>}
+        {unread === 0 && onLinkTelegram && <span className="notices-bell-dot" aria-hidden="true" />}
       </button>
       {open &&
         place &&
@@ -145,6 +150,26 @@ export default function NoticesBell({ language, notices: list, onOpen, onOpenSet
                 }}
               />
             </div>
+            {onLinkTelegram && (
+              <button
+                type="button"
+                className="notice is-unread notices-telegram"
+                onClick={() => {
+                  setOpen(false);
+                  onLinkTelegram();
+                }}
+              >
+                <span className="notice-thumb notice-thumb--icon">
+                  <Send size={18} strokeWidth={2} aria-hidden="true" />
+                </span>
+                <span className="notice-body">
+                  <span className="notice-title">{es ? "Conecta tu Telegram" : "Connect your Telegram"}</span>
+                  <span className="notice-detail">
+                    {es ? "Para pedir títulos y que el bot te avise." : "To request titles and hear from the bot."}
+                  </span>
+                </span>
+              </button>
+            )}
             {notices.length === 0 ? (
               <div className="notices-empty">
                 <strong>{es ? "Todo al día" : "All caught up"}</strong>
