@@ -1,20 +1,19 @@
-import { useMemo, useState } from "react";
-import { BarChart3, Clock, Film, HardDrive, Inbox, RefreshCw, Send, Settings as SettingsIcon, ThumbsUp, Tv, Upload } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { BarChart3, RefreshCw, Send, Settings as SettingsIcon } from "lucide-react";
 import Button from "../../components/ui/Button";
 import { formInputStandard, selectChevron } from "../../lib/formStyles";
-import { GENRE_MAP } from "../../utils/genres";
-import { t } from "../../utils/i18n";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { useFtpAccounts } from "../accounts/accountsStore";
 import { openTelegramLink } from "../peticiones/telegramPrompt";
 import type { PeticionesStatus } from "../peticiones/types";
 import { useTelegramLogin } from "../peticiones/useTelegramLogin";
-import { TransferBody, TransferEmpty, TransferFilterChips, TransferStats, TransferToolbar } from "../transfers/TransferUI";
-import { MonthChart, RankBars } from "./Charts";
-import GroupView, { NamedQuestion } from "./GroupView";
-import { formatSize, formatWait, hasMine, myYear, yearsWith } from "./types";
+import { TransferBody, TransferEmpty, TransferFilterChips, TransferToolbar } from "../transfers/TransferUI";
+import { MonthChart } from "./Charts";
+import { downloadFigures, Figures, genreName, Habits, Hero, Rail, type CoverTitle } from "./Cover";
+import GroupView, { NamedQuestion, ShareCard } from "./GroupView";
+import { formatSize, formatWait, hasMine, lastTitles, monthName, myPeriod, myYear, periodName, periodsOf, tmdbOf, yearsWith } from "./types";
 import { useStats } from "./useStats";
-import YearCard from "./YearCard";
+import YearStories from "./YearStories";
 import "./stats.css";
 
 type View = "mine" | "group" | "year";
@@ -35,6 +34,9 @@ export default function StatsTab({
   language,
   links,
   accounts,
+  showShare,
+  onShareShown,
+  onOpenTitle,
   onOpenSettings,
 }: {
   language: AppLanguage;
@@ -42,12 +44,23 @@ export default function StatsTab({
   links: PeticionesStatus[];
   /** FTP accounts signed in on theirs. */
   accounts: number[];
+  /** Go to the switch of the group's totals. */
+  showShare: boolean;
+  onShareShown: () => void;
+  onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
   onOpenSettings: () => void;
 }) {
   const es = language === "es";
-  const [view, setView] = useState<View>("mine");
-  const thisYear = new Date().getFullYear();
-  const [year, setYear] = useState(thisYear);
+  const [picked, setView] = useState<View | null>(null);
+  const view = picked ?? (accounts.length > 0 ? "group" : "mine");
+  const [today] = useState(() => new Date());
+  const thisYear = today.getFullYear();
+  /** "2026-12" or "2026". */
+  const [period, setPeriod] = useState(() => periodsOf(thisYear, today)[0]);
+  const year = Number(period.slice(0, 4));
+  useEffect(() => {
+    if (showShare) setView("group");
+  }, [showShare]);
   const [chosen, setChosen] = useState<number | null>(null);
   const ftpAccounts = useFtpAccounts();
   const { downloads, groups, loading, error, refresh, setNamed } = useStats(accounts);
@@ -63,75 +76,94 @@ export default function StatsTab({
   const years = useMemo(
     () =>
       yearsWith(
-        [...downloads, ...own, ...[...groups.values()].flatMap((g) => g.stats?.group.months ?? [])].map((m) => m.month),
+        [...downloads, ...own, ...[...groups.values()].flatMap((g) => g.stats?.group.months ?? [])]
+          .map((m) => m.month)
+          .concat([...groups.values()].flatMap((g) => Object.keys(g.stats?.downloads ?? {}))),
         thisYear,
       ),
     [downloads, own, groups, thisYear],
   );
   const mine = useMemo(() => myYear(year, downloads, own), [year, downloads, own]);
-  const genres = useMemo(
-    () => mine.genres.slice(0, 5).map((g) => ({ label: t(language, GENRE_MAP[g.id] as never), value: g.titles })),
-    [mine, language],
+  const genreNames = useMemo(() => mine.genres.slice(0, 5).map((g) => genreName(g.id, language)), [mine, language]);
+  const myDownloads = useMemo(() => myPeriod(period, downloads), [period, downloads]);
+  const myTitles = useMemo<CoverTitle[]>(
+    () =>
+      lastTitles(period, downloads)
+        .slice(0, 12)
+        .map((d) => {
+          const tmdb = tmdbOf(d.key);
+          return { key: d.key, title: d.title, poster: d.poster, open: tmdb ? () => onOpenTitle(tmdb.tmdbId, tmdb.mediaType) : undefined };
+        }),
+    [period, downloads, onOpenTitle],
   );
-  const genreNames = useMemo(() => genres.map((g) => g.label), [genres]);
+  const myRequests = useMemo(() => {
+    const rows = own.filter((m) => m.month.startsWith(period));
+    const sum = (pick: (m: (typeof rows)[number]) => number) => rows.reduce((n, m) => n + pick(m), 0);
+    return { requested: sum((m) => m.requested), uploaded: sum((m) => m.uploaded), votes: sum((m) => m.votes), waited: sum((m) => m.waited) };
+  }, [own, period]);
   const unanswered = accounts.filter((id) => groups.get(id)?.stats?.named === null);
   /** Asked where it applies: in the group being looked at, or all in Mías. */
   const asking = view === "group" ? unanswered.filter((id) => id === account) : view === "mine" ? unanswered : [];
 
-  const mineView = !hasMine(mine) ? (
+  const hasRequests = myRequests.requested + myRequests.uploaded + myRequests.votes > 0;
+  const nothing = (what: string, whole: boolean) => (
     <TransferEmpty
       icon={BarChart3}
-      title={es ? `Nada en ${year} todavía` : `Nothing in ${year} yet`}
-      body={
-        es
-          ? "Las descargas se cuentan desde esta versión de BoxTeam. Aquí irán saliendo con tus peticiones y tus votos."
-          : "Downloads are counted from this version of BoxTeam on. They'll show up here with your requests and votes."
-      }
+      title={es ? `Nada en ${what} todavía` : `Nothing in ${what} yet`}
+      body={es ? "Aquí irán saliendo tus descargas, tus peticiones y tus votos." : "Your downloads, requests and votes will show up here."}
+      action={whole ? <Button onClick={() => setPeriod(String(year))}>{es ? `Ver todo ${year}` : `See all of ${year}`}</Button> : undefined}
     />
-  ) : view === "year" ? (
-    <YearCard year={year} mine={mine} genres={genreNames} es={es} />
+  );
+  const mineView =
+    myDownloads.files === 0 && !hasRequests ? (
+      nothing(periodName(period, es), period.length > 4 && hasMine(mine))
+    ) : (
+      <>
+        {myDownloads.files > 0 && (
+          <>
+            <div className="stats-cover">
+              <Hero label={es ? "Lo último que has descargado" : "Your latest download"} first={myTitles[0]} />
+              {myTitles.length > 1 && <Rail label={es ? "Antes de eso" : "Before that"} titles={myTitles.slice(1)} />}
+            </div>
+            <Figures figures={downloadFigures(myDownloads, es)} />
+            <Habits period={myDownloads} mine language={language} />
+            {period.length === 4 && (
+              <MonthChart
+                title={es ? "Descargado por mes" : "Downloaded by month"}
+                es={es}
+                series={[{ label: es ? "Descargado" : "Downloaded", values: mine.bytesByMonth }]}
+                format={(n) => formatSize(n, es)}
+              />
+            )}
+          </>
+        )}
+        {hasRequests && (
+          <>
+            <h2 className="stats-heading">{es ? "Tus peticiones" : "Your requests"}</h2>
+            <Figures
+              figures={[
+                { value: String(myRequests.requested), label: es ? "hechas" : "made" },
+                { value: String(myRequests.uploaded), label: es ? "subidas" : "uploaded" },
+                { value: String(myRequests.votes), label: es ? "votos a otras" : "votes for others" },
+                { value: myRequests.uploaded > 0 ? formatWait(myRequests.waited / myRequests.uploaded, es) : "–", label: es ? "de espera media" : "average wait" },
+              ]}
+            />
+          </>
+        )}
+      </>
+    );
+  const yearView = hasMine(mine) ? (
+    <YearStories
+      key={year}
+      year={year}
+      mine={mine}
+      downloads={downloads}
+      group={answer?.stats?.downloads?.[String(year)]}
+      genres={genreNames}
+      es={es}
+    />
   ) : (
-    <>
-      <TransferStats
-        stats={[
-          { icon: HardDrive, label: es ? "Descargado" : "Downloaded", value: formatSize(mine.bytes, es), tone: "primary" },
-          { icon: Film, label: es ? "Películas" : "Movies", value: String(mine.movies), tone: "primary" },
-          { icon: Tv, label: "Series", value: String(mine.tv), tone: "primary" },
-          ...(accounts.length > 0
-            ? ([
-                { icon: Inbox, label: es ? "Peticiones hechas" : "Requests made", value: String(mine.requested), tone: "primary" },
-                { icon: Upload, label: es ? "Peticiones subidas" : "Requests uploaded", value: String(mine.uploaded), tone: "primary" },
-                { icon: ThumbsUp, label: es ? "Votos a otras" : "Votes for others", value: String(mine.votes), tone: "primary" },
-                { icon: Clock, label: es ? "Espera media" : "Average wait", value: mine.avgWait == null ? "–" : formatWait(mine.avgWait, es), tone: "primary" },
-              ] as const)
-            : []),
-        ]}
-      />
-      <MonthChart
-        title={es ? "Descargado por mes" : "Downloaded by month"}
-        es={es}
-        series={[{ label: es ? "Descargado" : "Downloaded", values: mine.bytesByMonth }]}
-        format={(n) => formatSize(n, es)}
-      />
-      <MonthChart
-        title={es ? "Títulos por mes" : "Titles by month"}
-        es={es}
-        series={[
-          { label: es ? "Películas" : "Movies", values: mine.moviesByMonth },
-          { label: "Series", values: mine.tvByMonth },
-        ]}
-      />
-      <RankBars
-        title={es ? "Tus géneros, por títulos" : "Your genres, by titles"}
-        rows={genres}
-        empty={es ? "Saldrán con lo que descargues." : "They'll show up with what you download."}
-      />
-      <p className="stats-muted">
-        {es
-          ? "Las descargas se cuentan desde esta versión, incluidas las automáticas, y se quedan en esta app."
-          : "Downloads are counted from this version on, automatic ones included, and stay in this app."}
-      </p>
-    </>
+    nothing(String(year), false)
   );
 
   const groupView =
@@ -157,7 +189,10 @@ export default function StatsTab({
         }
       />
     ) : answer?.stats ? (
-      <GroupView stats={answer.stats} year={year} es={es} save={(named) => setNamed(account, named)} />
+      <>
+        <GroupView stats={answer.stats} period={period} language={language} onOpenTitle={onOpenTitle} save={(named) => setNamed(account, named)} />
+        {answer.stats.downloads && <ShareCard es={es} shown={showShare} onShown={onShareShown} />}
+      </>
     ) : answer && !answer.error ? (
       <TransferEmpty
         icon={BarChart3}
@@ -176,15 +211,15 @@ export default function StatsTab({
             active={view}
             onChange={setView}
             chips={[
-              { id: "mine", label: es ? "Mías" : "Mine" },
               { id: "group", label: es ? "Grupo" : "Group" },
-              { id: "year", label: es ? "Resumen del año" : "Year in review" },
+              { id: "mine", label: es ? "Mías" : "Mine" },
+              { id: "year", label: es ? "Resumen" : "Review" },
             ]}
           />
         }
         right={
           <>
-            {view === "group" && accounts.length > 1 && account != null && (
+            {view !== "mine" && accounts.length > 1 && account != null && (
               <select value={account} onChange={(e) => setChosen(Number(e.target.value))} aria-label="FTP" style={selectStyle}>
                 {accounts.map((id) => (
                   <option key={id} value={id}>
@@ -193,13 +228,29 @@ export default function StatsTab({
                 ))}
               </select>
             )}
-            <select value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label={es ? "Año" : "Year"} style={selectStyle}>
-              {years.map((y) => (
-                <option key={y} value={y}>
-                  {y}
-                </option>
-              ))}
-            </select>
+            <span className="stats-period">
+            {view === "year" ? (
+              <select value={year} onChange={(e) => setPeriod(e.target.value)} aria-label={es ? "Año" : "Year"} style={selectStyle}>
+                {years.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <select value={period} onChange={(e) => setPeriod(e.target.value)} aria-label={es ? "Mes o año" : "Month or year"} style={selectStyle}>
+                {years.map((y) => (
+                  <optgroup key={y} label={String(y)}>
+                    <option value={y}>{es ? `Todo ${y}` : `All of ${y}`}</option>
+                    {periodsOf(y, today).map((p) => (
+                      <option key={p} value={p}>
+                        {`${monthName(Number(p.slice(5)) - 1, es, "long")} ${y}`}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            )}
             <Button
               size="sm"
               variant="ghost"
@@ -209,6 +260,7 @@ export default function StatsTab({
               aria-label={es ? "Actualizar" : "Refresh"}
               title={es ? "Actualizar" : "Refresh"}
             />
+            </span>
           </>
         }
       />
@@ -221,7 +273,7 @@ export default function StatsTab({
         {asking.map((id) => (
           <NamedQuestion key={id} es={es} group={accounts.length > 1 ? nameOf(id) : undefined} save={(named) => setNamed(id, named)} />
         ))}
-        {loading && downloads.length === 0 && groups.size === 0 ? null : view === "group" ? groupView : mineView}
+        {loading && downloads.length === 0 && groups.size === 0 ? null : view === "group" ? groupView : view === "year" ? yearView : mineView}
       </TransferBody>
     </div>
   );

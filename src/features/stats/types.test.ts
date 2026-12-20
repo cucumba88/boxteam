@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { axisTop, formatSize, formatWait, hasMine, monthsOf, myYear, yearsWith, type Downloaded, type MyMonth } from "./types";
+import { axisTop, busiest, lastTitles, myPeriod, namedGenres, periodName, periodsOf, tmdbOf, formatSize, formatWait, hasMine, monthsOf, myYear, yearsWith, type Downloaded, type MyMonth } from "./types";
 
 const down = (month: string, key: string, media_type: string, gb: number, genres: number[] = []): Downloaded => ({
   month,
@@ -9,6 +9,11 @@ const down = (month: string, key: string, media_type: string, gb: number, genres
   genres,
   files: 1,
   bytes: gb * 1e9,
+  poster: null,
+  hd: 0,
+  uhd: 1,
+  last: Date.parse(`${month}-10`) / 1000,
+  slots: [39],
 });
 const mine = (month: string, uploaded: number, waited: number): MyMonth => ({ month, requested: 1, votes: 2, uploaded, waited });
 
@@ -45,6 +50,40 @@ describe("myYear", () => {
     const y = myYear(2024, downloads, []);
     expect(hasMine(y)).toBe(false);
     expect([y.avgWait, y.topMonth]).toEqual([null, null]);
+  });
+});
+
+describe("periods", () => {
+  const downloads = [
+    down("2025-12", "movie:9", "movie", 50),
+    down("2026-01", "tv:5", "tv", 2, [10759]),
+    down("2026-03", "tv:5", "tv", 10, [10759]),
+    down("2026-03", "movie:1", "movie", 1, [28]),
+  ];
+
+  it("adds up a month or the whole year", () => {
+    const month = myPeriod("2026-03", downloads);
+    expect([month.titles, month.movies, month.tv, month.bytes, month.uhd, month.slots[39]]).toEqual([2, 1, 1, 11e9, 2, 2]);
+    const year = myPeriod("2026", downloads);
+    expect([year.titles, year.files]).toEqual([2, 3]);
+    expect(year.genres[0]).toEqual({ id: 28, people: 2 });
+  });
+
+  it("lists each title once, the last one first", () => {
+    expect(lastTitles("2026", downloads).map((d) => d.key)).toEqual(["tv:5", "movie:1"]);
+    expect(tmdbOf("tv:5")).toEqual({ mediaType: "tv", tmdbId: 5 });
+    expect(tmdbOf("suelta")).toBeNull();
+  });
+
+  it("names genres, periods and the busiest time", () => {
+    expect(namedGenres([{ id: 10759, people: 3 }, { id: 28, people: 1 }, { id: 99999, people: 9 }])).toEqual([
+      { id: 28, people: 4 },
+      { id: 12, people: 3 },
+    ]);
+    expect(periodName("2026-12", true)).toBe("diciembre de 2026");
+    expect(periodsOf(2026, new Date(2026, 1, 3))).toEqual(["2026-02", "2026-01"]);
+    expect(busiest(myPeriod("2026", downloads).slots, true)).toBe("viernes de 21 a 24 h");
+    expect(busiest([], true)).toBeNull();
   });
 });
 

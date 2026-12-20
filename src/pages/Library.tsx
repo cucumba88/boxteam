@@ -1095,6 +1095,8 @@ export default function Library({
 
   /** Request the Peticiones tab has to open (from the bell). */
   const [peticionToOpen, setPeticionToOpen] = useState<string | null>(null);
+  /** The bell's notice about the totals leads to its switch. */
+  const [showStatsShare, setShowStatsShare] = useState(false);
   const clearPeticionToOpen = useCallback(() => setPeticionToOpen(null), []);
 
   /** Bell → the request, the title's page or the downloads. */
@@ -1111,6 +1113,9 @@ export default function Library({
       else switchTab("downloads");
     } else if (target?.to === "plex") {
       switchTab("watchlist");
+    } else if (target?.to === "stats") {
+      switchTab("stats");
+      setShowStatsShare(true);
     } else if (target?.to === "plex_settings") {
       setSettingsFocus("plex");
       setShowSettings(true);
@@ -3938,6 +3943,9 @@ export default function Library({
                   language={language}
                   links={peticiones.links}
                   accounts={peticiones.connected}
+                  showShare={showStatsShare}
+                  onShareShown={() => setShowStatsShare(false)}
+                  onOpenTitle={handleOpenFromDiscover}
                   onOpenSettings={() => {
                     setSettingsFocus("peticiones");
                     setShowSettings(true);

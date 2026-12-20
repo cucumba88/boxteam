@@ -1,0 +1,260 @@
+#!/usr/bin/env node
+// E2E of Estadísticas: the group's cover, mine, the year in stories, the
+// switch of the totals, its notice and a request server without totals.
+// Mocked API, nothing real.
+//
+//   node scripts/e2e/stats.mjs [--dist dist] [--port 4433] [--width 1440] [--shots <dir>]
+//
+// Playwright: from NODE_PATH or a local install (PW_CHROME = browser binary).
+
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { readFileSync, existsSync, mkdirSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
+import assert from "node:assert/strict";
+
+const require = createRequire(import.meta.url);
+const loadPw = () => {
+  for (const name of ["playwright", "playwright-core"]) {
+    try {
+      return require(name);
+    } catch {}
+  }
+  throw new Error("Playwright not found: install it or set NODE_PATH");
+};
+const { chromium } = loadPw();
+
+const argv = process.argv.slice(2);
+const args = Object.fromEntries(
+  argv.reduce((acc, cur, i, arr) => {
+    if (cur.startsWith("--")) acc.push([cur.slice(2), arr[i + 1]?.startsWith("--") ? true : arr[i + 1] ?? true]);
+    return acc;
+  }, []),
+);
+const port = Number(args.port ?? 4433);
+const width = Number(args.width ?? 1440);
+const mobile = width < 768;
+const dist = resolve(args.dist ?? "dist");
+const shots = typeof args.shots === "string" ? resolve(args.shots) : null;
+if (shots) mkdirSync(shots, { recursive: true });
+
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".json": "application/json" };
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url, "http://x");
+  let file = join(dist, url.pathname);
+  if (!file.startsWith(dist) || !existsSync(file) || url.pathname.endsWith("/")) file = join(dist, "index.html");
+  res.setHeader("Content-Type", MIME[extname(file)] ?? "text/html");
+  res.end(readFileSync(file));
+});
+await new Promise((r) => server.listen(port, r));
+
+
+// ── Mocked API ──────────────────────────────────────────────────────────
+const now = new Date();
+const year = now.getFullYear();
+const month = `${year}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+const TITLES = ["Dune: Parte Dos", "El problema de los 3 cuerpos", "Shōgun", "Fallout", "The Bear", "Robot salvaje", "Los Bridgerton", "Oppenheimer", "Anatomía de una caída", "Slow Horses"];
+const slots = Array.from({ length: 56 }, (_, i) => (i % 8 < 2 ? 0 : (i % 8) + (i >= 32 ? 6 : 0) + (i === 39 ? 9 : 0)));
+const period = (k) => ({
+  people: 14, enough: true, files: 310 * k, bytes: 2.4e12 * k, titles: 96 * k, movies: 61 * k, tv: 35 * k, hd: 190 * k, uhd: 120 * k,
+  top: TITLES.map((title, i) => ({ media_type: i % 2 ? "tv" : "movie", tmdb_id: i + 1, title, poster_path: `/p${i}.jpg`, people: 14 - i })),
+  genres: [{ id: 878, people: 30 }, { id: 18, people: 24 }, { id: 28, people: 18 }, { id: 35, people: 9 }, { id: 53, people: 8 }, { id: 10759, people: 4 }],
+  slots,
+});
+const group = {
+  months: [{ month, requested: 22, uploaded: 17 }],
+  avg_wait: 3.2 * 86400, hd: 12, uhd: 10,
+  most_voted: [{ title: "Andor", media_type: "tv", tmdb_id: 70, poster_path: null, votes: 9, created_at: Date.now() / 1000 - 9e5 }],
+  longest_waiting: [{ title: "Twin Peaks", media_type: "tv", tmdb_id: 71, poster_path: null, votes: 2, created_at: Date.now() / 1000 - 9e6 }],
+  members: [{ username: "lucia", requested: 12, uploaded: 9, votes: 20 }],
+};
+let downloads = { [month]: period(1), [year]: period(6) };
+let named = true;
+let share = true;
+let notices = [];
+const calls = [];
+const mine = TITLES.slice(0, 7).map((title, i) => ({
+  month, key: i === 6 ? "archivo" : `${i % 2 ? "tv" : "movie"}:${i + 1}`, title, media_type: i % 2 ? "tv" : "movie", genres: [[878, 18], [18], [10759], [35]][i % 4],
+  files: i + 1, bytes: 21e9 * (i + 1), poster: i === 6 ? null : `/p${i}.jpg`, hd: i, uhd: 1, last: Date.now() / 1000 - i * 86400, slots: Array(i + 1).fill(39 - i),
+}));
+const STATIC = {
+  "/api/server-info": { bootstrap_required: false, has_config: true },
+  "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
+  "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
+  "/api/settings/has-config": true,
+  "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es", folder_types: "{}" },
+  "/api/indexing/status": { running: false },
+  "/api/uploads": { paused: false, queue_mode: false, items: [] },
+  "/api/peticiones/accounts": [{ account_id: 1, server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: "user" }],
+  "/api/peticiones/login": { telegram: false },
+  "/api/stats/downloads": mine,
+};
+
+const browser = await chromium.launch(process.env.PW_CHROME ? { executablePath: process.env.PW_CHROME } : {});
+const page = await browser.newPage({
+  viewport: { width, height: mobile ? 844 : 900 },
+  deviceScaleFactor: 2,
+  isMobile: mobile,
+  hasTouch: mobile,
+});
+const pageErrors = [];
+page.on("pageerror", (e) => pageErrors.push(e.message));
+await page.routeWebSocket(/\/api\/ws/, () => {});
+// Posters drawn here: the real ones are somebody else's.
+await page.route(/image\.tmdb\.org/, (route) => {
+  const hue = (Number(/p(\d+)\.jpg/.exec(route.request().url())?.[1] ?? 0) * 47 + 200) % 360;
+  return route.fulfill({
+    contentType: "image/svg+xml",
+    body: `<svg xmlns="http://www.w3.org/2000/svg" width="342" height="513"><defs><linearGradient id="g" y2="1"><stop stop-color="hsl(${hue} 60% 52%)"/><stop offset="1" stop-color="hsl(${hue + 40} 55% 16%)"/></linearGradient></defs><rect width="342" height="513" fill="url(#g)"/><circle cx="171" cy="200" r="80" fill="#fff" opacity=".22"/></svg>`,
+  });
+});
+await page.route(/\/api\//, (route) => {
+  const request = route.request();
+  const path = new URL(request.url()).pathname;
+  const json = (body) => route.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
+  if (request.method() === "PUT") calls.push([path, request.postDataJSON()]);
+  if (path === "/api/stats/share") {
+    if (request.method() === "PUT") share = request.postDataJSON().enabled;
+    return json({ enabled: share });
+  }
+  if (path === "/api/notices") return json({ unread: notices.length, notices, off: [] });
+  if (path === "/api/stats/group") return json({ named, mine: [{ month, requested: 4, uploaded: 3, votes: 6, waited: 5e5 }], group, downloads });
+  return json(STATIC[path] ?? []);
+});
+page.setDefaultTimeout(5000);
+// The dialog that opens by itself once is another matter: peticiones.mjs.
+await page.addInitScript(() => {
+  localStorage.setItem("boxteam_web_token", "e2e");
+  localStorage.setItem("boxteam.cuenta.telegramLater", "1");
+});
+
+let failed = false;
+const check = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed = true;
+    console.log(`FAIL ${name}\n     ${e.message.split("\n")[0]}`);
+  }
+};
+/** `height`: the page scrolls inside, so a taller window shows more of it. */
+const shot = async (name, height = 0) => {
+  if (!shots) return;
+  if (height) await page.setViewportSize({ width, height });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(shots, `${name}${mobile ? "-mobile" : ""}.png`) });
+  if (height) await page.setViewportSize({ width, height: mobile ? 844 : 900 });
+};
+
+const tab = (name) => page.getByRole("button", { name, exact: true });
+const open = async () => {
+  await page.goto(`http://localhost:${port}/estadisticas`);
+  await page.locator(".stats-hero, .stats-soon, .stats-figures").first().waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(400);
+};
+const fits = async () =>
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, "wider than the screen");
+const periods = page.getByLabel("Mes o año");
+const toggle = page.getByRole("switch", { name: /Sumar mis descargas/ });
+
+try {
+  await check("opens on the group's most downloaded of this month", async () => {
+    await open();
+    assert.equal(await periods.inputValue(), month);
+    assert.match(await page.locator(".stats-hero").innerText(), /Lo más descargado[\s\S]*Dune: Parte Dos[\s\S]*14 personas/);
+    assert.equal(await page.locator(".stats-rail li").count(), 9);
+    assert.equal(await page.getByText(/^Sobre todo, viernes de 21 a 24 h/).count(), 1);
+    await fits();
+    await shot("grupo", mobile ? 2700 : 1900);
+  });
+  await check("the whole year has its own figures", async () => {
+    await periods.selectOption(String(year));
+    await page.getByText("576", { exact: true }).waitFor();
+    await periods.selectOption(month);
+  });
+  await check("the totals can be switched off", async () => {
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    await toggle.click();
+    await page.waitForFunction(() => document.querySelector(".stats-share [role=switch]")?.getAttribute("aria-checked") === "false");
+    assert.deepEqual(calls.at(-1), ["/api/stats/share", { enabled: false }]);
+  });
+  await check("mine: the last one, and what comes before", async () => {
+    await tab("Mías").click();
+    assert.match(await page.locator(".stats-hero").innerText(), /Lo último[\s\S]*Dune/);
+    assert.equal(await page.locator(".stats-rail li").count(), 6);
+    await fits();
+    await shot("mias", mobile ? 1900 : 1350);
+  });
+  await check("the year, one fact at a time", async () => {
+    await tab("Resumen").click();
+    const story = page.locator(".stats-story");
+    const seen = [];
+    while (await story.count()) {
+      const id = await story.getAttribute("data-story");
+      seen.push(id);
+      await fits();
+      await shot(`resumen-${id}`);
+      await tab("Siguiente").click();
+    }
+    assert.deepEqual(seen, ["size", "genre", "when", "group", "requests"]);
+    assert.equal(await tab("Siguiente").isDisabled(), true);
+    await shot("resumen-imagen");
+    await page.keyboard.press("ArrowLeft");
+    await tab("Anterior").click();
+    const box = await story.boundingBox();
+    const at = await story.getAttribute("data-story");
+    await page.mouse.click(box.x + box.width - 20, box.y + 60);
+    assert.notEqual(await story.getAttribute("data-story"), at, "a tap goes on");
+  });
+  await check("a month with nothing offers the whole year", async () => {
+    const other = now.getMonth() === 0 ? null : `${year}-01`;
+    if (!other) return;
+    await tab("Mías").click();
+    await periods.selectOption(other);
+    await tab(`Ver todo ${year}`).click();
+    await page.locator(".stats-hero").waitFor();
+  });
+  await check("the notice leads to the switch", async () => {
+    share = true;
+    notices = [{ id: 3, kind: "stats_share", title: "", data: {}, created_at: Math.floor(Date.now() / 1000), read: false }];
+    await page.goto(`http://localhost:${port}/`);
+    await page.locator(".notices-bell").first().click();
+    await page.waitForTimeout(400);
+    await shot("aviso");
+    await page.getByText("Lo más descargado, entre todos").first().click();
+    await toggle.waitFor();
+    await page.waitForTimeout(600);
+    assert.equal(await toggle.isVisible(), true);
+    const box = await toggle.boundingBox();
+    assert.ok(box.y > 0 && box.y < (mobile ? 844 : 900), `switch at ${box.y}`);
+    await shot("interruptor");
+    notices = [];
+  });
+  await check("too few people: it says so, and the requests stay", async () => {
+    downloads = { [month]: { ...period(0), people: 1, enough: false, top: [], genres: [], slots: [] } };
+    await open();
+    assert.equal(await page.getByText(/Aún no hay descargas suficientes/).count(), 1);
+    assert.equal(await page.getByText("pedidas", { exact: true }).count(), 1);
+    await fits();
+    await shot("pocos");
+  });
+  await check("an older request server keeps what it had, without a switch", async () => {
+    downloads = null;
+    await open();
+    assert.equal(await page.getByText("Lo más descargado llegará pronto").count(), 1);
+    assert.equal(await toggle.count(), 0);
+  });
+} catch (e) {
+  failed = true;
+  console.log(`FAIL ${e.message.split("\n")[0]}`);
+} finally {
+  if (pageErrors.length) {
+    failed = true;
+    console.log(`page errors: ${pageErrors.join(" | ")}`);
+  }
+  await browser.close();
+  server.close();
+}
+process.exit(failed ? 1 : 0);
