@@ -3649,7 +3649,7 @@ export default function Settings({
                   </div>
 
                   <div
-                    style={{ display: "flex", gap: 10, alignItems: "center" }}
+                    style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}
                   >
                     <button
                       style={webGuiSaved ? successBtn : primaryBtn}
