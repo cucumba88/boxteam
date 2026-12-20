@@ -63,11 +63,14 @@ export default function ConfirmDialog({
     if (!open) return;
     setTyped("");
     cancelRef.current?.focus();
+    // Capture phase: Escape closes this, not Settings or the dialog below.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onCancel();
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      if (!busy) onCancel();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open, busy, onCancel]);
 
   if (!open) return null;
