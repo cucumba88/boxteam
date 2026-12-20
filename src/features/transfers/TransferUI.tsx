@@ -573,8 +573,13 @@ export function TransferProgress({
 }
 
 const pillStyle: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
+  // Never wider than the card: a long file path ends in "…" (the whole path
+  // is in the tooltip). inline-block because flex boxes don't draw the "…".
+  display: "inline-block",
+  maxWidth: "100%",
+  boxSizing: "border-box",
+  overflow: "hidden",
+  textOverflow: "ellipsis",
   padding: "2px 8px",
   borderRadius: 999,
   background: "var(--color-surface-2)",

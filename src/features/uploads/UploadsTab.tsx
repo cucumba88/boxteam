@@ -219,6 +219,8 @@ export default function UploadsTab({
       style={{
         height: "100%",
         overflowY: "auto",
+        // Without this, "auto" above also lets the page move sideways.
+        overflowX: "hidden",
         overscrollBehavior: "contain",
         display: "flex",
         flexDirection: "column",

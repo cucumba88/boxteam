@@ -16,6 +16,9 @@
 // characters). It fails when that text spans more than one line, or when
 // a longer text block is squeezed into a column narrower than 90px and
 // runs over 3 lines. Elements marked data-wrap-ok are skipped.
+//
+// It also fails a screen whose main vertical scroller can be dragged
+// sideways: something inside is wider than the phone.
 
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -120,7 +123,7 @@ const downloads = [
   { id: 1, ftp_path: media[0].ftp_path, filename: media[0].filename, local_path: "/descargas/" + media[0].filename, media_title: media[0].tmdb_title, status: "downloading", bytes_total: 58_400_000_000, bytes_done: 21_000_000_000, added_at_ms: now - 600_000, started_at_ms: now - 500_000 },
   { id: 2, ftp_path: media[4].ftp_path, filename: media[4].filename, local_path: "/descargas/x.mkv", media_title: media[4].tmdb_title, status: "queued", bytes_total: 9e9, bytes_done: 0, added_at_ms: now - 300_000 },
   { id: 3, ftp_path: media[13].ftp_path, filename: media[13].filename, local_path: "/descargas/y.mkv", media_title: "La Serie de Prueba Extraordinaria S01E02", status: "error", error: "Conexión FTP cerrada por el servidor remoto durante la transferencia (421 Too many connections from this IP address)", bytes_total: 2.4e9, bytes_done: 1.1e9, added_at_ms: now - 3_600_000 },
-  { id: 4, ftp_path: media[2].ftp_path, filename: media[2].filename, local_path: "/descargas/z.mkv", media_title: media[2].tmdb_title, status: "done", bytes_total: 9e9, bytes_done: 9e9, added_at_ms: now - 7_200_000, completed_at_ms: now - 6_000_000 },
+  { id: 4, ftp_path: media[2].ftp_path, filename: media[2].filename, local_path: "/descargas/Peliculas/" + media[2].filename, media_title: media[2].tmdb_title, status: "done", bytes_total: 9e9, bytes_done: 9e9, added_at_ms: now - 7_200_000, completed_at_ms: now - 6_000_000 },
 ];
 const watchlist = [
   { id: 1, user_id: 1, tmdb_id: 940001, tmdb_type: "tv", title: "Una Serie Seguida con un Nombre Realmente Largo para Probar", poster: "/poster40.jpg", overview: "Sinopsis de prueba.", status: "Returning Series", release_date: "2021-01-01", year: 2021, latest_season: 3, next_episode_date: "2026-12-20", scope: "latest", auto_download: 1, profile_id: 1, added_at: "2026-11-01", library_count: 3, library_status: "available" },
@@ -212,11 +215,24 @@ function findWrapped() {
     seen.add(key);
     out.push({ text: own.slice(0, 60), tag: el.tagName.toLowerCase(), reason });
   }
+  for (const el of document.querySelectorAll("body *")) {
+    const cs = getComputedStyle(el);
+    if (!["auto", "scroll"].includes(cs.overflowY) || el.clientWidth < innerWidth * 0.8 || el.clientHeight < 200) continue;
+    // Measured with the sideways clip off, so a clipped overflow shows too.
+    const before = el.style.overflowX;
+    el.style.overflowX = "auto";
+    const extra = el.scrollWidth - el.clientWidth;
+    el.style.overflowX = before;
+    if (extra <= 1) continue;
+    const limit = el.getBoundingClientRect().left + el.clientWidth - el.scrollLeft + 1;
+    const widest = [...el.querySelectorAll("*")].filter((c) => c.getBoundingClientRect().right > limit).pop();
+    out.push({ text: (widest?.textContent ?? "").trim().slice(0, 60), tag: (widest ?? el).tagName.toLowerCase(), reason: `screen scrolls sideways by ${extra}px` });
+  }
   return out;
 }
 
 // ── Run ─────────────────────────────────────────────────────────────────
-const browser = await browserType.launch();
+const browser = await browserType.launch({ executablePath: process.env.BOXTEAM_E2E_BROWSER || undefined });
 const context = await browser.newContext({
   viewport: { width, height },
   deviceScaleFactor: 2,
