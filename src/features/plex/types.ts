@@ -12,6 +12,18 @@ export interface PlexStatus {
   /** FTP account the automatic mode asks through; null = the first one. */
   account_id: number | null;
   quality: PeticionQuality;
+  /** Automatic mode also downloads, with this quality profile. */
+  auto_download?: boolean;
+  profile_id?: number | null;
+}
+
+export interface PlexOptions {
+  mode: PlexMode;
+  accountId: number | null;
+  quality: PeticionQuality;
+  /** Left out: as it was. */
+  autoDownload?: boolean;
+  profileId?: number;
 }
 
 export interface PlexLogin {

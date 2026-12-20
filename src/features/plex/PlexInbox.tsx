@@ -66,6 +66,9 @@ export default function PlexInbox({
   const follow = (t: PlexTitle) =>
     run(t.id, async () => {
       if (t.tmdb_id == null) return;
+      // Left for the person because it couldn't be done by itself: following
+      // it here still downloads what they asked to download.
+      const download = status?.mode === "auto" && status.auto_download === true && !t.first;
       if (!t.followed) {
         await watchlist.add({
           tmdb_id: t.tmdb_id,
@@ -73,8 +76,9 @@ export default function PlexInbox({
           title: t.title,
           poster: t.poster ?? undefined,
           year: t.year ?? undefined,
-          scope: "all",
-          auto_download: false,
+          scope: download && t.media_type === "tv" ? "latest" : "all",
+          auto_download: download,
+          ...(download && status?.profile_id != null ? { profile_id: status.profile_id } : {}),
         });
       }
       await answer(t.id);

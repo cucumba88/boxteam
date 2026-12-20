@@ -1,14 +1,15 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 import { ExternalLink, LogOut } from "lucide-react";
 import { openExternal } from "../../components/ApiKeysGuideLink";
+import Toggle from "../../components/Toggle";
 import Button from "../../components/ui/Button";
 import { formSelectStandard } from "../../lib/formStyles";
 import { isTauri } from "../../lib/transport";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { useFtpAccounts } from "../accounts/accountsStore";
-import type { PeticionQuality } from "../peticiones/types";
+import AutodlProfileField from "../peticiones/AutodlProfileField";
 import { usePeticionesLinks } from "../peticiones/usePeticionesAccount";
-import type { PlexMode } from "./types";
+import type { PlexMode, PlexOptions } from "./types";
 import { usePlexAccount } from "./usePlex";
 import "./plex.css";
 
@@ -36,6 +37,9 @@ export default function PlexAccount({ language }: { language: AppLanguage }) {
   const { connected } = usePeticionesLinks();
   const ftps = useFtpAccounts().filter((a) => connected.includes(a.id));
   const status = plex.status;
+  // What was just chosen, until it is saved. On without a profile waits for
+  // the first one to be created.
+  const [chosen, setChosen] = useState<{ on: boolean; profile: number | null } | null>(null);
 
   const connect = async () => {
     // The browser only lets a tab open during the click, before the address is known.
@@ -100,8 +104,15 @@ export default function PlexAccount({ language }: { language: AppLanguage }) {
     );
   }
 
-  const save = (change: { mode?: PlexMode; accountId?: number; quality?: PeticionQuality }) =>
-    void plex.setOptions(change.mode ?? status.mode, change.accountId ?? status.account_id, change.quality ?? status.quality);
+  const save = (change: Partial<PlexOptions>) =>
+    plex.setOptions({ mode: status.mode, accountId: status.account_id, quality: status.quality, ...change });
+
+  const download = chosen ?? { on: status.auto_download ?? false, profile: status.profile_id ?? null };
+  const setDownload = async (on: boolean, profile: number | null) => {
+    setChosen({ on, profile });
+    if (on && profile == null) return;
+    if (!(await save({ autoDownload: on, profileId: profile ?? undefined }))) setChosen(null);
+  };
 
   return (
     <div className="plex-account">
@@ -131,7 +142,7 @@ export default function PlexAccount({ language }: { language: AppLanguage }) {
                 aria-checked={status.mode === m.id}
                 disabled={plex.busy}
                 className="plex-mode"
-                onClick={() => save({ mode: m.id })}
+                onClick={() => void save({ mode: m.id })}
               >
                 <strong>{name}</strong>
                 <span className="plex-sub">{text}</span>
@@ -159,7 +170,7 @@ export default function PlexAccount({ language }: { language: AppLanguage }) {
                   id={`${id}-ftp`}
                   style={formSelectStandard}
                   value={ftps.some((a) => a.id === status.account_id) ? String(status.account_id) : String(ftps[0].id)}
-                  onChange={(e) => save({ accountId: Number(e.target.value) })}
+                  onChange={(e) => void save({ accountId: Number(e.target.value) })}
                 >
                   {ftps.map((a) => (
                     <option key={a.id} value={a.id}>
@@ -177,7 +188,7 @@ export default function PlexAccount({ language }: { language: AppLanguage }) {
                 id={`${id}-quality`}
                 style={formSelectStandard}
                 value={status.quality}
-                onChange={(e) => save({ quality: e.target.value === "uhd" ? "uhd" : "hd" })}
+                onChange={(e) => void save({ quality: e.target.value === "uhd" ? "uhd" : "hd" })}
               >
                 <option value="hd">HD (1080p)</option>
                 <option value="uhd">UHD (2160p)</option>
@@ -185,6 +196,35 @@ export default function PlexAccount({ language }: { language: AppLanguage }) {
             </div>
           </div>
         ))}
+
+      {status.mode === "auto" && (
+        <div className="plex-download">
+          <div className="plex-switch">
+            <div style={{ minWidth: 0 }}>
+              <div className="plex-text">
+                <strong>{es ? "Descargar automáticamente" : "Download automatically"}</strong>
+              </div>
+              <div className="plex-sub">
+                {es
+                  ? "Lo que añadas a partir de ahora se descarga al momento si está en BoxTeam, o cuando lo suban si se ha pedido. De una serie que ya está, solo la última temporada."
+                  : "What you add from now on downloads right away if BoxTeam has it, or once it's uploaded if it was requested. Of a series that's already there, only the latest season."}
+              </div>
+            </div>
+            <Toggle
+              label={es ? "Descargar automáticamente" : "Download automatically"}
+              checked={download.on}
+              onChange={(on) => void setDownload(on, download.profile)}
+            />
+          </div>
+          {download.on && (
+            <AutodlProfileField
+              language={language}
+              value={download.profile}
+              onChange={(profile) => void setDownload(true, profile)}
+            />
+          )}
+        </div>
+      )}
 
       <span className="plex-sub">
         {es

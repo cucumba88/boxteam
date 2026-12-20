@@ -23,6 +23,8 @@ export interface NoticeData {
   count?: number;
   /** Plex: the library has it. */
   has?: boolean;
+  /** Plex: it also downloads by itself. */
+  download?: boolean;
   /** Plex: not identified for certain. */
   unknown?: boolean;
 }
@@ -84,11 +86,11 @@ export function noticeText(n: Notice, language: AppLanguage): { what: string; de
             : es ? "No está en BoxTeam" : "Not in BoxTeam",
       };
     case "plex_followed":
-      return { what: es ? "De tu lista de Plex: en seguimiento" : "From your Plex watchlist: now followed", detail: null };
+      return { what: es ? "De tu lista de Plex: en seguimiento" : "From your Plex watchlist: now followed", detail: d.download ? (es ? "Se descarga automáticamente." : "It downloads by itself.") : null };
     case "plex_asked":
-      return { what: es ? "De tu lista de Plex: petición enviada" : "From your Plex watchlist: requested", detail: null };
+      return { what: es ? "De tu lista de Plex: petición enviada" : "From your Plex watchlist: requested", detail: d.download ? (es ? "Se descargará cuando la suban." : "It will download once it's uploaded.") : null };
     case "plex_voted":
-      return { what: es ? "De tu lista de Plex: voto añadido" : "From your Plex watchlist: voted", detail: null };
+      return { what: es ? "De tu lista de Plex: voto añadido" : "From your Plex watchlist: voted", detail: d.download ? (es ? "Se descargará cuando la suban." : "It will download once it's uploaded.") : null };
     case "plex_waiting":
       return {
         what: es ? "De tu lista de Plex: esperando hueco" : "From your Plex watchlist: waiting",

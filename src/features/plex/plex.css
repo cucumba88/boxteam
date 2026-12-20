@@ -67,6 +67,21 @@
   background: color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 
+.plex-download {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.plex-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .plex-inbox {
   display: grid;
   gap: 12px;
