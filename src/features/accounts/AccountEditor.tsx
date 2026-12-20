@@ -130,12 +130,18 @@ export default function AccountEditor({
   const ready = form.name.trim() !== "" && form.host.trim() !== "" && form.user.trim() !== "";
 
   useEffect(() => {
+    // Capture phase: Escape closes this, not Settings or the dialog below.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) onClose();
+      if (e.key !== "Escape") return;
+      // The Telegram guide opens on top and closes first.
+      const top = [...document.querySelectorAll('[aria-modal="true"]')].pop();
+      if (top?.getAttribute("aria-labelledby") !== titleId) return;
+      e.stopPropagation();
+      if (!busy) onClose();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [busy, onClose, titleId]);
 
   const types = readFolderTypes(form.folder_types);
   const folders = dirs ?? Object.keys(types);
@@ -296,7 +302,7 @@ export default function AccountEditor({
           <EditorBlock
             icon={Folders}
             title={t(language, "accounts.blockFolders")}
-            summary={foldersSummary(language, Object.keys(types).length)}
+            summary={foldersSummary(language, folders.filter((dir) => types[dir]).length)}
             defaultOpen={isNew}
           >
             <div style={{ display: "grid", gap: 8 }}>

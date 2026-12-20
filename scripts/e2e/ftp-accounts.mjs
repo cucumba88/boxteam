@@ -245,7 +245,10 @@ await check("settings: the main account is edited in the same place as the rest"
   await dialog.getByText("Se crea y se borra una carpeta temporal", { exact: false }).waitFor();
   assert.equal(probed.at(-1), "1");
   await shot("12-permisos");
-  await block("Permisos").click();
+  // Escape closes the editor, not Settings below it.
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Editar Principal" }).click();
   await block("Conexión").click();
   assert.equal(await dialog.getByLabel("Host").inputValue(), "ftp1.example.invalid");
   await shot("12-conexion");
@@ -263,6 +266,9 @@ await check("settings: the main account is edited in the same place as the rest"
 await check("settings: removing an account asks first and drops its titles", async () => {
   await page.getByRole("button", { name: "Quitar Amigo" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancelar" }).click();
+  await page.getByRole("button", { name: "Quitar Amigo" }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("alertdialog").waitFor({ state: "detached" });
   assert.equal(accounts.length, 3);
   for (const name of ["Amigo", "Casa"]) {
     await page.getByRole("button", { name: `Quitar ${name}` }).click();

@@ -172,11 +172,14 @@ export default function TelegramGuideDialog({
   useEffect(() => {
     if (!open) return;
     closeRef.current?.focus();
+    // Capture phase: Escape closes this, not Settings or the dialog below.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      onClose();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open, onClose]);
 
   if (!open) return null;

@@ -227,9 +227,10 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   return (
     <div
       data-peticiones-pane
+      // Same reserved scrollbar space as the library: same card size in both.
+      className="media-grid-scroller"
       style={{
         height: "100%",
-        overflowY: "auto",
         overscrollBehavior: "contain",
         display: "flex",
         flexDirection: "column",
