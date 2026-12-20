@@ -29,6 +29,9 @@ Desde la **v0.21.0** la app se **actualiza sola** (instalador de Windows, macOS 
 - **Descargas** con cola persistente, reanudación, reintentos, hasta 5 a la vez y carpetas de destino ordenadas (A‑Z y reglas por género).
 - **Seguimiento** de títulos con auto-descarga según perfiles de calidad.
 - **Subidas** al FTP con análisis del archivo (ffprobe) y nombre bien formado, si tu usuario FTP puede escribir.
+- **Varias cuentas FTP** en la misma biblioteca, con un filtro para ver todas o solo una.
+- **Peticiones** en cada cuenta FTP que tenga un servidor de peticiones: pide, vota y sigue lo que falta.
+- **Campana de avisos**, **estadísticas** y, si quieres, tu **lista de Plex** conectada.
 - **Avisos de Telegram**: anuncio de cada subida en un canal o grupo, y avisos personales de contenido nuevo y descargas terminadas.
 - **Interfaz web** con usuarios y roles (administrador, editor, usuario), invitaciones y código por email opcional.
 - Comprobación de presencia en **Emby** y **Plex**.
