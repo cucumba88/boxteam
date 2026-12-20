@@ -78,6 +78,7 @@ import {
 const Settings = lazy(() => import("./Settings"));
 const WebUsers = lazy(() => import("./WebUsers"));
 const DiscoverTab = lazy(() => import("../features/discover/DiscoverTab"));
+const StatsTab = lazy(() => import("../features/stats/StatsTab"));
 import ActivityLog from "../components/ActivityLog";
 import DetailPage from "../components/DetailPage";
 import TVShowPage from "../components/TVShowPage";
@@ -1527,6 +1528,7 @@ export default function Library({
     activeTab !== "uploads" &&
     activeTab !== "watchlist" &&
     activeTab !== "peticiones" &&
+    activeTab !== "stats" &&
     activeTab !== "discover";
   const alphaIndex = useMemo(
     () => (showAlphaRail ? buildAlphaIndex(filtered, language) : null),
@@ -1660,6 +1662,7 @@ export default function Library({
     watchlist: t(language, "nav.watchlist"),
     uploads: t(language, "nav.uploads" as never),
     peticiones: t(language, "nav.peticiones"),
+    stats: t(language, "nav.stats"),
     discover: t(language, "nav.discover"),
   };
 
@@ -1811,6 +1814,7 @@ export default function Library({
       activeTab === "downloads" ||
       activeTab === "watchlist" ||
       activeTab === "peticiones" ||
+      activeTab === "stats" ||
       activeTab === "discover"
     )
       return;
@@ -1843,6 +1847,7 @@ export default function Library({
       activeTab === "downloads" ||
       activeTab === "watchlist" ||
       activeTab === "peticiones" ||
+      activeTab === "stats" ||
       activeTab === "discover" ||
       badgePayload.length === 0
     )
@@ -1997,7 +2002,7 @@ export default function Library({
           actions: "Actions",
         };
   const sidebarSections: SidebarSection<TabId>[] = useMemo(() => {
-    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "discover", "watchlist", "peticiones"];
+    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "discover", "watchlist", "peticiones", "stats"];
     const transferIds: TabId[] = ["downloads", "uploads"];
     const toItem = (tab: (typeof TABS)[number]) => ({
       id: tab.id,
@@ -2010,6 +2015,7 @@ export default function Library({
       showZero:
         libraryIds.includes(tab.id) &&
         tab.id !== "discover" &&
+        tab.id !== "stats" &&
         (tab.id === "peticiones"
           ? peticionesOpen !== null
           : !(tab.id === "watchlist" ? watchlist.loading : initialLoading)),
@@ -3204,6 +3210,7 @@ export default function Library({
                       {activeTab !== "downloads" &&
                         activeTab !== "uploads" &&
                         activeTab !== "peticiones" &&
+                        activeTab !== "stats" &&
                         activeTab !== "discover" && (
                         <span
                           style={{
@@ -3332,6 +3339,7 @@ export default function Library({
                 activeTab !== "downloads" &&
                 activeTab !== "watchlist" &&
                 activeTab !== "peticiones" &&
+                activeTab !== "stats" &&
                 activeTab !== "discover" && (
                   <button
                     onClick={() => setFilterDrawerOpen(true)}
@@ -3531,6 +3539,7 @@ export default function Library({
               ) : activeTab === "downloads" ||
                 activeTab === "uploads" ||
                 activeTab === "peticiones" ||
+                activeTab === "stats" ||
                 activeTab === "discover" ? null : selecting ? (
                 <>
                   {!isMobile && (
@@ -3674,6 +3683,7 @@ export default function Library({
           activeTab !== "uploads" &&
           activeTab !== "watchlist" &&
           activeTab !== "peticiones" &&
+          activeTab !== "stats" &&
           activeTab !== "discover" && (
             <div
               style={{
@@ -3709,6 +3719,7 @@ export default function Library({
           activeTab !== "uploads" &&
           activeTab !== "watchlist" &&
           activeTab !== "peticiones" &&
+          activeTab !== "stats" &&
           activeTab !== "discover" && (
             <div style={{ padding: "8px 0.875rem 0", flexShrink: 0 }}>
               <AccountFilter
@@ -3729,6 +3740,7 @@ export default function Library({
           activeTab !== "uploads" &&
           activeTab !== "watchlist" &&
           activeTab !== "peticiones" &&
+          activeTab !== "stats" &&
           activeTab !== "discover" && (
             <div
               style={{
@@ -3907,6 +3919,18 @@ export default function Library({
                   setShowSettings(true);
                 }}
               />
+            ) : activeTab === "stats" ? (
+              <Suspense fallback={null}>
+                <StatsTab
+                  language={language}
+                  links={peticiones.links}
+                  accounts={peticiones.connected}
+                  onOpenSettings={() => {
+                    setSettingsFocus("peticiones");
+                    setShowSettings(true);
+                  }}
+                />
+              </Suspense>
             ) : activeTab === "downloads" ? (
               <DownloadsTab
                 language={language}

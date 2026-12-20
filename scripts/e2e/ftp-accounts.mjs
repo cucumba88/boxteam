@@ -69,7 +69,7 @@ const full = (id, name, color, more) => ({
   id, name, color, host: `ftp${id}.example.invalid`, port: 21, user: "usuario", pass: "••••••••", root: "/",
   tls: true, tls_accept_invalid_certs: false, folder_types: "{}", count_peticiones: id === 1,
   notify_telegram: id === 1, allow_uploads: true, is_default: id === 1,
-  last_indexed_at: "2026-01-05T10:00:00Z", last_error: null, ...more,
+  last_indexed_at: "2026-01-05T10:00:00Z", last_error: null, peticiones_url: "", telegram_chat_id: "", telegram_bot_token: "", ...more,
 });
 let accounts = [full(1, "Principal", "violet"), full(2, "Casa", "teal")];
 const saved = [];
@@ -78,6 +78,8 @@ const probed = [];
 const settingsSaved = [];
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
+  "/api/notices": { unread: 0, notices: [], off: [] },
+  "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
   "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
   "/api/settings/has-config": true,
   "/api/settings": { ftp_host: "ftp1.example.invalid", ftp_root: "/", tmdb_api_key: "x", default_language: "es", folder_types: "{}" },
@@ -279,7 +281,7 @@ await check("desktop: uploads go to the picked account; read-only ones aren't of
     const name = "Faro Norte (2026) 1080p WEB-DL.mkv";
     const cfg = { ftp_host: "ftp.example.invalid", ftp_root: "/", tmdb_api_key: "x", default_language: "es", folder_types: "{}" };
     const answers = {
-      has_config: true, get_config: cfg, get_all_media: [], get_watchlist: [], get_downloads: [], get_quality_profiles: [],
+      list_peticiones_accounts: [], get_plex_account: { connected: false }, list_plex_titles: [], get_notices: { unread: 0, notices: [], off: [] }, has_config: true, get_config: cfg, get_all_media: [], get_watchlist: [], get_downloads: [], get_quality_profiles: [],
       get_uploads: { paused: false, queue_mode: false, items: [] }, list_ftp_accounts: list,
       "plugin:app|version": "0.0.0-e2e", "plugin:dialog|open": [`/Users/e2e/${name}`], check_ffprobe: "/x",
       analyze_local_file: { resolution: "1080p", codec: "AVC", audio_tracks: [], languages: [], hdr: null, size_bytes: 1, subtitle_tracks: [] },

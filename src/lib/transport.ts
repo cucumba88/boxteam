@@ -256,6 +256,9 @@ export const WEB_ROUTES: Record<
   set_plex_options: (a) => ["PUT", "/plex", { mode: a.mode, account_id: a.accountId ?? null, quality: a.quality }],
   list_plex_titles: ["GET", "/plex/titles"],
   answer_plex_title: (a) => ["POST", "/plex/titles/answer", { id: a.id ?? null }],
+  get_download_stats: ["GET", "/stats/downloads"],
+  get_group_stats: (a) => ["GET", `/stats/group${onFtp(a)}`],
+  set_stats_named: (a) => ["PUT", `/stats/named${onFtp(a)}`, { named: a.named }],
   plex_missing_season: (a) => ["GET", `/plex/missing-season/${a.tmdbId}`],
   list_peticion_autodl: ["GET", "/peticiones/autodl"],
   set_peticion_autodl: (a) => [

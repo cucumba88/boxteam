@@ -65,7 +65,7 @@ await new Promise((r) => server.listen(port, r));
 const DAY = 86400;
 const t0 = Math.floor(Date.now() / 1000);
 const req = (id, media_type, title, year, season, status, by, daysAgo, votes, voted, extra = {}) => ({
-  id, media_type, tmdb_id: 1000 + id, season, title, year, poster_path: `/p${id}.jpg`, status,
+  id, account_id: 1, media_type, tmdb_id: 1000 + id, season, title, year, poster_path: `/p${id}.jpg`, status,
   reject_reason: null, created_by: by, created_at: t0 - daysAgo * DAY, updated_at: t0, votes, voted_by_me: voted,
   admin_note: null, admin_note_at: null, uploaded_at: null, ...extra,
 });
@@ -74,7 +74,7 @@ let requests = [
   req(2, "tv", "Juego de tronos", 2011, 4, "accepted", "javi", 30, 2, false),
   req(3, "movie", "Oppenheimer", 2023, null, "rejected", "marta", 2, 1, false, { reject_reason: "Ya está en la biblioteca" }),
 ];
-let autodl = before ? [] : [{ peticion_id: 2, profile_id: 1 }];
+let autodl = before ? [] : [{ account_id: 1, peticion_id: 2, profile_id: 1 }];
 const puts = [];
 const noProfiles = args["no-profiles"] === true;
 let profiles = noProfiles
@@ -86,12 +86,15 @@ let profiles = noProfiles
 const created = [];
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
+  "/api/notices": { unread: 0, notices: [], off: [] },
+  "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
   "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
   "/api/settings/has-config": true,
   "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es", peticiones_url: "https://peticiones.example.invalid" },
   "/api/indexing/status": { running: false },
   "/api/uploads": { paused: false, queue_mode: false, items: [] },
   "/api/peticiones/account": { server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: "user" },
+  "/api/peticiones/accounts": [{ account_id: 1, server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: "user" }],
 };
 
 const browser = await chromium.launch(process.env.PW_CHROME ? { executablePath: process.env.PW_CHROME } : {});
@@ -129,7 +132,7 @@ await page.route(/\/api\//, (route) => {
     const b = r.postDataJSON();
     puts.push({ id, ...b });
     autodl = autodl.filter((x) => x.peticion_id !== id);
-    if (b.enabled) autodl.push({ peticion_id: id, profile_id: b.profile_id ?? 1 });
+    if (b.enabled) autodl.push({ account_id: 1, peticion_id: id, profile_id: b.profile_id ?? 1 });
     return json({ ok: true });
   }
   if (path === "/api/quality-profiles" && r.method() === "GET") return json(profiles);

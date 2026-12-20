@@ -21,6 +21,8 @@ const DESKTOP_ONLY = new Set([
   "open_download_folder",
   // the browser frames YouTube directly; only the app needs the local page
   "get_trailer_player_url",
+  // the browser downloads the image of the year by itself
+  "save_stats_image",
 ]);
 
 type AxumRoute = { method: string; pattern: RegExp; path: string };

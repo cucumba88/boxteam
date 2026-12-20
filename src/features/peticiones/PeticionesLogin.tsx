@@ -116,9 +116,15 @@ export default function PeticionesLogin({
               <>
                 <StatusBadge>{es ? "Sin vincular" : "Not linked"}</StatusBadge>
                 <div style={{ flex: 1 }} />
-                <Button size="sm" icon={Send} onClick={() => openTelegramLink(accountId)}>
-                  {es ? "Vincular" : "Link"}
-                </Button>
+                {isStaffRole(profile.role) ? (
+                  <span style={{ fontSize: 13, color: "var(--color-text-muted)" }}>
+                    {es ? "Vincúlalo en el panel, en «Mi cuenta»." : "Link it in the dashboard, under “Mi cuenta”."}
+                  </span>
+                ) : (
+                  <Button size="sm" icon={Send} onClick={() => openTelegramLink(accountId)}>
+                    {es ? "Vincular" : "Link"}
+                  </Button>
+                )}
               </>
             )}
           </div>

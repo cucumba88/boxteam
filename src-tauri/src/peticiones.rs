@@ -151,6 +151,66 @@ pub struct AskResult {
     pub request: Peticion,
 }
 
+/// Statistics as the request server gives them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemberStats {
+    /// Whether the caller appears with their name; `None` until they answer.
+    pub named: Option<bool>,
+    pub mine: Vec<MyMonth>,
+    pub group: GroupStats,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MyMonth {
+    pub month: String,
+    pub requested: i64,
+    pub votes: i64,
+    pub uploaded: i64,
+    /// Seconds from asking to having it, added up over `uploaded`.
+    pub waited: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupStats {
+    pub months: Vec<GroupMonth>,
+    pub avg_wait: Option<i64>,
+    pub movies: i64,
+    pub tv: i64,
+    pub hd: i64,
+    pub uhd: i64,
+    pub most_voted: Vec<StatsTitle>,
+    pub longest_waiting: Vec<StatsTitle>,
+    /// Only who agreed to appear.
+    pub members: Vec<StatsMember>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupMonth {
+    pub month: String,
+    pub requested: i64,
+    pub uploaded: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatsTitle {
+    pub id: i64,
+    pub media_type: String,
+    pub season: Option<i64>,
+    pub title: String,
+    pub year: Option<i64>,
+    pub poster_path: Option<String>,
+    pub votes: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StatsMember {
+    pub username: String,
+    pub requested: i64,
+    pub uploaded: i64,
+    pub votes: i64,
+}
+
 /// Errors, sorted by who has to act on them. The web handlers turn them into
 /// HTTP statuses; never 401, which the web frontend reads as "your BoxTeam
 /// session ended".
@@ -285,6 +345,9 @@ struct Health {
     /// Servers before Telegram sign-in don't send it.
     #[serde(default)]
     telegram_login: bool,
+    /// Servers before the statistics don't send it.
+    #[serde(default)]
+    stats: bool,
 }
 
 /// Settings' "Probar" button: is there a request server at that URL?
@@ -642,6 +705,22 @@ pub async fn ask(
 pub async fn notices(db: &Db, who: Who, after: Option<i64>) -> Result<crate::notices::RemoteNotices, PetError> {
     let path = after.map_or("/api/notices".to_string(), |id| format!("/api/notices?after={id}"));
     required(with_session(db, who, Method::GET, &path, None).await?)
+}
+
+/// The caller's own figures and the group's. `None`: that server is older and
+/// has none to give.
+pub async fn stats(db: &Db, who: Who) -> Result<Option<MemberStats>, PetError> {
+    match with_session(db, who, Method::GET, "/api/stats", None).await {
+        Err(PetError::Invalid(_)) if !health(&server_url(db, who)?).await?.stats => Ok(None),
+        other => required(other?).map(Some),
+    }
+}
+
+/// Appear with one's name in the group's statistics, or only in the totals.
+pub async fn set_stats_named(db: &Db, who: Who, named: bool) -> Result<(), PetError> {
+    let body = serde_json::json!({ "named": named });
+    with_session::<serde_json::Value>(db, who, Method::PUT, "/api/stats/named", Some(body)).await?;
+    Ok(())
 }
 
 fn check_ask(media_type: &str, tmdb_id: i64, season: Option<i64>) -> Result<(), PetError> {
@@ -1046,6 +1125,29 @@ mod tests {
         assert_eq!(start_telegram(&db, ME).await.unwrap_err(), PetError::Invalid(NO_TELEGRAM_LOGIN.into()));
         db.upsert_peticiones_account(0, MAIN_ACCOUNT, &url, "laura", "user", "t").expect("account");
         assert!(profile(&db, ME).await.expect("profile").telegram_linked.is_none());
+    }
+
+    #[tokio::test]
+    async fn statistics_need_a_server_that_has_them() {
+        let health = |stats: bool| get(move || async move { Json(json!({ "service": "boxteam-peticiones", "stats": stats })) });
+        let old = serve(Router::new().route("/api/health", health(false))).await;
+        let db = db_with(&old);
+        assert!(matches!(stats(&db, ME).await, Err(PetError::NotConnected(_))));
+        db.upsert_peticiones_account(0, MAIN_ACCOUNT, &old, "laura", "user", "t").expect("account");
+        assert!(stats(&db, ME).await.expect("old server").is_none());
+
+        let new = serve(Router::new().route("/api/health", health(true)).route(
+            "/api/stats",
+            get(|| async {
+                Json(json!({ "named": null, "mine": [], "group": { "months": [], "avg_wait": null, "movies": 1, "tv": 0,
+                    "hd": 0, "uhd": 0, "most_voted": [], "longest_waiting": [], "members": [] } }))
+            }),
+        ))
+        .await;
+        let db = db_with(&new);
+        db.upsert_peticiones_account(0, MAIN_ACCOUNT, &new, "laura", "user", "t").expect("account");
+        let s = stats(&db, ME).await.expect("stats").expect("some");
+        assert_eq!((s.named, s.group.movies), (None, 1));
     }
 
     #[tokio::test]

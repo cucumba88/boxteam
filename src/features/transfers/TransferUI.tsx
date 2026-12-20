@@ -182,7 +182,7 @@ export function TransferFilterChips<T extends string>({
 export interface StatDef {
   icon: LucideIcon;
   label: string;
-  value: number;
+  value: number | string;
   tone: BadgeTone;
 }
 
@@ -233,7 +233,7 @@ export function TransferStats({ stats }: { stats: StatDef[] }) {
                   fontSize: 20,
                   fontWeight: 800,
                   lineHeight: 1.1,
-                  color: value > 0 ? "var(--color-text)" : "var(--color-text-muted)",
+                  color: value !== 0 && value !== "0" ? "var(--color-text)" : "var(--color-text-muted)",
                   fontVariantNumeric: "tabular-nums",
                 }}
               >

@@ -23,6 +23,14 @@ fn trusted_proxies() -> HashSet<IpAddr> {
         .collect()
 }
 
+/// Addresses of inner hops, which are never the client's.
+fn is_internal(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+    }
+}
+
 /// Returns the originating client IP, trusting `X-Forwarded-For` /
 /// `X-Real-IP` only when the immediate peer is a configured trusted proxy.
 pub fn client_ip(headers: &HeaderMap, peer: IpAddr) -> IpAddr {
@@ -31,14 +39,20 @@ pub fn client_ip(headers: &HeaderMap, peer: IpAddr) -> IpAddr {
         return peer;
     }
 
-    // X-Forwarded-For: "<client>, <proxy1>, <proxy2>" — leftmost is the
-    // originating client (assuming each hop in the chain is trusted).
-    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        if let Some(first) = xff.split(',').next() {
-            if let Ok(ip) = first.trim().parse::<IpAddr>() {
-                return ip;
-            }
-        }
+    // Each proxy adds the address it sees at the end, after whatever the
+    // client sent: only the last one from outside can be believed. Taking the
+    // first let anyone dodge the login lockout with a made-up address.
+    let forwarded: Vec<IpAddr> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .filter_map(|v| v.trim().parse().ok())
+        .filter(|ip| !trusted.contains(ip))
+        .collect();
+    // All of them internal: the client is in the same network as the proxy.
+    if let Some(ip) = forwarded.iter().rev().find(|ip| !is_internal(**ip)).or(forwarded.last()) {
+        return *ip;
     }
 
     if let Some(real) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
@@ -75,8 +89,10 @@ mod tests {
     #[test]
     fn trusted_proxy_forwards_the_client_ip() {
         let proxy: IpAddr = "127.0.0.1".parse().expect("ip");
-        let h = headers(&[("x-forwarded-for", "198.51.100.7, 10.0.0.1")]);
+        let h = headers(&[("x-forwarded-for", "1.2.3.4, 198.51.100.7, 10.0.0.1")]);
         assert_eq!(client_ip(&h, proxy), "198.51.100.7".parse::<IpAddr>().expect("ip"));
+        let h = headers(&[("x-forwarded-for", "192.168.1.20")]);
+        assert_eq!(client_ip(&h, proxy), "192.168.1.20".parse::<IpAddr>().expect("ip"));
         let h = headers(&[("x-real-ip", " 198.51.100.8 ")]);
         assert_eq!(client_ip(&h, proxy), "198.51.100.8".parse::<IpAddr>().expect("ip"));
         let v6: IpAddr = "::1".parse().expect("ip");
