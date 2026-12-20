@@ -2,6 +2,7 @@ import Toggle from "../../components/Toggle";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { isStaffRole } from "../peticiones/types";
 import { usePeticionesLinks } from "../peticiones/usePeticionesAccount";
+import { usePlexStatus } from "../plex/usePlex";
 import type { NoticeTopic } from "./types";
 import { useNoticeTopics } from "./useNotices";
 
@@ -10,6 +11,7 @@ interface Row {
   es: [string, string];
   en: [string, string];
   staffOnly?: boolean;
+  plexOnly?: boolean;
 }
 
 const ROWS: Row[] = [
@@ -39,6 +41,12 @@ const ROWS: Row[] = [
     es: ["Descargas fallidas", "Cuando una descarga se queda a medias y no puede seguir sola."],
     en: ["Failed downloads", "When a download stops halfway and can't go on by itself."],
   },
+  {
+    topic: "plex",
+    es: ["Tu lista de Plex", "Títulos nuevos en tu lista y lo que hacemos con ellos en automático."],
+    en: ["Your Plex watchlist", "New titles in your list and what the automatic mode does with them."],
+    plexOnly: true,
+  },
 ];
 
 /** Settings → Avisos → Avisos en la app: each type on or off, saved at once. */
@@ -47,7 +55,8 @@ export default function NoticeSettings({ language }: { language: AppLanguage }) 
   const { off, error, setTopic } = useNoticeTopics();
   const { links } = usePeticionesLinks();
   const staff = links.some((l) => l.connected && isStaffRole(l.role));
-  const rows = ROWS.filter((r) => !r.staffOnly || staff);
+  const plex = usePlexStatus();
+  const rows = ROWS.filter((r) => (!r.staffOnly || staff) && (!r.plexOnly || plex?.connected));
 
   return (
     <div style={{ display: "grid", gap: 16 }}>

@@ -223,6 +223,12 @@ fn build_router(state: AppState) -> Router {
         .route("/notices",                              get(handlers::list_notices_handler))
         .route("/notices/read",                         post(handlers::read_notices_handler))
         .route("/notices/topics",                       put(handlers::set_notice_topic_handler))
+        .route("/plex",                                 get(handlers::plex_account_handler).put(handlers::set_plex_options_handler).delete(handlers::disconnect_plex_handler))
+        .route("/plex/login",                           post(handlers::start_plex_login_handler))
+        .route("/plex/login/poll",                      post(handlers::poll_plex_login_handler))
+        .route("/plex/titles",                          get(handlers::list_plex_titles_handler))
+        .route("/plex/titles/answer",                   post(handlers::answer_plex_title_handler))
+        .route("/plex/missing-season/{tmdb_id}",        get(handlers::plex_missing_season_handler))
         .route("/ws",                                   get(handlers::ws_handler))
         .layer(auth_mw)
         .with_state(api_state);

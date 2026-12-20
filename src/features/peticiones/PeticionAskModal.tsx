@@ -60,6 +60,10 @@ interface PeticionAskModalProps {
   /** Opens straight on this title (Descubrir): no search step, and going
    *  back closes the modal. */
   initial?: TmdbSearchResult;
+  /** Season chosen on opening; the last one without it. */
+  initialSeason?: number;
+  /** Opens with this search already done. */
+  initialSearch?: { query: string; mediaType: "movie" | "tv" };
 }
 
 /** Search TMDB, pick a title (and a season for series), ask for it. When
@@ -73,10 +77,12 @@ export default function PeticionAskModal({
   onDone,
   onClose,
   initial,
+  initialSeason,
+  initialSearch,
 }: PeticionAskModalProps) {
   const es = language === "es";
   const isMobile = useIsMobile();
-  const [mediaType, setMediaType] = useState<"movie" | "tv">(initial?.media_type ?? "movie");
+  const [mediaType, setMediaType] = useState<"movie" | "tv">(initial?.media_type ?? initialSearch?.mediaType ?? "movie");
   const [ftp, setFtpState] = useState(() => initialFtp(accounts));
   const ftpAccounts = useFtpAccounts();
   const setFtp = (id: number) => {
@@ -87,7 +93,7 @@ export default function PeticionAskModal({
       /* storage off */
     }
   };
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialSearch?.query ?? "");
   const [results, setResults] = useState<TmdbSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [autodl, setAutodlState] = useState(savedAutodlDefault);
@@ -162,8 +168,8 @@ export default function PeticionAskModal({
       try {
         const list = await seasons(r.id);
         setSeasonList(list);
-        const last = list[list.length - 1];
-        setSeason(last ? last.season_number : 1);
+        const start = list.find((s) => s.season_number === initialSeason) ?? list[list.length - 1];
+        setSeason(start ? start.season_number : 1);
       } catch (e) {
         setError(errorMessage(e));
         setSeasonList([]);
@@ -173,6 +179,7 @@ export default function PeticionAskModal({
 
   useEffect(() => {
     if (initial) void pick(initial);
+    else if (initialSearch) void runSearch();
     // Only the title the modal opened with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

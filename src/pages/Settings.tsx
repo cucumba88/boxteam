@@ -13,6 +13,7 @@ import {
   HardDrive,
   Languages,
   ListOrdered,
+  ListPlus,
   MonitorPlay,
   Palette,
   Server,
@@ -73,6 +74,7 @@ import { TelegramBotGuide } from "../features/uploads/TelegramBotGuide";
 import TelegramSetupWizard from "../features/notifications/TelegramSetupWizard";
 import WebBackupControls from "../features/backups/WebBackupControls";
 import NoticeSettings from "../features/notices/NoticeSettings";
+import PlexAccount from "../features/plex/PlexAccount";
 import MyFtpAccounts from "../features/peticiones/MyFtpAccounts";
 import {
   SETTINGS_GROUPS,
@@ -979,7 +981,7 @@ export default function Settings({
   /** FTP write probe passed: shows the Telegram bot setup guide. */
   canUpload?: boolean;
   /** Section to open and scroll to on mount. */
-  focusSection?: "telegram" | "peticiones" | "notices" | null;
+  focusSection?: "telegram" | "peticiones" | "notices" | "plex" | null;
   /** Library wiped from the danger zone: clear the grid and re-index. */
   onLibraryReset?: () => void;
 }) {
@@ -1019,7 +1021,7 @@ export default function Settings({
     () =>
       (focusSection === "telegram" || focusSection === "notices"
         ? "notifications"
-        : focusSection === "peticiones"
+        : focusSection === "peticiones" || focusSection === "plex"
           ? "connection"
           : readStoredGroup()) ?? "general",
   );
@@ -2800,6 +2802,21 @@ export default function Settings({
               </SectionCard>
             )}
             {/* ─── end Folder Routing ───────────────────────────────────── */}
+
+            <SectionCard
+              group="connection"
+              anchor="plex"
+              keywords="plex lista watchlist seguimiento peticiones automatico preguntar"
+              icon={ListPlus}
+              title={language === "es" ? "Tu lista de Plex" : "Your Plex watchlist"}
+              description={
+                language === "es"
+                  ? "Lo que guardas para ver en Plex, síguelo o pídelo aquí. Es opcional y solo para ti."
+                  : "Follow or request here what you save to watch in Plex. Optional, and only for you."
+              }
+            >
+              <PlexAccount language={language} />
+            </SectionCard>
 
             <SectionCard
               group="connection"

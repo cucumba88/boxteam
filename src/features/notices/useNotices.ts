@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pushToast } from "../../components/Toaster";
-import { call, connectWs, isTauri } from "../../lib/transport";
+import { onBackendChange } from "../../lib/backendEvents";
+import { call } from "../../lib/transport";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { arrivedSince, noticeText, noticeTitle, type Notice, type NoticeList, type NoticeTopic } from "./types";
 
@@ -9,23 +10,6 @@ const EMPTY: NoticeList = { unread: 0, notices: [], off: [] };
 const POLL_MS = 60_000;
 /** More than this at once arrive as a single message. */
 const MAX_TOASTS = 2;
-
-/** Runs `reload` when the backend says the list changed. */
-function onNoticesChanged(reload: () => void): () => void {
-  if (!isTauri()) return connectWs((event) => event === "notices:changed" && reload(), reload);
-  let stop: (() => void) | null = null;
-  let stopped = false;
-  void import("@tauri-apps/api/event")
-    .then(({ listen }) => listen("notices:changed", reload))
-    .then((unlisten) => {
-      if (stopped) unlisten();
-      else stop = unlisten;
-    });
-  return () => {
-    stopped = true;
-    stop?.();
-  };
-}
 
 export interface UseNoticesReturn extends NoticeList {
   /** Without `id`, all of them. */
@@ -89,7 +73,7 @@ export function useNotices(language: AppLanguage, onOpen: (n: Notice) => void): 
       lastId.current = Math.max(lastId.current ?? 0, ...next.notices.map((n) => n.id));
     };
     void reload();
-    const stop = onNoticesChanged(() => void reload());
+    const stop = onBackendChange("notices:changed", () => void reload());
     const onVisible = () => document.visibilityState === "visible" && void reload();
     const timer = window.setInterval(onVisible, POLL_MS);
     document.addEventListener("visibilitychange", onVisible);

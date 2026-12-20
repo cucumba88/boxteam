@@ -368,7 +368,7 @@ pub struct TrailerQuery {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct ReadNoticesRequest {
+pub struct OptionalIdRequest {
     #[serde(default)]
     pub id: Option<i64>,
 }
@@ -377,4 +377,12 @@ pub struct ReadNoticesRequest {
 pub struct NoticeTopicRequest {
     pub topic: String,
     pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlexOptionsRequest {
+    pub mode: String,
+    #[serde(default)]
+    pub account_id: Option<i64>,
+    pub quality: String,
 }

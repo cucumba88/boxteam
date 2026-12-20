@@ -38,6 +38,15 @@ describe("notices", () => {
     expect(noticeTarget(notice("download_failed", { account_id: 1, ftp_path: "/a" }))).toEqual({ to: "downloads" });
   });
 
+  it("of the Plex list go to what they ask or did", () => {
+    const asked = notice("plex_asked", { account_id: 1, request_id: 4, season: 2 });
+    expect(noticeTarget(asked)).toEqual({ to: "request", key: "1:4" });
+    expect(noticeTitle(asked, "es")).toBe("The Bear · T2");
+    expect(noticeTarget(notice("plex_followed", { tmdb_id: 5, media_type: "tv" }))).toEqual({ to: "title", tmdbId: 5, mediaType: "tv" });
+    expect(noticeTarget(notice("plex_new", { tmdb_id: 5, media_type: "tv" }))).toEqual({ to: "plex" });
+    expect(noticeTarget(notice("plex_ended"))).toEqual({ to: "plex_settings" });
+  });
+
   it("only count as just arrived when unread and newer", () => {
     const list = [notice("a", {}, { id: 9 }), notice("a", {}, { id: 8, read: true }), notice("a", {}, { id: 7 }), notice("a", {}, { id: 3 })];
     expect(arrivedSince(list, 3).map((n) => n.id)).toEqual([7, 9]);

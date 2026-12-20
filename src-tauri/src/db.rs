@@ -281,7 +281,7 @@ const PETICIONES_TABLES_SQL: &str = "
 /// Tables holding web access, parents first. Kept from the running database
 /// when a backup is restored from the web interface. Static names: they are
 /// interpolated into SQL, so never build this from input.
-const WEB_ACCESS_TABLES: [&str; 10] = [
+const WEB_ACCESS_TABLES: [&str; 12] = [
     "web_users",
     "web_sessions",
     "web_otp_challenges",
@@ -292,15 +292,18 @@ const WEB_ACCESS_TABLES: [&str; 10] = [
     "notices",
     "notice_off",
     "notice_cursors",
+    "plex_accounts",
+    "plex_titles",
 ];
 
 /// Live login material stripped from a downloaded backup.
-const WEB_LOGIN_TABLES: [&str; 5] = [
+const WEB_LOGIN_TABLES: [&str; 6] = [
     "web_sessions",
     "web_otp_challenges",
     "web_invites",
     "telegram_verify_tokens",
     "peticiones_accounts",
+    "plex_accounts",
 ];
 
 /// Rows copied out of one table, with their column names.
@@ -1225,6 +1228,7 @@ impl Db {
 
         conn.execute_batch(PETICIONES_TABLES_SQL)?;
         conn.execute_batch(crate::notices::TABLES_SQL)?;
+        conn.execute_batch(crate::plex::TABLES_SQL)?;
         Self::migrate_peticiones_to_accounts(conn)?;
 
         // One-time backfill: seed grab-history from already-completed downloads
@@ -2417,7 +2421,7 @@ impl Db {
         conn.execute("DELETE FROM web_users WHERE id=?1", params![id])
             .map_err(|e| e.to_string())?;
         // No FK (user 0 is the desktop): drop what is theirs by hand.
-        for table in ["peticiones_accounts", "notices", "notice_off", "notice_cursors"] {
+        for table in ["peticiones_accounts", "notices", "notice_off", "notice_cursors", "plex_accounts", "plex_titles"] {
             conn.execute(&format!("DELETE FROM {table} WHERE user_id=?1"), params![id])
                 .map_err(|e| e.to_string())?;
         }
@@ -3110,6 +3114,8 @@ impl Db {
             "notice_cursors",
             "followed_titles",
             "followed_seen",
+            "plex_accounts",
+            "plex_titles",
         ] {
             tx.execute(&format!("DELETE FROM {table}"), [])
                 .map_err(|e| format!("factory reset: {table}: {e}"))?;
