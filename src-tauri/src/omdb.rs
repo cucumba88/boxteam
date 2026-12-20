@@ -108,11 +108,15 @@ async fn fetch_json_with_retry<T: DeserializeOwned>(url: &str, context: &str) ->
                         }
                     }
                     Err(err) => {
+                // The URL carries the API key: keep it out of the logs.
+                let err = err.without_url();
                         last_error = format!("OMDb {context} body read error: {err}");
                     }
                 }
             }
             Err(err) => {
+                // The URL carries the API key: keep it out of the logs.
+                let err = err.without_url();
                 last_error = format!("OMDb {context} request error: {err}");
             }
         }
@@ -278,6 +282,14 @@ pub async fn validate_api_key(api_key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn request_errors_do_not_print_the_api_key() {
+        let url = "http://127.0.0.1:1/?apikey=SECRET&i=tt0111161";
+        let err = fetch_json_with_retry::<serde_json::Value>(url, "test").await.unwrap_err();
+        assert!(err.contains("request error"), "{err}");
+        assert!(!err.contains("SECRET"), "{err}");
+    }
 
     #[test]
     fn account_errors_are_not_treated_as_missing_ratings() {

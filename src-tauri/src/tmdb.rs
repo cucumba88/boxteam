@@ -338,11 +338,15 @@ pub(crate) async fn fetch_json_with_retry<T: DeserializeOwned>(url: &str, contex
                         }
                     }
                     Err(err) => {
+                // The URL carries the API key: keep it out of the logs.
+                let err = err.without_url();
                         last_error = format!("TMDB {context} body read error: {err}");
                     }
                 }
             }
             Err(err) => {
+                // The URL carries the API key: keep it out of the logs.
+                let err = err.without_url();
                 last_error = format!("TMDB {context} request error: {err}");
             }
         }
