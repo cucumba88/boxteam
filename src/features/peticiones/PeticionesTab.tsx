@@ -21,6 +21,7 @@ import {
 import PeticionAskModal from "./PeticionAskModal";
 import { usePeticiones } from "./usePeticiones";
 import { useFtpAccounts } from "../accounts/accountsStore";
+import { quietLink } from "./PeticionesLogin";
 import { openTelegramLink } from "./telegramPrompt";
 import { useTelegramLogin } from "./useTelegramLogin";
 import { usePeticionesLinks } from "./usePeticionesAccount";
@@ -166,9 +167,14 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
           }
           action={
             telegram && offer != null ? (
-              <Button variant="primary" icon={Send} onClick={() => openTelegramLink(offer)}>
-                {es ? "Conectar Telegram" : "Connect Telegram"}
-              </Button>
+              <div style={{ display: "grid", gap: 10, justifyItems: "center", fontSize: 12, color: "var(--color-text-muted)" }}>
+                <Button variant="primary" icon={Send} onClick={() => openTelegramLink(offer)}>
+                  {es ? "Conectar Telegram" : "Connect Telegram"}
+                </Button>
+                <button type="button" style={quietLink} onClick={onOpenSettings}>
+                  {es ? "Ya tengo usuario y contraseña" : "I already have a username and password"}
+                </button>
+              </div>
             ) : (
               <Button variant="primary" icon={SettingsIcon} onClick={onOpenSettings}>
                 {es ? "Ir a Ajustes" : "Open Settings"}

@@ -57,7 +57,7 @@ export default function PeticionesLogin({
   const connected = Boolean(account.status?.connected);
   const profile = usePeticionesProfiles(useMemo(() => (connected ? [accountId] : []), [connected, accountId])).get(accountId) ?? null;
   const telegram = useTelegramLogin(serverUrl && !connected ? accountId : null, serverUrl);
-  /** "Entrar con contraseña": the form instead of the Telegram button. */
+  /** Accounts from before Telegram sign-in, and staff: the form instead of the button. */
   const [byHand, setByHand] = useState(false);
 
   const status = account.status;
@@ -128,18 +128,16 @@ export default function PeticionesLogin({
         <span style={sub}>{es ? "Comprobando el servidor…" : "Checking the server…"}</span>
       ) : telegram && !byHand ? (
         <div style={{ display: "grid", gap: 10 }}>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <div>
             <Button variant="primary" icon={Send} onClick={() => openTelegramLink(accountId)}>
               {es ? "Conectar Telegram" : "Connect Telegram"}
             </Button>
-            <Button variant="ghost" icon={LogIn} onClick={() => setByHand(true)}>
-              {es ? "Entrar con contraseña" : "Use a password"}
-            </Button>
           </div>
           <span style={sub}>
-            {es
-              ? "Lo confirmas una vez en Telegram y listo. La contraseña es para el owner, los admins y quien ya tenga una."
-              : "Confirm once in Telegram and that's it. The password is for the owner, admins and anyone who already has one."}
+            {es ? "Lo confirmas una vez en Telegram y listo. " : "Confirm once in Telegram and that's it. "}
+            <button type="button" style={quietLink} onClick={() => setByHand(true)}>
+              {es ? "Ya tengo usuario y contraseña" : "I already have a username and password"}
+            </button>
           </span>
         </div>
       ) : (
@@ -205,6 +203,18 @@ export default function PeticionesLogin({
     </div>
   );
 }
+
+/** For the way in that few need: there, without competing with the button. */
+export const quietLink: React.CSSProperties = {
+  padding: "4px 0",
+  border: 0,
+  background: "none",
+  font: "inherit",
+  color: "inherit",
+  textDecoration: "underline",
+  textUnderlineOffset: 3,
+  cursor: "pointer",
+};
 
 const field: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 6 };
 
