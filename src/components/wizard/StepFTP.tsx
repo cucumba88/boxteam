@@ -1,12 +1,11 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import AppIcon from "../AppIcon";
-import FtpProtocolFields from "../FtpProtocolFields";
+import FtpTlsFields from "../FtpTlsFields";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { t } from "../../utils/i18n";
 import WizardAccounts from "../../features/accounts/WizardAccounts";
 import type { FtpAccount } from "../../features/accounts/types";
-import { moveServer, type FtpServer } from "../../features/accounts/protocol";
-import { serverForm, testServer, toFtpFields } from "./ftpForm";
 import type { WizardConfig } from "./types";
 import {
   WizardFooter,
@@ -19,6 +18,17 @@ import {
   wizardSectionCard,
   wizardSubtext,
 } from "./wizardUi";
+
+type FtpFields = Pick<
+  WizardConfig,
+  | "ftp_host"
+  | "ftp_port"
+  | "ftp_user"
+  | "ftp_pass"
+  | "ftp_root"
+  | "ftp_tls"
+  | "ftp_tls_accept_invalid_certs"
+>;
 
 const responsivePairGrid: React.CSSProperties = {
   display: "grid",
@@ -44,7 +54,15 @@ export default function StepFTP({
   onBack: () => void;
   transitioning?: boolean;
 }) {
-  const [form, setForm] = useState(() => serverForm(defaults));
+  const [form, setForm] = useState<FtpFields>({
+    ftp_host: defaults.ftp_host,
+    ftp_port: defaults.ftp_port,
+    ftp_user: defaults.ftp_user,
+    ftp_pass: defaults.ftp_pass,
+    ftp_root: defaults.ftp_root,
+    ftp_tls: defaults.ftp_tls,
+    ftp_tls_accept_invalid_certs: defaults.ftp_tls_accept_invalid_certs,
+  });
   const [status, setStatus] = useState<
     "idle" | "testing" | "ok" | "error" | "stale"
   >(defaults.ftp_host ? "ok" : "idle");
@@ -53,13 +71,13 @@ export default function StepFTP({
   // Any edit after a test invalidates it: the user must re-test before
   // moving on, otherwise "Conectado" would vouch for credentials that were
   // never checked.
-  const update = (patch: Partial<FtpServer>) => {
+  const update = (patch: Partial<FtpFields>) => {
     setForm((f) => ({ ...f, ...patch }));
     setStatus((s) => (s === "ok" || s === "error" ? "stale" : s));
   };
 
   const set =
-    (key: "user" | "pass" | "root") =>
+    (key: "ftp_host" | "ftp_user" | "ftp_pass" | "ftp_root") =>
     (e: React.ChangeEvent<HTMLInputElement>) =>
       update({ [key]: e.target.value });
 
@@ -67,7 +85,14 @@ export default function StepFTP({
     setStatus("testing");
     setErrorMsg("");
     try {
-      setForm(await testServer(form));
+      await invoke("test_ftp_connection", {
+        host: form.ftp_host.trim(),
+        port: form.ftp_port,
+        user: form.ftp_user,
+        pass: form.ftp_pass,
+        tls: form.ftp_tls,
+        tlsAcceptInvalidCerts: form.ftp_tls_accept_invalid_certs,
+      });
       setStatus("ok");
     } catch (e: unknown) {
       setErrorMsg(String(e));
@@ -75,13 +100,13 @@ export default function StepFTP({
     }
   };
 
-  const canTest = form.host.trim() !== "" && form.user.trim() !== "";
+  const canTest = form.ftp_host.trim() !== "" && form.ftp_user.trim() !== "";
 
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (status === "ok") onNext(toFtpFields(form));
+        if (status === "ok") onNext({ ...form, ftp_host: form.ftp_host.trim() });
         else if (canTest && status !== "testing") void test();
       }}
       style={{ display: "grid", gap: 16 }}
@@ -101,8 +126,8 @@ export default function StepFTP({
               <input
                 id="wiz-ftp-host"
                 style={wizardInput}
-                value={form.host}
-                onChange={(e) => update(moveServer({ host: e.target.value }))}
+                value={form.ftp_host}
+                onChange={set("ftp_host")}
                 placeholder="192.168.1.100"
                 autoFocus
                 autoComplete="off"
@@ -120,8 +145,8 @@ export default function StepFTP({
                 type="number"
                 min={1}
                 max={65535}
-                value={form.port}
-                onChange={(e) => update(moveServer({ port: Number(e.target.value) || 21 }))}
+                value={form.ftp_port}
+                onChange={(e) => update({ ftp_port: Number(e.target.value) || 21 })}
               />
             </div>
           </div>
@@ -134,8 +159,8 @@ export default function StepFTP({
               <input
                 id="wiz-ftp-user"
                 style={wizardInput}
-                value={form.user}
-                onChange={set("user")}
+                value={form.ftp_user}
+                onChange={set("ftp_user")}
                 autoComplete="username"
                 spellCheck={false}
                 required
@@ -149,8 +174,8 @@ export default function StepFTP({
                 id="wiz-ftp-pass"
                 style={wizardInput}
                 type="password"
-                value={form.pass}
-                onChange={set("pass")}
+                value={form.ftp_pass}
+                onChange={set("ftp_pass")}
                 autoComplete="current-password"
               />
             </div>
@@ -163,15 +188,22 @@ export default function StepFTP({
             <input
               id="wiz-ftp-root"
               style={wizardInput}
-              value={form.root}
-              onChange={set("root")}
+              value={form.ftp_root}
+              onChange={set("ftp_root")}
               placeholder="/"
               spellCheck={false}
             />
             <span style={wizardSubtext}>{t(language, "wizard.rootPathHelp")}</span>
           </div>
 
-          <FtpProtocolFields language={language} value={form} onChange={update} />
+          <FtpTlsFields
+            language={language}
+            value={{
+              ftp_tls: form.ftp_tls,
+              ftp_tls_accept_invalid_certs: form.ftp_tls_accept_invalid_certs,
+            }}
+            onChange={(next) => update(next)}
+          />
 
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <button
@@ -226,7 +258,7 @@ export default function StepFTP({
 
       <WizardAccounts
         language={language}
-        main={{ host: form.host, port: form.port, user: form.user, root: form.root }}
+        main={{ host: form.ftp_host, port: form.ftp_port, user: form.ftp_user, root: form.ftp_root }}
         mainReady={status === "ok"}
         accounts={extraAccounts}
         onChange={onExtraAccounts}

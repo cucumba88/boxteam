@@ -3,9 +3,7 @@ import { apiBase, getToken } from "../lib/transport";
 import AppIcon from "../components/AppIcon";
 import ApiKeysGuideLink from "../components/ApiKeysGuideLink";
 import { friendlyFtpError } from "../components/wizard/wizardUi";
-import FtpProtocolFields from "../components/FtpProtocolFields";
-import { serverForm, testServer, toFtpFields, type FtpFields } from "../components/wizard/ftpForm";
-import { moveServer, type FtpServer } from "../features/accounts/protocol";
+import FtpTlsFields from "../components/FtpTlsFields";
 import WizardAccounts from "../features/accounts/WizardAccounts";
 import { saveDraftAccounts } from "../features/accounts/draftAccounts";
 import type { FtpAccount } from "../features/accounts/types";
@@ -15,6 +13,16 @@ interface WebSetupWizardProps {
   onComplete: () => void;
   /** Admins also get the optional Peticiones step and more FTP accounts. */
   isAdmin?: boolean;
+}
+
+interface FtpFields {
+  ftp_host: string;
+  ftp_port: number;
+  ftp_user: string;
+  ftp_pass: string;
+  ftp_root: string;
+  ftp_tls: boolean;
+  ftp_tls_accept_invalid_certs: boolean;
 }
 
 const shellCard: React.CSSProperties = {
@@ -117,27 +125,42 @@ function StepFTP({
   isAdmin: boolean;
   onNext: (f: FtpFields) => void;
 }) {
-  const [form, setForm] = useState(() => serverForm(defaults));
+  const [form, setForm] = useState(defaults);
   const [testing, setTesting] = useState(false);
   const [testStatus, setTestStatus] = useState<"idle" | "ok" | "error">("idle");
   const [testError, setTestError] = useState("");
 
-  // Editing after a test invalidates it.
-  const update = (patch: Partial<FtpServer>) => {
-    setForm((f) => ({ ...f, ...patch }));
-    setTestStatus("idle");
-  };
   const set =
-    (key: "user" | "pass" | "root") =>
-    (e: React.ChangeEvent<HTMLInputElement>) =>
-      update({ [key]: e.target.value });
+    (key: keyof FtpFields) =>
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      setForm((f) => ({
+        ...f,
+        [key]: key === "ftp_port" ? Number(e.target.value) : e.target.value,
+      }));
+      // Editing after a test invalidates it.
+      setTestStatus("idle");
+    };
 
   const testConnection = async () => {
     setTesting(true);
     setTestStatus("idle");
     setTestError("");
     try {
-      setForm(await testServer(form));
+      const res = await authedFetch("/ftp/test", {
+        method: "POST",
+        body: JSON.stringify({
+          host: form.ftp_host,
+          port: form.ftp_port,
+          user: form.ftp_user,
+          pass: form.ftp_pass,
+          tls: form.ftp_tls,
+          tls_accept_invalid_certs: form.ftp_tls_accept_invalid_certs,
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error ?? `Error ${res.status}`);
+      }
       setTestStatus("ok");
     } catch (err: unknown) {
       setTestStatus("error");
@@ -151,8 +174,8 @@ function StepFTP({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (testStatus === "ok") onNext(toFtpFields(form));
-        else if (!testing && form.host) void testConnection();
+        if (testStatus === "ok") onNext(form);
+        else if (!testing && form.ftp_host) void testConnection();
       }}
       style={{ display: "grid", gap: 20 }}
     >
@@ -170,38 +193,45 @@ function StepFTP({
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 140px", gap: 12 }}>
             <div>
               <label style={labelStyle}>Host</label>
-              <input style={inputStyle} value={form.host} onChange={(e) => update(moveServer({ host: e.target.value }))} placeholder="192.168.1.100" required />
+              <input style={inputStyle} value={form.ftp_host} onChange={set("ftp_host")} placeholder="192.168.1.100" required />
             </div>
             <div>
               <label style={labelStyle}>Puerto</label>
-              <input style={inputStyle} type="number" value={form.port} onChange={(e) => update(moveServer({ port: Number(e.target.value) }))} min={1} max={65535} required />
+              <input style={inputStyle} type="number" value={form.ftp_port} onChange={set("ftp_port")} min={1} max={65535} required />
             </div>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
             <div>
               <label style={labelStyle}>Usuario</label>
-              <input style={inputStyle} value={form.user} onChange={set("user")} autoComplete="username" />
+              <input style={inputStyle} value={form.ftp_user} onChange={set("ftp_user")} autoComplete="username" />
             </div>
             <div>
               <label style={labelStyle}>Contraseña</label>
-              <input style={inputStyle} type="password" value={form.pass} onChange={set("pass")} autoComplete="current-password" />
+              <input style={inputStyle} type="password" value={form.ftp_pass} onChange={set("ftp_pass")} autoComplete="current-password" />
             </div>
           </div>
 
           <div>
             <label style={labelStyle}>Ruta raíz</label>
-            <input style={inputStyle} value={form.root} onChange={set("root")} placeholder="/" required />
+            <input style={inputStyle} value={form.ftp_root} onChange={set("ftp_root")} placeholder="/" required />
           </div>
 
-          <FtpProtocolFields language="es" value={form} onChange={update} />
+          <FtpTlsFields
+            language="es"
+            value={{ ftp_tls: form.ftp_tls, ftp_tls_accept_invalid_certs: form.ftp_tls_accept_invalid_certs }}
+            onChange={(next) => {
+              setTestStatus("idle");
+              setForm((f) => ({ ...f, ...next }));
+            }}
+          />
 
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <button
               type="button"
               onClick={testConnection}
-              disabled={testing || !form.host}
-              style={primaryBtn(testing || !form.host)}
+              disabled={testing || !form.ftp_host}
+              style={primaryBtn(testing || !form.ftp_host)}
             >
               {testing ? (
                 <AppIcon name="refresh-cw" size={14} strokeWidth={2} />
@@ -234,7 +264,7 @@ function StepFTP({
       {isAdmin && (
         <WizardAccounts
           language="es"
-          main={{ host: form.host, port: form.port, user: form.user, root: form.root }}
+          main={{ host: form.ftp_host, port: form.ftp_port, user: form.ftp_user, root: form.ftp_root }}
           mainReady={testStatus === "ok"}
           accounts={extraAccounts}
           onChange={onExtraAccounts}
@@ -357,8 +387,6 @@ export default function WebSetupWizard({ onComplete, isAdmin = false }: WebSetup
     ftp_root: "/",
     ftp_tls: false,
     ftp_tls_accept_invalid_certs: false,
-    ftp_sftp: false,
-    ftp_sftp_host_key: "",
   });
   const [extraAccounts, setExtraAccounts] = useState<FtpAccount[]>([]);
   const [saving, setSaving] = useState(false);

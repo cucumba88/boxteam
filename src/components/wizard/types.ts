@@ -7,8 +7,6 @@ export interface WizardConfig {
   ftp_root: string;
   ftp_tls: boolean;
   ftp_tls_accept_invalid_certs: boolean;
-  ftp_sftp: boolean;
-  ftp_sftp_host_key: string;
   tmdb_api_key: string;
   default_language: "es" | "en";
   download_folder: string;

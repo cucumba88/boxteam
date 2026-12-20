@@ -23,11 +23,6 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 suppaftp = { version = "13", features = ["tokio-rustls-ring"] }
-# SFTP accounts (sftp.rs). No RSA: the `rsa` crate has an open timing advisory
-# (RUSTSEC-2023-0071), and current servers offer ed25519 or ecdsa too.
-russh = { version = "0.66", default-features = false, features = ["ring", "key-ecdsa", "kex-ecdh", "cipher-aes-gcm", "cipher-aes-ctr"] }
-# raw-string: one file name that is not UTF-8 must not break a whole listing.
-russh-sftp = { version = "4", features = ["raw-string"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1"

@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { FolderSearch, Save } from "lucide-react";
 import FtpPermissionsPanel from "../../components/FtpPermissionsPanel";
-import FtpProtocolFields from "../../components/FtpProtocolFields";
+import FtpTlsFields from "../../components/FtpTlsFields";
 import Toggle from "../../components/Toggle";
 import { friendlyFtpError } from "../../components/wizard/wizardUi";
 import Button from "../../components/ui/Button";
@@ -12,9 +12,8 @@ import type { FolderTypeValue } from "../../utils/folderTypes";
 import { t } from "../../utils/i18n";
 import TelegramSetupWizard from "../notifications/TelegramSetupWizard";
 import { readFolderTypes, withInferredTypes } from "./folderTypes";
-import { moveServer } from "./protocol";
 import { ACCOUNT_COLORS, MAIN_ACCOUNT, type AccountColor, type FtpAccount } from "./types";
-import { FtpConnectError, openAccount } from "./useAccountsAdmin";
+import { FtpConnectError, listRootFolders } from "./useAccountsAdmin";
 
 const label: React.CSSProperties = {
   fontSize: 12,
@@ -103,9 +102,9 @@ export default function AccountEditor({
     setBusy("dirs");
     setError("");
     try {
-      const { account: opened, dirs: found } = await openAccount(form);
+      const found = await listRootFolders(form);
       setDirs(found);
-      setForm({ ...opened, folder_types: withInferredTypes(opened.folder_types, found) });
+      setForm((f) => ({ ...f, folder_types: withInferredTypes(f.folder_types, found) }));
     } catch (e: unknown) {
       setError(errorText(language, e));
     } finally {
@@ -202,12 +201,12 @@ export default function AccountEditor({
 
           <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 96px", gap: 12 }}>
             <Field text={t(language, "settings.host")}>
-              {(id) => <input id={id} style={formInputStandard} value={form.host} onChange={(e) => patch(moveServer({ host: e.target.value }))} />}
+              {(id) => <input id={id} style={formInputStandard} value={form.host} onChange={(e) => patch({ host: e.target.value })} />}
             </Field>
             <Field text={t(language, "settings.port")}>
               {(id) => (
                 <input id={id} type="number" min={1} max={65535} style={formInputStandard} value={form.port || ""}
-                  onChange={(e) => patch(moveServer({ port: Math.min(65535, Math.max(0, Math.trunc(Number(e.target.value)) || 0)) }))} />
+                  onChange={(e) => patch({ port: Math.min(65535, Math.max(0, Math.trunc(Number(e.target.value)) || 0)) })} />
               )}
             </Field>
           </div>
@@ -222,7 +221,11 @@ export default function AccountEditor({
           <Field text={t(language, "settings.rootPath")}>
             {(id) => <input id={id} placeholder="/" style={formInputStandard} value={form.root} onChange={(e) => patch({ root: e.target.value })} />}
           </Field>
-          <FtpProtocolFields language={language} value={form} onChange={patch} />
+          <FtpTlsFields
+            language={language}
+            value={{ ftp_tls: form.tls, ftp_tls_accept_invalid_certs: form.tls_accept_invalid_certs }}
+            onChange={(v) => patch({ tls: v.ftp_tls, tls_accept_invalid_certs: v.ftp_tls_accept_invalid_certs })}
+          />
 
           <div style={{ display: "grid", gap: 8 }}>
             <span style={label}>{t(language, "settings.folderTypesTitle")}</span>

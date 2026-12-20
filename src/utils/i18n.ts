@@ -711,12 +711,8 @@ const messages = {
     en: "Wrong username or password.",
   },
   "wizard.ftpErrorTls": {
-    es: "Fallo al negociar FTPS. Prueba con el tipo de conexión automático.",
-    en: "FTPS negotiation failed. Try the automatic connection type.",
-  },
-  "wizard.ftpErrorSftp": {
-    es: "No se ha podido conectar por SFTP.",
-    en: "Could not connect over SFTP.",
+    es: "Fallo al negociar FTPS. Prueba a desactivar FTPS o a aceptar certificados no válidos.",
+    en: "FTPS negotiation failed. Try disabling FTPS or accepting invalid certificates.",
   },
   "wizard.ftpErrorDetail": { es: "Detalle técnico", en: "Technical detail" },
   "wizard.downloadFolderHelp": {
@@ -874,26 +870,14 @@ const messages = {
     en: "Configure FTP, metadata, downloads, media servers, and library behavior using the same panel style as the rest of the app.",
   },
   "settings.close": { es: "Cerrar ajustes", en: "Close settings" },
-  "ftp.protocol": { es: "Tipo de conexión", en: "Connection type" },
-  "ftp.protocol.auto": { es: "Automático (recomendado)", en: "Automatic (recommended)" },
-  "ftp.protocol.autoHint": {
-    es: "Al conectar se elige solo lo más seguro que admita tu servidor: FTPS o SFTP si se puede, y FTP normal si no.",
-    en: "When connecting, the safest option your server supports is picked: FTPS or SFTP if possible, otherwise plain FTP.",
+  "ftp.tls": { es: "Usar FTPS (TLS explícito)", en: "Use FTPS (explicit TLS)" },
+  "ftp.tlsHintOff": {
+    es: "Desactivado: usuario, contraseña y archivos viajan sin cifrar. Actívalo si tu servidor admite AUTH TLS.",
+    en: "Off: username, password and files travel unencrypted. Turn it on if your server supports AUTH TLS.",
   },
-  "ftp.protocol.ftps": { es: "FTPS (cifrado)", en: "FTPS (encrypted)" },
-  "ftp.protocol.ftpsHint": {
-    es: "Usuario, contraseña, listados y archivos van cifrados.",
-    en: "Username, password, listings and files are encrypted.",
-  },
-  "ftp.protocol.sftp": { es: "SFTP (cifrado, por SSH)", en: "SFTP (encrypted, over SSH)" },
-  "ftp.protocol.sftpHint": {
-    es: "Todo va cifrado. Suele usar el puerto 22.",
-    en: "Everything is encrypted. It usually uses port 22.",
-  },
-  "ftp.protocol.ftp": { es: "FTP normal (sin cifrar)", en: "Plain FTP (not encrypted)" },
-  "ftp.protocol.ftpHint": {
-    es: "Funciona igual, pero usuario, contraseña y archivos viajan sin cifrar.",
-    en: "It works the same, but username, password and files travel unencrypted.",
+  "ftp.tlsHintOn": {
+    es: "Usuario, contraseña, listados y transferencias van cifrados.",
+    en: "Username, password, listings and transfers are encrypted.",
   },
   "ftp.tlsInsecure": {
     es: "Aceptar certificados autofirmados",

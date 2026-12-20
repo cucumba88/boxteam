@@ -201,7 +201,7 @@ export function WizardFooter({
 export function friendlyFtpError(language: AppLanguage, raw: string): string {
   const s = raw.toLowerCase();
   if (s.includes("refused")) return t(language, "wizard.ftpErrorRefused");
-  if (s.includes("timed out") || s.includes("timeout") || s.includes("espera agotado"))
+  if (s.includes("timed out") || s.includes("timeout"))
     return t(language, "wizard.ftpErrorTimeout");
   if (
     s.includes("failed to lookup") ||
@@ -210,8 +210,7 @@ export function friendlyFtpError(language: AppLanguage, raw: string): string {
     s.includes("nodename nor servname")
   )
     return t(language, "wizard.ftpErrorHost");
-  if (s.includes("sftp")) return t(language, "wizard.ftpErrorSftp");
-  if (s.includes("530") || s.includes("login") || s.includes("password") || s.includes("credenciales"))
+  if (s.includes("530") || s.includes("login") || s.includes("password"))
     return t(language, "wizard.ftpErrorAuth");
   if (s.includes("tls") || s.includes("certificate") || s.includes("ssl"))
     return t(language, "wizard.ftpErrorTls");

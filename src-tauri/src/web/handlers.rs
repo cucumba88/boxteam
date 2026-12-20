@@ -1142,19 +1142,12 @@ pub async fn has_config_handler(State(state): State<AppState>) -> Json<Value> {
 /// ONLY for the stored host/port/user. Otherwise a client could point the
 /// probe at its own server and receive the real FTP password in PASS.
 fn ftp_probe_endpoint(state: &AppState, body: TestFtpRequest) -> ApiResult<crate::ftp::FtpEndpoint> {
-    let mut host_key = body.sftp_host_key;
     let pass = if body.pass == redact::REDACTED {
         // The stored password only ever goes to the server it belongs to.
         let stored = state.db.ftp_accounts().unwrap_or_default().into_iter()
             .find(|a| a.same_endpoint(&body.host, body.port, &body.user));
         match stored {
-            Some(a) => {
-                // Nor to an SFTP server with another identity.
-                if a.sftp {
-                    host_key = a.sftp_host_key;
-                }
-                a.pass
-            }
+            Some(a) => a.pass,
             None => return Err(ApiError::from("Vuelve a escribir la contraseña FTP para probar un servidor distinto".to_string())),
         }
     } else {
@@ -1167,8 +1160,6 @@ fn ftp_probe_endpoint(state: &AppState, body: TestFtpRequest) -> ApiResult<crate
         pass,
         tls: body.tls,
         tls_accept_invalid_certs: body.tls_accept_invalid_certs,
-        sftp: body.sftp,
-        host_key,
     })
 }
 
@@ -1192,18 +1183,6 @@ pub async fn ftp_root_dirs_handler(
     let ep = ftp_probe_endpoint(&state, body.ftp)?;
     let entries = crate::ftp::list_raw(&ep, &body.root).await.map_err(ApiError::from)?;
     Ok(Json(crate::commands::parse_dir_names(entries)))
-}
-
-/// Works out how to connect to a server (see `ftp::detect`). `sftp` in the
-/// request means "only SFTP". Admin-only, like saving the account.
-pub async fn detect_ftp_handler(
-    AdminUser(_admin): AdminUser,
-    State(state): State<AppState>,
-    Json(body): Json<crate::web::dto::FtpRootDirsRequest>,
-) -> ApiResult<Json<crate::ftp::Detected>> {
-    let only_sftp = body.ftp.sftp;
-    let ep = ftp_probe_endpoint(&state, body.ftp)?;
-    Ok(Json(crate::ftp::detect(&ep, &body.root, only_sftp).await.map_err(ApiError::from)?))
 }
 
 /// Swaps a redacted media-server secret for the stored one, but only when the

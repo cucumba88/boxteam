@@ -45,11 +45,6 @@ pub struct AppConfig {
     /// Accept self-signed / invalid certificates when `ftp_tls` is on.
     #[serde(default)]
     pub ftp_tls_accept_invalid_certs: bool,
-    /// SFTP instead of FTP, and the fingerprint of that server's host key.
-    #[serde(default)]
-    pub ftp_sftp: bool,
-    #[serde(default)]
-    pub ftp_sftp_host_key: String,
     pub tmdb_api_key: String,
     pub default_language: String,
     pub download_folder: String,
@@ -831,9 +826,6 @@ impl Db {
         for column in ["peticiones_url", "telegram_bot_token", "telegram_chat_id"] {
             conn.execute(&format!("ALTER TABLE ftp_accounts ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"), []).ok();
         }
-        // Accounts from before SFTP keep connecting the way they did.
-        conn.execute("ALTER TABLE ftp_accounts ADD COLUMN sftp INTEGER NOT NULL DEFAULT 0", []).ok();
-        conn.execute("ALTER TABLE ftp_accounts ADD COLUMN sftp_host_key TEXT NOT NULL DEFAULT ''", []).ok();
 
         if Self::has_single_account_media(conn)? {
             conn.execute_batch("ALTER TABLE media_items ADD COLUMN account_id INTEGER NOT NULL DEFAULT 1;").ok();
@@ -2117,7 +2109,7 @@ impl Db {
         // crawl that it is listing the wrong server.
         let ftp_keys = [
             "ftp_host", "ftp_port", "ftp_user", "ftp_pass", "ftp_root",
-            "ftp_tls", "ftp_tls_accept_invalid_certs", "ftp_sftp", "ftp_sftp_host_key",
+            "ftp_tls", "ftp_tls_accept_invalid_certs",
         ];
         let stored_ftp: Vec<Option<String>> = ftp_keys
             .iter()
@@ -2140,8 +2132,6 @@ impl Db {
             config.ftp_root.as_str(),
             if config.ftp_tls { "1" } else { "0" },
             if config.ftp_tls_accept_invalid_certs { "1" } else { "0" },
-            if config.ftp_sftp { "1" } else { "0" },
-            config.ftp_sftp_host_key.as_str(),
         ];
         let ftp_changed = stored_ftp
             .iter()
@@ -2197,8 +2187,6 @@ impl Db {
                 "ftp_tls_accept_invalid_certs",
                 if config.ftp_tls_accept_invalid_certs { "1" } else { "0" },
             ),
-            ("ftp_sftp", if config.ftp_sftp { "1" } else { "0" }),
-            ("ftp_sftp_host_key", config.ftp_sftp_host_key.as_str()),
         ];
         let port_str = config.ftp_port.to_string();
         for (k, v) in &pairs {
@@ -2711,8 +2699,6 @@ impl Db {
             ftp_tls_accept_invalid_certs: get("ftp_tls_accept_invalid_certs")
                 .map(|v| v == "1")
                 .unwrap_or(false),
-            ftp_sftp: get("ftp_sftp").map(|v| v == "1").unwrap_or(false),
-            ftp_sftp_host_key: get("ftp_sftp_host_key").unwrap_or_default(),
             tmdb_api_key: get("tmdb_api_key")?,
             default_language: get("default_language").unwrap_or_else(|_| "es".to_string()),
             download_folder: get("download_folder").unwrap_or_default(),
@@ -2782,8 +2768,6 @@ impl Db {
         config.ftp_root = a.root;
         config.ftp_tls = a.tls;
         config.ftp_tls_accept_invalid_certs = a.tls_accept_invalid_certs;
-        config.ftp_sftp = a.sftp;
-        config.ftp_sftp_host_key = a.sftp_host_key;
         config.folder_types = a.folder_types;
         Ok(config)
     }
@@ -2799,7 +2783,7 @@ impl Db {
                 "SELECT id, name, color, host, port, user, pass, root, tls, tls_accept_invalid_certs,
                         folder_types, count_peticiones, notify_telegram, allow_uploads,
                         last_indexed_at, last_error,
-                        peticiones_url, telegram_bot_token, telegram_chat_id, sftp, sftp_host_key
+                        peticiones_url, telegram_bot_token, telegram_chat_id
                  FROM ftp_accounts ORDER BY id",
             )
             .map_err(|e| e.to_string())?;
@@ -2827,8 +2811,6 @@ impl Db {
                     peticiones_url: r.get(16)?,
                     telegram_bot_token: r.get(17)?,
                     telegram_chat_id: r.get(18)?,
-                    sftp: r.get(19)?,
-                    sftp_host_key: r.get(20)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -2841,8 +2823,6 @@ impl Db {
             a.root = c.ftp_root;
             a.tls = c.ftp_tls;
             a.tls_accept_invalid_certs = c.ftp_tls_accept_invalid_certs;
-            a.sftp = c.ftp_sftp;
-            a.sftp_host_key = c.ftp_sftp_host_key;
             a.folder_types = c.folder_types;
             a.peticiones_url = crate::peticiones::normalize_url(&c.peticiones_url).unwrap_or_default();
             a.telegram_bot_token = c.telegram_bot_token;
@@ -2896,8 +2876,6 @@ impl Db {
             config.ftp_root = a.root.clone();
             config.ftp_tls = a.tls;
             config.ftp_tls_accept_invalid_certs = a.tls_accept_invalid_certs;
-            config.ftp_sftp = a.sftp;
-            config.ftp_sftp_host_key = a.sftp_host_key.clone();
             config.folder_types = a.folder_types.clone();
             self.save_config(&config)?;
         }
@@ -2922,11 +2900,10 @@ impl Db {
             tx.execute(
                 "UPDATE ftp_accounts SET host = ?2, port = ?3, user = ?4, pass = ?5, root = ?6,
                         tls = ?7, tls_accept_invalid_certs = ?8, folder_types = ?9, peticiones_url = ?10,
-                        telegram_bot_token = ?11, telegram_chat_id = ?12,
-                        sftp = ?13, sftp_host_key = ?14 WHERE id = ?1",
+                        telegram_bot_token = ?11, telegram_chat_id = ?12 WHERE id = ?1",
                 params![
                     id, a.host, a.port, a.user, a.pass, a.root, a.tls, a.tls_accept_invalid_certs, a.folder_types,
-                    a.peticiones_url, a.telegram_bot_token, a.telegram_chat_id, a.sftp, a.sftp_host_key
+                    a.peticiones_url, a.telegram_bot_token, a.telegram_chat_id
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -2951,8 +2928,6 @@ impl Db {
                 || p.root != a.root
                 || p.tls != a.tls
                 || p.tls_accept_invalid_certs != a.tls_accept_invalid_certs
-                || p.sftp != a.sftp
-                || p.sftp_host_key != a.sftp_host_key
         });
         if id != MAIN_ACCOUNT && connection_changed {
             crate::ftp::bump_ftp_config_generation(id);
@@ -6055,29 +6030,6 @@ mod tests {
         let before = crate::ftp::ConfigStamp::now(id);
         db.save_ftp_account(FtpAccount { id, pass: "new".into(), ..account("Amigo", "b.example.test") }).expect("save");
         assert!(!before.is_current());
-    }
-
-    #[test]
-    fn an_sftp_account_keeps_its_server_identity() {
-        let db = in_memory_db();
-        db.save_config(&config_with_port(21)).expect("config");
-        let sftp = |id: i64, key: &str| FtpAccount {
-            id, sftp: true, sftp_host_key: key.into(), tls: true, ..account("Amigo", "b.example.test")
-        };
-        let id = db.save_ftp_account(sftp(0, "SHA256:one")).expect("save");
-        let config = db.load_config_for(id).expect("config");
-        assert!(config.ftp_sftp && !config.ftp_tls);
-        assert_eq!(config.ftp_sftp_host_key, "SHA256:one");
-
-        // Another identity is another connection: what is open gets replaced.
-        let before = crate::ftp::ConfigStamp::now(id);
-        db.save_ftp_account(sftp(id, "SHA256:two")).expect("save");
-        assert!(!before.is_current());
-
-        // Back to FTP, the old identity is forgotten.
-        db.save_ftp_account(FtpAccount { sftp: false, ..sftp(id, "SHA256:two") }).expect("save");
-        let config = db.load_config_for(id).expect("config");
-        assert!(!config.ftp_sftp && config.ftp_tls && config.ftp_sftp_host_key.is_empty());
     }
 
     #[test]

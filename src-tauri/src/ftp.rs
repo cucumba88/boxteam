@@ -14,12 +14,12 @@ fn clean_ftp_error(e: impl std::fmt::Display) -> String {
 }
 
 /// Longest wait to open and log in to the FTP server.
-pub(crate) const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Longest wait for one directory listing (CWD + LIST, data channel included)
 /// or one MDTM. Without it a server that stops answering mid-listing (one
 /// that was replaced by a new FTP, for instance) keeps the crawl, and with it
 /// the indexing lock, waiting forever: every later index pass is skipped.
-pub(crate) const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
+const COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// Longest silence accepted in the middle of a download before giving up on
 /// the connection. The partial file stays, so a retry resumes from there.
@@ -38,7 +38,7 @@ const CANCEL_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// Run `fut`, failing with "<what>: timed out after Ns" when it takes longer
 /// than `limit`. The message contains "timed out" so
 /// [`is_transient_ftp_error`] treats it as retryable.
-pub(crate) async fn with_timeout<T>(
+async fn with_timeout<T>(
     limit: std::time::Duration,
     what: &str,
     fut: impl std::future::Future<Output = Result<T, String>>,
@@ -182,7 +182,7 @@ pub fn humanize_ftp_error(raw: &str) -> String {
 /// (~2 hours), and so routers don't drop the control connection, idle for as
 /// long as a transfer lasts. Errors are silently ignored — a failed keepalive isn't
 /// worth aborting the upload over.
-pub(crate) fn apply_keepalive<S: AsSock>(stream: &S) {
+fn apply_keepalive<S: AsSock>(stream: &S) {
     let ka = socket2::TcpKeepalive::new()
         .with_time(std::time::Duration::from_secs(30))
         .with_interval(std::time::Duration::from_secs(10));
@@ -220,10 +220,6 @@ pub struct FtpEndpoint {
     /// meaningful when `tls` is true. Encrypts but does not authenticate the
     /// server, so it is still vulnerable to an active MITM.
     pub tls_accept_invalid_certs: bool,
-    /// SFTP (over SSH) instead of FTP: everything goes through `crate::sftp`.
-    pub sftp: bool,
-    /// SFTP only: fingerprint of the server's host key (`SHA256:…`).
-    pub host_key: String,
 }
 
 impl std::fmt::Debug for FtpEndpoint {
@@ -235,7 +231,6 @@ impl std::fmt::Debug for FtpEndpoint {
             .field("pass", &"***")
             .field("tls", &self.tls)
             .field("tls_accept_invalid_certs", &self.tls_accept_invalid_certs)
-            .field("sftp", &self.sftp)
             .finish()
     }
 }
@@ -249,8 +244,6 @@ impl FtpEndpoint {
             pass: c.ftp_pass.clone(),
             tls: c.ftp_tls,
             tls_accept_invalid_certs: c.ftp_tls_accept_invalid_certs,
-            sftp: c.ftp_sftp,
-            host_key: c.ftp_sftp_host_key.clone(),
         }
     }
 }
@@ -343,15 +336,6 @@ pub struct FtpFile {
 
 const MEDIA_EXTENSIONS: &[&str] = &["mkv", "mp4", "avi", "m2ts", "mov", "ts"];
 
-pub(crate) fn is_media(name: &str) -> bool {
-    let ext = std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    MEDIA_EXTENSIONS.contains(&ext.as_str())
-}
-
-pub(crate) fn join(dir: &str, name: &str) -> String {
-    format!("{}/{name}", dir.trim_end_matches('/'))
-}
-
 /// Open a TCP connection and, when FTPS is enabled, upgrade it with
 /// `AUTH TLS` before anything sensitive is sent. Does not log in.
 async fn open(ep: &FtpEndpoint) -> Result<FtpConn, String> {
@@ -429,7 +413,12 @@ fn parse_entries(raw: &[String], parent_path: &str) -> (Vec<String>, Vec<FtpFile
         if is_dir {
             dirs.push(child_path);
         } else {
-            if is_media(&name) {
+            let ext = std::path::Path::new(&name)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if MEDIA_EXTENSIONS.contains(&ext.as_str()) {
                 files.push(FtpFile {
                     path: child_path,
                     size,
@@ -512,93 +501,12 @@ fn parse_windows_list_modified(parts: &[&str]) -> Option<DateTime<Utc>> {
 pub async fn test_connection(ep: &FtpEndpoint) -> Result<(), String> {
     // Shown verbatim in the wizard / settings, so translate known failures
     // (FTPS required, bad certificate, wrong credentials…) into Spanish.
-    if ep.sftp {
-        crate::sftp::connect(ep).await.map_err(|e| humanize_ftp_error(&e))?.close().await;
-        return Ok(());
-    }
     let mut ftp = open(ep).await.map_err(|e| humanize_ftp_error(&e))?;
     ftp.login(ep.user.as_str(), ep.pass.as_str())
         .await
         .map_err(|e| humanize_ftp_error(&format!("Login failed: {}", clean_ftp_error_redacted(e, &ep.pass))))?;
     ftp.quit().await.ok();
     Ok(())
-}
-
-/// The safest way to talk to a server, found by [`detect`].
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct Detected {
-    pub tls: bool,
-    pub tls_accept_invalid_certs: bool,
-    pub sftp: bool,
-    pub sftp_host_key: String,
-    /// The given root, or the user's home when SFTP would start at "/".
-    pub root: String,
-}
-
-/// Whether the server introduces itself as an SSH one.
-async fn speaks_ssh(ep: &FtpEndpoint) -> Result<bool, String> {
-    let address = format!("{}:{}", ep.host.trim(), ep.port);
-    with_timeout(CONNECT_TIMEOUT, &format!("Connect to {address}"), async {
-        let failed = |e: std::io::Error| format!("Cannot connect to {address}: {e}");
-        let mut tcp = tokio::net::TcpStream::connect(&address).await.map_err(failed)?;
-        let mut hello = [0u8; 4];
-        tcp.read_exact(&mut hello).await.map_err(failed)?;
-        Ok(&hello == b"SSH-")
-    })
-    .await
-}
-
-/// Finds out how to connect, signing in and listing `root` each time: SFTP if
-/// that port speaks SSH, else FTPS, else FTPS with a certificate nobody
-/// vouches for, and plain FTP only when the server has no working TLS.
-/// `only_sftp`: the user picked SFTP, so an FTP server is an error.
-pub async fn detect(ep: &FtpEndpoint, root: &str, only_sftp: bool) -> Result<Detected, String> {
-    reject_control_chars("Ruta raíz", root)?;
-    let human = |e: String| humanize_ftp_error(&e);
-    if speaks_ssh(ep).await.map_err(human)? {
-        let (sftp_host_key, root) = crate::sftp::first_contact(ep, root).await.map_err(human)?;
-        return Ok(Detected { tls: false, tls_accept_invalid_certs: false, sftp: true, sftp_host_key, root });
-    }
-    // A known SFTP server that stops speaking it doesn't get the password in clear.
-    if only_sftp || !ep.host_key.is_empty() {
-        return Err("En ese puerto no hay un servidor SFTP. Suele estar en el 22.".into());
-    }
-    let mut ep = FtpEndpoint { sftp: false, host_key: String::new(), ..ep.clone() };
-    (ep.tls, ep.tls_accept_invalid_certs) = (true, false);
-    loop {
-        let tried = async {
-            let mut ftp = connect(&ep).await?;
-            let listed = list_one_dir(&mut ftp, root).await;
-            say_goodbye(&mut ftp).await;
-            listed
-        }
-        .await;
-        let error = match tried {
-            Ok(_) => {
-                return Ok(Detected {
-                    tls: ep.tls,
-                    tls_accept_invalid_certs: ep.tls_accept_invalid_certs,
-                    sftp: false,
-                    sftp_host_key: String::new(),
-                    root: root.to_string(),
-                })
-            }
-            Err(e) => e,
-        };
-        // Another mode won't fix a wrong password, folder or address.
-        let same_anyway = error.starts_with("CWD ")
-            || error.starts_with("Cannot connect to")
-            || (error.contains("530") && !error.starts_with("FTPS") && !error.starts_with("LIST "));
-        if !ep.tls || same_anyway {
-            return Err(human(error));
-        }
-        let bad_certificate = error.to_lowercase().contains("invalid peer certificate");
-        if bad_certificate && !ep.tls_accept_invalid_certs {
-            ep.tls_accept_invalid_certs = true;
-        } else {
-            (ep.tls, ep.tls_accept_invalid_certs) = (false, false);
-        }
-    }
 }
 
 /// Delete a single file on the FTP server at `remote_dir/filename`.
@@ -609,11 +517,8 @@ pub async fn delete_file(
 ) -> Result<(), String> {
     reject_control_chars("Ruta remota", remote_dir)?;
     reject_control_chars("Nombre de archivo", filename)?;
-    let full_path = join(remote_dir, filename);
-    if ep.sftp {
-        return crate::sftp::delete_file(ep, &full_path).await;
-    }
     let mut ftp = connect(ep).await?;
+    let full_path = format!("{}/{}", remote_dir.trim_end_matches('/'), filename);
     ftp.rm(&full_path)
         .await
         .map_err(|e| format!("DELE {full_path}: {}", clean_ftp_error(e)))?;
@@ -635,20 +540,25 @@ pub async fn rename_dir(
     reject_control_chars("Ruta remota", parent)?;
     reject_control_chars("Carpeta", from)?;
     reject_control_chars("Carpeta", to)?;
-    if ep.sftp {
-        return crate::sftp::rename_dir(ep, parent, from, to).await;
-    }
     let mut ftp = connect(ep).await?;
     ftp.cwd(parent).await.map_err(|e| format!("CWD {parent}: {e}"))?;
     let names = crate::commands::parse_dir_names(
         ftp.list(None).await.map_err(|e| e.to_string())?,
     );
-    match rename_needed(&names, parent, from, to) {
-        Ok(true) => {}
-        other => {
-            ftp.quit().await.ok();
-            return other.map(|_| ());
-        }
+    let has_from = names.iter().any(|n| n == from);
+    let has_to = names.iter().any(|n| n == to);
+    if !has_from && has_to {
+        // Already renamed (a retry after the first try went through).
+        ftp.quit().await.ok();
+        return Ok(());
+    }
+    if !has_from {
+        ftp.quit().await.ok();
+        return Err(format!("La carpeta «{from}» ya no está en {parent}."));
+    }
+    if has_to {
+        ftp.quit().await.ok();
+        return Err(format!("Ya existe una carpeta «{to}» en {parent}."));
     }
     ftp.rename(from, to)
         .await
@@ -657,26 +567,11 @@ pub async fn rename_dir(
     Ok(())
 }
 
-/// Whether the folder `from` still has to become `to`, given the folders there
-/// are in `parent`. False: a retry after the first try went through.
-pub(crate) fn rename_needed(names: &[String], parent: &str, from: &str, to: &str) -> Result<bool, String> {
-    let has = |wanted: &str| names.iter().any(|n| n == wanted);
-    match (has(from), has(to)) {
-        (false, true) => Ok(false),
-        (false, false) => Err(format!("La carpeta «{from}» ya no está en {parent}.")),
-        (true, true) => Err(format!("Ya existe una carpeta «{to}» en {parent}.")),
-        (true, false) => Ok(true),
-    }
-}
-
 pub async fn list_raw(
     ep: &FtpEndpoint,
     path: &str,
 ) -> Result<Vec<String>, String> {
     reject_control_chars("Ruta remota", path)?;
-    if ep.sftp {
-        return crate::sftp::list_raw(ep, path).await;
-    }
     let mut ftp = connect(ep).await?;
     ftp.cwd(path).await.map_err(|e| format!("CWD {path}: {e}"))?;
     let entries = ftp.list(None).await.map_err(|e| e.to_string())?;
@@ -699,9 +594,6 @@ pub async fn list_raw_sub(
 ) -> Result<Vec<String>, String> {
     reject_control_chars("Ruta remota", parent_path)?;
     reject_control_chars("Subcarpeta", subdir)?;
-    if ep.sftp {
-        return crate::sftp::list_raw(ep, &join(parent_path, subdir)).await;
-    }
     let mut ftp = connect(ep).await?;
     ftp.cwd(parent_path).await.map_err(|e| format!("CWD {parent_path}: {e}"))?;
     // Pass subdir as the LIST argument — avoids a second CWD with a potentially
@@ -744,10 +636,15 @@ pub async fn list_files(
     if !stamp.is_current() {
         return Err(FTP_CONFIG_CHANGED_ERROR.to_string());
     }
-    let mut first = Lister::open(ep).await?;
-    let (top_dirs, root_files) = first.list_dir(root).await?;
-    first.close().await;
+    let mut root_ftp = connect(ep).await?;
+    let root_entries = with_timeout(COMMAND_TIMEOUT, &format!("LIST in {root}"), async {
+        root_ftp.cwd(root).await.map_err(|e| format!("CWD {root}: {e}"))?;
+        root_ftp.list(None).await.map_err(|e| e.to_string())
+    })
+    .await?;
+    let _ = tokio::time::timeout(CONNECT_TIMEOUT, root_ftp.quit()).await;
 
+    let (top_dirs, root_files) = parse_entries(&root_entries, root);
     on_log(format!(
         "Found {} top-level entries — launching {} workers",
         top_dirs.len(),
@@ -784,8 +681,8 @@ pub async fn list_files(
 
         handles.push(tokio::spawn(async move {
             // Each worker opens and reuses its own FTP connection.
-            let mut server = match Lister::open(&ep).await {
-                Ok(s) => s,
+            let mut ftp = match connect(&ep).await {
+                Ok(f) => f,
                 Err(e) => {
                     log(format!("⚠ Worker failed to connect: {e}"));
                     return;
@@ -836,14 +733,14 @@ pub async fn list_files(
                 // (server idle timeout, network blip), reconnect once and
                 // retry: otherwise every later directory this worker pops
                 // would fail too and its media would be missing from the scan.
-                let mut listed = server.list_dir(&dir).await;
+                let mut listed = list_one_dir(&mut ftp, &dir).await;
                 if let Err(e) = &listed {
                     if is_transient_ftp_error(e) {
-                        match Lister::open(&ep).await {
+                        match connect(&ep).await {
                             Ok(fresh) => {
                                 log(format!("↻ Reconnected after: {e}"));
-                                server = fresh;
-                                listed = server.list_dir(&dir).await;
+                                ftp = fresh;
+                                listed = list_one_dir(&mut ftp, &dir).await;
                             }
                             Err(ce) => log(format!("⚠ Reconnect failed: {ce}")),
                         }
@@ -852,7 +749,17 @@ pub async fn list_files(
 
                 match listed {
                     Ok((sub_dirs, mut files)) => {
-                        server.fill_dates(&mut files).await;
+                        // MDTM fallback for files whose date LIST couldn't parse.
+                        // We're still CWD'd in `dir` so filename-only MDTM works.
+                        for file in &mut files {
+                            if file.modified_at.is_none() {
+                                if let Ok(Ok(civil)) = tokio::time::timeout(COMMAND_TIMEOUT, ftp.mdtm(&file.filename)).await {
+                                    if let Some(dt) = civil_to_utc(civil) {
+                                        file.modified_at = Some(normalize_ftp_modified(dt).to_rfc3339());
+                                    }
+                                }
+                            }
+                        }
 
                         if !files.is_empty() {
                             log(format!("🎬 {} file(s) in {}", files.len(), dir));
@@ -878,7 +785,7 @@ pub async fn list_files(
                 wake.notify_waiters();
             }
 
-            server.close().await;
+            let _ = tokio::time::timeout(CONNECT_TIMEOUT, ftp.quit()).await;
         }));
     }
 
@@ -922,52 +829,6 @@ pub async fn list_files(
     Ok(FtpCrawl { files: result, failed_dirs: failed })
 }
 
-/// What a crawl worker talks to: an FTP/FTPS connection or an SFTP one.
-enum Lister {
-    Ftp(Box<FtpConn>),
-    Sftp(Box<crate::sftp::Conn>),
-}
-
-impl Lister {
-    async fn open(ep: &FtpEndpoint) -> Result<Self, String> {
-        Ok(if ep.sftp {
-            Self::Sftp(Box::new(crate::sftp::connect(ep).await?))
-        } else {
-            Self::Ftp(Box::new(connect(ep).await?))
-        })
-    }
-
-    /// (subdirectories, media files) of `path`.
-    async fn list_dir(&mut self, path: &str) -> Result<(Vec<String>, Vec<FtpFile>), String> {
-        match self {
-            Self::Ftp(ftp) => list_one_dir(ftp, path).await,
-            Self::Sftp(conn) => conn.list_dir(path).await,
-        }
-    }
-
-    /// MDTM fallback for files whose date LIST couldn't parse. The connection
-    /// is still CWD'd in the folder just listed, so the bare filename works.
-    async fn fill_dates(&mut self, files: &mut [FtpFile]) {
-        let Self::Ftp(ftp) = self else { return };
-        for file in files.iter_mut().filter(|f| f.modified_at.is_none()) {
-            if let Ok(Ok(civil)) = tokio::time::timeout(COMMAND_TIMEOUT, ftp.mdtm(&file.filename)).await {
-                if let Some(dt) = civil_to_utc(civil) {
-                    file.modified_at = Some(normalize_ftp_modified(dt).to_rfc3339());
-                }
-            }
-        }
-    }
-
-    async fn close(self) {
-        match self {
-            Self::Ftp(mut ftp) => {
-                let _ = tokio::time::timeout(CONNECT_TIMEOUT, ftp.quit()).await;
-            }
-            Self::Sftp(conn) => conn.close().await,
-        }
-    }
-}
-
 /// CWD into `path` then LIST it, returning (subdirectories, media files).
 async fn list_one_dir(
     ftp: &mut FtpConn,
@@ -1009,9 +870,6 @@ pub async fn download_file(
     on_progress: impl Fn(u64, u64) -> bool,
 ) -> Result<(), String> {
     reject_control_chars("Ruta remota", remote_path)?;
-    if ep.sftp {
-        return crate::sftp::download_file(ep, remote_path, local_path, replace_existing, known_size, on_progress).await;
-    }
     let mut ftp = connect(ep).await?;
     let size = with_timeout(COMMAND_TIMEOUT, "SIZE", async {
         ftp.transfer_type(FileType::Binary)
@@ -1022,11 +880,38 @@ pub async fn download_file(
     .await?;
     let part_path = crate::downloads::partial_path(local_path);
 
-    let plan = plan_download(&part_path, local_path, size, replace_existing, known_size, &on_progress).await;
-    let Some(existing_size) = plan? else {
+    if !replace_existing {
+        let final_size = tokio::fs::metadata(local_path).await.map(|m| m.len()).ok();
+        let already_complete = match final_size {
+            Some(len) if size > 0 => len == size,
+            // No SIZE reply: nothing to compare with, keep what is there.
+            Some(len) => len > 0,
+            None => false,
+        };
+        if already_complete {
+            say_goodbye(&mut ftp).await;
+            on_progress(size, size);
+            return Ok(());
+        }
+    }
+
+    let mut existing_size = tokio::fs::metadata(&part_path)
+        .await
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    // Everything had arrived but the app closed before giving the file its
+    // name: nothing left to download.
+    let changed = known_size > 0 && size > 0 && known_size != size;
+    if !changed && size > 0 && existing_size == size {
         say_goodbye(&mut ftp).await;
-        return Ok(());
-    };
+        on_progress(size, size);
+        return save_finished(&part_path, local_path).await;
+    }
+    // The leftover can't be a prefix of this file: start over.
+    if existing_size > 0 && (changed || (size > 0 && existing_size >= size)) {
+        tokio::fs::remove_file(&part_path).await.ok();
+        existing_size = 0;
+    }
 
     if existing_size > 0 {
         // A server that doesn't answer keeps the partial file; one that
@@ -1045,94 +930,15 @@ pub async fn download_file(
         ftp.retr_as_stream(remote_path).await.map_err(|e| e.to_string())
     })
     .await?;
-    let got = receive(&mut reader, &part_path, existing_size, size, |e| e.to_string(), &on_progress).await?;
-
-    // Close the data channel and read the 226 reply. A dropped stream defers
-    // that reply; quit() consumes it.
-    let finish_err = if got.cancelled || !got.closed {
-        drop(reader);
-        None
-    } else {
-        with_timeout(DOWNLOAD_FINISH_TIMEOUT, "226", async {
-            reader.finish().await.map_err(clean_ftp_error)
-        })
-        .await
-        .err()
-    };
-    say_goodbye(&mut ftp).await;
-    finish_download(got, finish_err, size, &part_path, local_path).await
-}
-
-/// Decides how to fetch a file of `size` bytes (0 = the server didn't say):
-/// the offset to start from, or `None` when there is nothing left to download
-/// (already reported and in place). See [`download_file`].
-pub(crate) async fn plan_download(
-    part_path: &str,
-    local_path: &str,
-    size: u64,
-    replace_existing: bool,
-    known_size: u64,
-    on_progress: &impl Fn(u64, u64) -> bool,
-) -> Result<Option<u64>, String> {
-    if !replace_existing {
-        let final_size = tokio::fs::metadata(local_path).await.map(|m| m.len()).ok();
-        let already_complete = match final_size {
-            Some(len) if size > 0 => len == size,
-            // No SIZE reply: nothing to compare with, keep what is there.
-            Some(len) => len > 0,
-            None => false,
-        };
-        if already_complete {
-            on_progress(size, size);
-            return Ok(None);
-        }
-    }
-
-    let existing_size = tokio::fs::metadata(part_path).await.map(|meta| meta.len()).unwrap_or(0);
-    // Everything had arrived but the app closed before giving the file its
-    // name: nothing left to download.
-    let changed = known_size > 0 && size > 0 && known_size != size;
-    if !changed && size > 0 && existing_size == size {
-        on_progress(size, size);
-        save_finished(part_path, local_path).await?;
-        return Ok(None);
-    }
-    // The leftover can't be a prefix of this file: start over.
-    if existing_size > 0 && (changed || (size > 0 && existing_size >= size)) {
-        tokio::fs::remove_file(part_path).await.ok();
-        return Ok(Some(0));
-    }
-    Ok(Some(existing_size))
-}
-
-/// How the data of a download ended.
-pub(crate) struct Received {
-    downloaded: u64,
-    cancelled: bool,
-    /// False when every byte arrived but the server left the channel open.
-    closed: bool,
-    flushed: std::io::Result<()>,
-}
-
-/// Copies `reader` to the `.part` file from `existing_size` on, until it ends,
-/// `on_progress` says stop or the server goes silent.
-pub(crate) async fn receive<R: tokio::io::AsyncRead + Unpin>(
-    reader: &mut R,
-    part_path: &str,
-    existing_size: u64,
-    size: u64,
-    describe: fn(std::io::Error) -> String,
-    on_progress: &impl Fn(u64, u64) -> bool,
-) -> Result<Received, String> {
     let mut file = if existing_size > 0 {
         tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(part_path)
+            .open(&part_path)
             .await
             .map_err(|e| e.to_string())?
     } else {
-        tokio::fs::File::create(part_path)
+        tokio::fs::File::create(&part_path)
             .await
             .map_err(|e| e.to_string())?
     };
@@ -1149,7 +955,7 @@ pub(crate) async fn receive<R: tokio::io::AsyncRead + Unpin>(
 
     while !cancelled {
         let n = match tokio::time::timeout(CANCEL_POLL, reader.read(&mut buf)).await {
-            Ok(read) => read.map_err(describe)?,
+            Ok(read) => read.map_err(|e| e.to_string())?,
             Err(_) => {
                 let silence = last_data.elapsed();
                 if !on_progress(downloaded, size) {
@@ -1175,7 +981,7 @@ pub(crate) async fn receive<R: tokio::io::AsyncRead + Unpin>(
         last_data = std::time::Instant::now();
         if let Err(e) = file.write_all(&buf[..n]).await {
             drop(file);
-            tokio::fs::remove_file(part_path).await.ok();
+            tokio::fs::remove_file(&part_path).await.ok();
             return Err(format!("Write error: {e}"));
         }
         downloaded += n as u64;
@@ -1186,23 +992,26 @@ pub(crate) async fn receive<R: tokio::io::AsyncRead + Unpin>(
     }
     let flushed = file.flush().await;
     drop(file);
-    Ok(Received { downloaded, cancelled, closed, flushed })
-}
 
-/// Checks what [`receive`] left in the `.part` and gives it its final name.
-pub(crate) async fn finish_download(
-    got: Received,
-    finish_err: Option<String>,
-    size: u64,
-    part_path: &str,
-    local_path: &str,
-) -> Result<(), String> {
-    let Received { downloaded, cancelled, flushed, .. } = got;
+    // Close the data channel and read the 226 reply. A dropped stream defers
+    // that reply; quit() consumes it.
+    let finish_err = if cancelled || !closed {
+        drop(reader);
+        None
+    } else {
+        with_timeout(DOWNLOAD_FINISH_TIMEOUT, "226", async {
+            reader.finish().await.map_err(clean_ftp_error)
+        })
+        .await
+        .err()
+    };
+    say_goodbye(&mut ftp).await;
+
     if cancelled {
         return Err("Cancelled".to_string());
     }
     if let Err(e) = flushed {
-        tokio::fs::remove_file(part_path).await.ok();
+        tokio::fs::remove_file(&part_path).await.ok();
         return Err(format!("Write error: {e}"));
     }
 
@@ -1216,7 +1025,7 @@ pub(crate) async fn finish_download(
     // What is on disk must be exactly what the server has. Fewer bytes means
     // the stream ended early; more means the file was resumed onto data that
     // wasn't a prefix of it. Either way the file is unusable.
-    let on_disk = tokio::fs::metadata(part_path)
+    let on_disk = tokio::fs::metadata(&part_path)
         .await
         .map(|meta| meta.len())
         .unwrap_or(0);
@@ -1225,11 +1034,11 @@ pub(crate) async fn finish_download(
         if downloaded < size && on_disk == downloaded {
             return Err(problem);
         }
-        tokio::fs::remove_file(part_path).await.ok();
+        tokio::fs::remove_file(&part_path).await.ok();
         return Err(problem);
     }
 
-    save_finished(part_path, local_path).await
+    save_finished(&part_path, local_path).await
 }
 
 /// QUIT, without waiting long for a server that no longer answers.
@@ -1277,7 +1086,7 @@ pub enum UploadControl {
 }
 
 /// Bytes `upload_file` writes per step (and per progress report).
-pub(crate) const UPLOAD_CHUNK: usize = 2 * 1024 * 1024;
+const UPLOAD_CHUNK: usize = 2 * 1024 * 1024;
 
 /// Error `upload_file` returns when it stopped for `UploadControl::Pause`.
 pub const UPLOAD_PAUSED: &str = "Paused";
@@ -1308,9 +1117,6 @@ pub async fn upload_file(
 ) -> Result<(), String> {
     reject_control_chars("Ruta remota", remote_dir)?;
     reject_control_chars("Nombre de archivo", filename)?;
-    if ep.sftp {
-        return crate::sftp::upload_file(ep, remote_dir, filename, local_path, resume_hint, on_progress).await;
-    }
     let file_size = tokio::fs::metadata(local_path)
         .await
         .map(|m| m.len())
@@ -1391,7 +1197,50 @@ pub async fn upload_file(
     // exceed the server's idle timeout on the data channel.
     apply_keepalive(data_stream.get_ref().get_ref());
 
-    let stop = send(&mut data_stream, local_file, resume_from, file_size, &remote_full, |e| e.to_string(), &on_progress).await?;
+    // Double-buffer: while writing chunk N to the socket, read chunk N+1 from
+    // disk in parallel.  This keeps both I/O paths busy and avoids idle time.
+    const CHUNK: usize = UPLOAD_CHUNK;
+    let mut buf_a = vec![0u8; CHUNK];
+    let mut buf_b = vec![0u8; CHUNK];
+    let mut reader = local_file;
+    let mut uploaded: u64 = resume_from;
+    let mut stop = UploadControl::Continue;
+    if resume_from > 0 {
+        stop = on_progress(uploaded, file_size);
+    }
+
+    // Prime the pump — read the first chunk before entering the loop.
+    let mut n = if stop != UploadControl::Continue {
+        0
+    } else {
+        reader
+            .read(&mut buf_a)
+            .await
+            .map_err(|e| format!("Read error: {e}"))?
+    };
+
+    loop {
+        if n == 0 {
+            break;
+        }
+
+        // Send buf_a to FTP and simultaneously read the next chunk into buf_b.
+        let (write_res, read_res) = tokio::join!(
+            data_stream.write_all(&buf_a[..n]),
+            reader.read(&mut buf_b)
+        );
+
+        write_res.map_err(|e| format!("Write error for {remote_full}: {e}"))?;
+        uploaded += n as u64;
+
+        stop = on_progress(uploaded, file_size);
+        if stop != UploadControl::Continue {
+            break;
+        }
+
+        n = read_res.map_err(|e| format!("Read error: {e}"))?;
+        std::mem::swap(&mut buf_a, &mut buf_b);
+    }
 
     match stop {
         UploadControl::Continue => {}
@@ -1433,68 +1282,10 @@ pub async fn upload_file(
     Ok(())
 }
 
-/// Copies `local_file` to `writer` until its end or until `on_progress` says
-/// otherwise, and returns the last thing it said.
-pub(crate) async fn send<W: tokio::io::AsyncWrite + Unpin>(
-    writer: &mut W,
-    local_file: tokio::fs::File,
-    resume_from: u64,
-    file_size: u64,
-    remote_full: &str,
-    describe: fn(std::io::Error) -> String,
-    on_progress: &impl Fn(u64, u64) -> UploadControl,
-) -> Result<UploadControl, String> {
-    // Double-buffer: while writing chunk N to the socket, read chunk N+1 from
-    // disk in parallel.  This keeps both I/O paths busy and avoids idle time.
-    const CHUNK: usize = UPLOAD_CHUNK;
-    let mut buf_a = vec![0u8; CHUNK];
-    let mut buf_b = vec![0u8; CHUNK];
-    let mut reader = local_file;
-    let mut uploaded: u64 = resume_from;
-    let mut stop = UploadControl::Continue;
-    if resume_from > 0 {
-        stop = on_progress(uploaded, file_size);
-    }
-
-    // Prime the pump — read the first chunk before entering the loop.
-    let mut n = if stop != UploadControl::Continue {
-        0
-    } else {
-        reader
-            .read(&mut buf_a)
-            .await
-            .map_err(|e| format!("Read error: {e}"))?
-    };
-
-    loop {
-        if n == 0 {
-            break;
-        }
-
-        // Send buf_a to FTP and simultaneously read the next chunk into buf_b.
-        let (write_res, read_res) = tokio::join!(
-            writer.write_all(&buf_a[..n]),
-            reader.read(&mut buf_b)
-        );
-
-        write_res.map_err(|e| format!("Write error for {remote_full}: {}", describe(e)))?;
-        uploaded += n as u64;
-
-        stop = on_progress(uploaded, file_size);
-        if stop != UploadControl::Continue {
-            break;
-        }
-
-        n = read_res.map_err(|e| format!("Read error: {e}"))?;
-        std::mem::swap(&mut buf_a, &mut buf_b);
-    }
-    Ok(stop)
-}
-
 /// Byte offset to resume an upload from, or 0 to start over. Only resumes
 /// when the remote file is a strict, non-empty prefix no longer than what
 /// this job already sent.
-pub(crate) fn resume_offset(remote_size: u64, sent_before: u64, local_size: u64) -> u64 {
+fn resume_offset(remote_size: u64, sent_before: u64, local_size: u64) -> u64 {
     if remote_size > 0 && remote_size <= sent_before && remote_size < local_size {
         remote_size
     } else {
@@ -1531,9 +1322,6 @@ pub struct FtpPermissions {
     pub connected: bool,
     /// Connection is FTPS (TLS).
     pub tls: bool,
-    /// Connection is SFTP.
-    #[serde(default)]
-    pub sftp: bool,
     /// LIST of the root works.
     pub can_list: bool,
     /// MKD works (needed when an upload targets a new folder).
@@ -1558,17 +1346,12 @@ pub struct FtpPermissions {
 /// Never fails: problems are reported in the returned struct.
 pub async fn probe_permissions(ep: &FtpEndpoint, root: &str) -> FtpPermissions {
     let mut p = FtpPermissions {
-        tls: ep.tls && !ep.sftp,
-        sftp: ep.sftp,
+        tls: ep.tls,
         checked_at: Utc::now().to_rfc3339(),
         ..Default::default()
     };
     if let Err(e) = reject_control_chars("Ruta raíz", root) {
         p.error = Some(e);
-        return p;
-    }
-    if ep.sftp {
-        crate::sftp::probe_permissions(ep, root, &mut p).await;
         return p;
     }
     let mut ftp = match connect(ep).await {
@@ -1761,8 +1544,6 @@ mod control_char_tests {
             pass: "p".into(),
             tls: false,
             tls_accept_invalid_certs: false,
-            sftp: false,
-            host_key: String::new(),
         };
         let noop: Arc<dyn Fn(String) + Send + Sync> = Arc::new(|_| {});
         let err = list_files(&ep, "/", stale, noop).await.expect_err("must stop");
@@ -1814,8 +1595,6 @@ mod download_file_tests {
             pass: "pass".into(),
             tls: false,
             tls_accept_invalid_certs: false,
-            sftp: false,
-            host_key: String::new(),
         }
     }
 

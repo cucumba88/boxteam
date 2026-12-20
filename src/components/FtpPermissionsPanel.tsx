@@ -9,7 +9,6 @@ import { call, isTauri } from "../lib/transport";
 export interface FtpPermissions {
   connected: boolean;
   tls: boolean;
-  sftp: boolean;
   can_list: boolean;
   can_create_dirs: boolean;
   can_upload: boolean;
@@ -173,7 +172,7 @@ export default function FtpPermissionsPanel({
                 ? t(language, "ftp.perm.uploadsOn")
                 : t(language, "ftp.perm.uploadsOff")}
             {" · "}
-            {perms.sftp ? "SFTP" : perms.tls ? "FTPS" : "FTP"}
+            {perms.tls ? "FTPS" : "FTP"}
             {checkedAt ? ` · ${t(language, "ftp.perm.checkedAt")} ${checkedAt}` : ""}
           </div>
         </>

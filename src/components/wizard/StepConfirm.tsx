@@ -135,7 +135,7 @@ export default function StepConfirm({
           </div>
           <div style={{ ...wizardSubtext, overflowWrap: "anywhere" }}>
             {config.ftp_root || "/"}
-            {config.ftp_sftp ? " · SFTP" : config.ftp_tls ? " · FTPS" : ""}
+            {config.ftp_tls ? " · FTPS" : ""}
           </div>
           {extraAccounts.map((a) => (
             <div key={a.name} style={{ marginTop: 6 }}>

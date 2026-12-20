@@ -68,8 +68,6 @@ impl FakeFtp {
                 pass: "pass".into(),
                 tls: false,
                 tls_accept_invalid_certs: false,
-                sftp: false,
-                host_key: String::new(),
             },
         }
     }

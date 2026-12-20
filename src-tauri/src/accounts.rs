@@ -51,11 +51,6 @@ pub struct FtpAccount {
     pub tls: bool,
     #[serde(default)]
     pub tls_accept_invalid_certs: bool,
-    /// SFTP instead of FTP, and the fingerprint of that server's host key.
-    #[serde(default)]
-    pub sftp: bool,
-    #[serde(default)]
-    pub sftp_host_key: String,
     /// Same JSON as `AppConfig::folder_types`.
     #[serde(default)]
     pub folder_types: String,
@@ -151,13 +146,6 @@ impl FtpAccount {
         }
         if self.host.is_empty() || self.user.trim().is_empty() {
             return Err("Faltan el servidor o el usuario FTP.".into());
-        }
-        self.sftp_host_key = self.sftp_host_key.trim().to_string();
-        if self.sftp {
-            self.tls = false;
-            self.tls_accept_invalid_certs = false;
-        } else {
-            self.sftp_host_key.clear();
         }
         if self.port == 0 {
             return Err("El puerto FTP no es válido.".into());
