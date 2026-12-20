@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bookmark, Plus, Search, X } from "lucide-react";
 import Button from "../../components/ui/Button";
 import type { UseWatchlistReturn } from "./useWatchlist";
@@ -40,6 +40,8 @@ interface WatchlistTabProps {
   /** Reports the ids currently visible after search/filters so "Select all"
    *  in Library's toolbar only selects what the user can see. */
   onVisibleIdsChange?: (ids: number[]) => void;
+  /** Above the followed titles (what the Plex list left to choose). */
+  top?: ReactNode;
 }
 
 type TypeFilter = "all" | "movie" | "tv";
@@ -54,6 +56,7 @@ export default function WatchlistTab({
   onToggleCheck,
   onOpenAdd,
   onVisibleIdsChange,
+  top,
 }: WatchlistTabProps) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
@@ -355,6 +358,7 @@ export default function WatchlistTab({
           padding: isMobile ? "16px 1.5rem 6.5rem" : "1.5rem",
         }}
       >
+        {top}
         {watchlist.loading ? (
           <div
             style={{

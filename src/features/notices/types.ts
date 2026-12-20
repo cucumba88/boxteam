@@ -1,6 +1,6 @@
 import type { AppLanguage } from "../../utils/mediaLanguage";
 
-export type NoticeTopic = "requests" | "new_requests" | "followed" | "downloads" | "download_errors";
+export type NoticeTopic = "requests" | "new_requests" | "followed" | "downloads" | "download_errors" | "plex";
 
 /** Facts about what happened; which ones come depends on the kind. */
 export interface NoticeData {
@@ -21,6 +21,10 @@ export interface NoticeData {
   filename?: string;
   error?: string | null;
   count?: number;
+  /** Plex: the library has it. */
+  has?: boolean;
+  /** Plex: not identified for certain. */
+  unknown?: boolean;
 }
 
 export interface Notice {
@@ -70,6 +74,33 @@ export function noticeText(n: Notice, language: AppLanguage): { what: string; de
             : es ? "Una descarga ha fallado" : "A download failed",
         detail: d.error ?? null,
       };
+    case "plex_new":
+      return {
+        what: es ? "Novedad en tu lista de Plex" : "New in your Plex watchlist",
+        detail: d.unknown
+          ? es ? "No sabemos con seguridad qué título es" : "We can't tell for sure which title this is"
+          : d.has
+            ? es ? "Ya está en BoxTeam: ¿lo sigues?" : "BoxTeam has it: follow it?"
+            : es ? "No está en BoxTeam" : "Not in BoxTeam",
+      };
+    case "plex_followed":
+      return { what: es ? "De tu lista de Plex: en seguimiento" : "From your Plex watchlist: now followed", detail: null };
+    case "plex_asked":
+      return { what: es ? "De tu lista de Plex: petición enviada" : "From your Plex watchlist: requested", detail: null };
+    case "plex_voted":
+      return { what: es ? "De tu lista de Plex: voto añadido" : "From your Plex watchlist: voted", detail: null };
+    case "plex_waiting":
+      return {
+        what: es ? "De tu lista de Plex: esperando hueco" : "From your Plex watchlist: waiting",
+        detail: es
+          ? "Tienes el máximo de peticiones abiertas. Se pedirá sola cuando se libere una."
+          : "You have the most open requests allowed. It will be requested when one closes.",
+      };
+    case "plex_ended":
+      return {
+        what: es ? "Tu sesión de Plex ha terminado" : "Your Plex session ended",
+        detail: es ? "Vuelve a conectar en Ajustes para seguir." : "Connect again in Settings to go on.",
+      };
     default:
       return { what: es ? "Aviso" : "Notice", detail: d.text ?? null };
   }
@@ -93,9 +124,11 @@ function followedText(d: NoticeData, season: number | null, es: boolean): string
   return `${episodes.length === 1 ? (es ? "Episodio nuevo" : "New episode") : es ? "Contenido nuevo" : "New content"}${where}`;
 }
 
+const isRequestKind = (kind: string) => kind.startsWith("request_") || kind === "plex_asked" || kind === "plex_voted";
+
 /** The title, with the season a request is about. */
 export function noticeTitle(n: Notice, language: AppLanguage): string {
-  const isRequest = n.kind.startsWith("request_");
+  const isRequest = isRequestKind(n.kind);
   if (!isRequest || n.data.season == null) return n.title;
   return `${n.title} · ${language === "es" ? "T" : "S"}${n.data.season}`;
 }
@@ -105,19 +138,24 @@ export type NoticeTarget =
   | { to: "request"; key: string }
   | { to: "title"; tmdbId: number; mediaType: "movie" | "tv" }
   | { to: "file"; accountId: number; ftpPath: string }
-  | { to: "downloads" };
+  | { to: "downloads" }
+  /** What the Plex list left to choose, on top of Seguimiento. */
+  | { to: "plex" }
+  | { to: "plex_settings" };
 
 export function noticeTarget(n: Notice): NoticeTarget | null {
   const d = n.data;
-  if (n.kind.startsWith("request_") && d.account_id != null && d.request_id != null) {
+  if (isRequestKind(n.kind) && d.account_id != null && d.request_id != null) {
     return { to: "request", key: `${d.account_id}:${d.request_id}` };
   }
-  if (n.kind === "followed" && d.tmdb_id != null && d.media_type) {
+  if ((n.kind === "followed" || n.kind === "plex_followed") && d.tmdb_id != null && d.media_type) {
     return { to: "title", tmdbId: d.tmdb_id, mediaType: d.media_type };
   }
   if (n.kind === "download_done" && d.account_id != null && d.ftp_path) {
     return { to: "file", accountId: d.account_id, ftpPath: d.ftp_path };
   }
+  if (n.kind === "plex_ended") return { to: "plex_settings" };
+  if (n.kind.startsWith("plex_")) return { to: "plex" };
   return n.kind.startsWith("download_") ? { to: "downloads" } : null;
 }
 

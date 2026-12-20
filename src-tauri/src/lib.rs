@@ -12,6 +12,7 @@ mod parser;
 #[cfg(test)]
 mod perf_bench;
 mod peticiones;
+mod plex;
 mod finale_card;
 mod poster_badge;
 mod season_folder;
@@ -280,6 +281,14 @@ pub fn run() {
             notices::get_notices,
             notices::mark_notices_read,
             notices::set_notice_topic,
+            plex::get_plex_account,
+            plex::start_plex_login,
+            plex::poll_plex_login,
+            plex::disconnect_plex,
+            plex::set_plex_options,
+            plex::list_plex_titles,
+            plex::answer_plex_title,
+            plex::plex_missing_season,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -398,6 +407,7 @@ pub fn run() {
             // Spawn WEBGUI HTTP server if enabled in config
             web::spawn_if_enabled(db.clone(), queue.clone(), app.handle().clone());
             notices::start(app.handle().clone(), db.clone());
+            plex::start(db.clone());
             let current_version = app.package_info().version.to_string();
 
             let handle = app.handle().clone();

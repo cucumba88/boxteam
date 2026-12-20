@@ -85,6 +85,7 @@ import { isShowItem } from "../utils/mediaKind";
 import FixMatchModal from "../components/FixMatchModal";
 import DownloadsTab from "../components/DownloadsTab";
 import WatchlistTab from "../features/watchlist/WatchlistTab";
+import PlexInbox from "../features/plex/PlexInbox";
 import WatchlistAddModal from "../features/watchlist/WatchlistAddModal";
 import { useWatchlist } from "../features/watchlist/useWatchlist";
 import type {
@@ -612,7 +613,7 @@ export default function Library({
     () => !isTauri() && typeof window !== "undefined" && window.location.pathname === "/ajustes",
   );
   // Section Settings should open on (e.g. the Uploads tab's Telegram guide).
-  const [settingsFocus, setSettingsFocus] = useState<"telegram" | "peticiones" | "notices" | null>(null);
+  const [settingsFocus, setSettingsFocus] = useState<"telegram" | "peticiones" | "notices" | "plex" | null>(null);
   useEffect(() => {
     if (!showSettings) setSettingsFocus(null);
   }, [showSettings]);
@@ -1105,6 +1106,11 @@ export default function Library({
       const found = items.find((i) => i.ftp_path === target.ftpPath && i.account_id === target.accountId);
       if (found?.tmdb_id) handleOpenFromDiscover(found.tmdb_id, found.tmdb_type === "tv" ? "tv" : "movie");
       else switchTab("downloads");
+    } else if (target?.to === "plex") {
+      switchTab("watchlist");
+    } else if (target?.to === "plex_settings") {
+      setSettingsFocus("plex");
+      setShowSettings(true);
     } else if (target) {
       switchTab("downloads");
     }
@@ -3922,6 +3928,18 @@ export default function Library({
                 onToggleCheck={toggleWatchlistCheck}
                 onOpenAdd={() => setWatchlistShowAdd(true)}
                 onVisibleIdsChange={handleWatchlistVisibleIds}
+                top={
+                  <PlexInbox
+                    language={language}
+                    watchlist={watchlist}
+                    accounts={peticiones.connected}
+                    onOpenAdd={() => setWatchlistShowAdd(true)}
+                    onOpenSettings={() => {
+                      setSettingsFocus("plex");
+                      setShowSettings(true);
+                    }}
+                  />
+                }
               />
             ) : (
               <>

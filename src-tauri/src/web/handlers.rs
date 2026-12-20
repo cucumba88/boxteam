@@ -2074,7 +2074,7 @@ pub async fn list_notices_handler(
 pub async fn read_notices_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
-    Json(body): Json<ReadNoticesRequest>,
+    Json(body): Json<OptionalIdRequest>,
 ) -> ApiResult<StatusCode> {
     crate::notices::mark_read(&state.db, user.id, body.id).map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -2088,6 +2088,73 @@ pub async fn set_notice_topic_handler(
 ) -> ApiResult<StatusCode> {
     crate::notices::set_topic(&state.db, user.id, &body.topic, body.enabled).map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /plex — the caller's own Plex account (never its session).
+pub async fn plex_account_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::plex::PlexStatus>> {
+    crate::plex::status(&state.db, user.id).map(Json).map_err(pet_error)
+}
+
+/// POST /plex/login — Plex's page for the caller to sign in on.
+pub async fn start_plex_login_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::plex::PlexLogin>> {
+    crate::plex::start_login(&state.db, user.id).await.map(Json).map_err(pet_error)
+}
+
+/// POST /plex/login/poll — "waiting", "ok" or "expired".
+pub async fn poll_plex_login_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<&'static str>> {
+    crate::plex::poll_login(&state.db, user.id).await.map(Json).map_err(pet_error)
+}
+
+/// DELETE /plex
+pub async fn disconnect_plex_handler(AuthUser(user): AuthUser, State(state): State<AppState>) -> ApiResult<StatusCode> {
+    crate::plex::disconnect(&state.db, user.id).await.map_err(pet_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// PUT /plex — ask each time or do it by itself.
+pub async fn set_plex_options_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<PlexOptionsRequest>,
+) -> ApiResult<Json<crate::plex::PlexStatus>> {
+    crate::plex::set_options(&state.db, user.id, &body.mode, body.account_id, &body.quality).map(Json).map_err(pet_error)
+}
+
+/// GET /plex/titles — what the caller has to choose about.
+pub async fn list_plex_titles_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::plex::PlexTitle>>> {
+    crate::plex::titles(&state.db, user.id).map(Json).map_err(pet_error)
+}
+
+/// POST /plex/titles/answer — one title, or without `id` all that were in the
+/// list on connecting.
+pub async fn answer_plex_title_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<OptionalIdRequest>,
+) -> ApiResult<StatusCode> {
+    crate::plex::answered(&state.db, user.id, body.id).map_err(pet_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /plex/missing-season/{tmdb_id}
+pub async fn plex_missing_season_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+    Path(tmdb_id): Path<i64>,
+) -> ApiResult<Json<Option<i64>>> {
+    crate::plex::missing_season(&state.db, tmdb_id).await.map(Json).map_err(pet_error)
 }
 
 /// GET /peticiones/autodl — ids of the requests that download by themselves.

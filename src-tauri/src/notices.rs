@@ -60,12 +60,13 @@ pub const TABLES_SQL: &str = "
     );";
 
 /// What each person can switch off, with the kinds it covers.
-const TOPICS: [(&str, &[&str]); 5] = [
+const TOPICS: [(&str, &[&str]); 6] = [
     ("requests", &["request_accepted", "request_uploaded", "request_rejected", "request_note"]),
     ("new_requests", &["request_new"]),
     ("followed", &["followed"]),
     ("downloads", &["download_done"]),
     ("download_errors", &["download_failed"]),
+    ("plex", &["plex_new", "plex_followed", "plex_asked", "plex_voted", "plex_waiting", "plex_ended"]),
 ];
 
 /// The oldest ones go when a list grows past this.
@@ -104,10 +105,24 @@ fn topic_of(kind: &str) -> Option<&'static str> {
 /// Tells the open windows and browsers to reload their list. Carries nothing:
 /// every signed-in browser hears it.
 fn changed() {
+    tell("notices:changed");
+}
+
+/// An event without content, for every open window and browser.
+pub fn tell(event: &str) {
     if let Some(window) = APP.get().and_then(|a| a.get_webview_window("main")) {
-        window.emit("notices:changed", json!({})).ok();
+        window.emit(event, json!({})).ok();
     }
-    crate::ws_broadcast("notices:changed", json!({}));
+    crate::ws_broadcast(event, json!({}));
+}
+
+/// Leaves one notice for one person, from another slice (plex.rs).
+pub fn leave(db: &Db, user_id: i64, kind: &str, title: &str, data: &Value) -> Result<(), String> {
+    let added = add(&*db.conn()?, user_id, kind, title, data, None, chrono::Utc::now().timestamp())?;
+    if added {
+        changed();
+    }
+    Ok(())
 }
 
 // ── Storage ──────────────────────────────────────────────────────────────────
