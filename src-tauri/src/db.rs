@@ -281,7 +281,7 @@ const PETICIONES_TABLES_SQL: &str = "
 /// Tables holding web access, parents first. Kept from the running database
 /// when a backup is restored from the web interface. Static names: they are
 /// interpolated into SQL, so never build this from input.
-const WEB_ACCESS_TABLES: [&str; 7] = [
+const WEB_ACCESS_TABLES: [&str; 10] = [
     "web_users",
     "web_sessions",
     "web_otp_challenges",
@@ -289,6 +289,9 @@ const WEB_ACCESS_TABLES: [&str; 7] = [
     "telegram_subscriptions",
     "telegram_verify_tokens",
     "peticiones_accounts",
+    "notices",
+    "notice_off",
+    "notice_cursors",
 ];
 
 /// Live login material stripped from a downloaded backup.
@@ -512,7 +515,7 @@ pub struct WatchlistAutoItem {
 /// let a watched show match (and auto-download) a movie sharing its id.
 /// Rows whose type is unknown or not movie/tv (e.g. legacy "documentary")
 /// still match, as before.
-const WATCHLIST_TYPE_MATCH: &str = "(COALESCE(NULLIF(m.tmdb_type, ''), m.media_type) IS NULL
+pub(crate) const WATCHLIST_TYPE_MATCH: &str = "(COALESCE(NULLIF(m.tmdb_type, ''), m.media_type) IS NULL
         OR COALESCE(NULLIF(m.tmdb_type, ''), m.media_type) NOT IN ('movie', 'tv')
         OR COALESCE(NULLIF(m.tmdb_type, ''), m.media_type) = w.tmdb_type)";
 
@@ -547,6 +550,12 @@ pub fn retain_latest_season_candidates(items: Vec<WatchlistAutoItem>) -> Vec<Wat
 
 
 impl Db {
+    /// The connection, for slices that keep their own tables (notices.rs).
+    /// Never hold it across an `.await`.
+    pub(crate) fn conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+        self.conn.lock().map_err(|e| e.to_string())
+    }
+
     fn default_folder_types() -> String {
         DEFAULT_FOLDER_TYPES.to_string()
     }
@@ -1215,6 +1224,7 @@ impl Db {
         ).ok();
 
         conn.execute_batch(PETICIONES_TABLES_SQL)?;
+        conn.execute_batch(crate::notices::TABLES_SQL)?;
         Self::migrate_peticiones_to_accounts(conn)?;
 
         // One-time backfill: seed grab-history from already-completed downloads
@@ -2406,9 +2416,11 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM web_users WHERE id=?1", params![id])
             .map_err(|e| e.to_string())?;
-        // No FK (user 0 is the desktop): drop the request-server link by hand.
-        conn.execute("DELETE FROM peticiones_accounts WHERE user_id=?1", params![id])
-            .map_err(|e| e.to_string())?;
+        // No FK (user 0 is the desktop): drop what is theirs by hand.
+        for table in ["peticiones_accounts", "notices", "notice_off", "notice_cursors"] {
+            conn.execute(&format!("DELETE FROM {table} WHERE user_id=?1"), params![id])
+                .map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 
@@ -3093,6 +3105,11 @@ impl Db {
             "telegram_subscriptions",
             "telegram_verify_tokens",
             "peticiones_accounts",
+            "notices",
+            "notice_off",
+            "notice_cursors",
+            "followed_titles",
+            "followed_seen",
         ] {
             tx.execute(&format!("DELETE FROM {table}"), [])
                 .map_err(|e| format!("factory reset: {table}: {e}"))?;
@@ -4451,6 +4468,16 @@ impl Db {
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// Every link to a request server: (user, FTP account).
+    pub fn peticiones_links(&self) -> Result<Vec<(i64, i64)>, String> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare("SELECT user_id, account_id FROM peticiones_accounts ORDER BY user_id, account_id")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
 
     /// Linked accounts with staff rights (admin/owner) on `server_url`, as

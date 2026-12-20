@@ -638,6 +638,12 @@ pub async fn ask(
     Ok(AskResult { outcome: done.outcome, request: from(who, done.request) })
 }
 
+/// What happened to this user's requests after notice `after` (for the bell).
+pub async fn notices(db: &Db, who: Who, after: Option<i64>) -> Result<crate::notices::RemoteNotices, PetError> {
+    let path = after.map_or("/api/notices".to_string(), |id| format!("/api/notices?after={id}"));
+    required(with_session(db, who, Method::GET, &path, None).await?)
+}
+
 fn check_ask(media_type: &str, tmdb_id: i64, season: Option<i64>) -> Result<(), PetError> {
     if tmdb_id <= 0 {
         return Err(PetError::Invalid("Título no válido.".to_string()));

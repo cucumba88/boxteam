@@ -1345,8 +1345,8 @@ const messages = {
   },
   "settingsNav.notifications": { es: "Avisos", en: "Notifications" },
   "settingsNav.notificationsDesc": {
-    es: "Avisos por Telegram: el canal de anuncios de subidas y tus avisos personales.",
-    en: "Telegram notifications: the upload announcement channel and your personal alerts.",
+    es: "La campana de la app, el canal de anuncios de subidas y tus avisos por Telegram.",
+    en: "The bell in the app, the upload announcement channel and your Telegram alerts.",
   },
   "settingsNav.system": { es: "Sistema", en: "System" },
   "settingsNav.systemDesc": {

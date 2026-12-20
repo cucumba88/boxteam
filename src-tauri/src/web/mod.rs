@@ -220,6 +220,9 @@ fn build_router(state: AppState) -> Router {
         .route("/peticiones/profile",                   get(handlers::peticiones_profile_handler))
         .route("/peticiones/telegram",                  post(handlers::peticiones_telegram_handler))
         .route("/peticiones/test",                      post(handlers::test_peticiones_handler))
+        .route("/notices",                              get(handlers::list_notices_handler))
+        .route("/notices/read",                         post(handlers::read_notices_handler))
+        .route("/notices/topics",                       put(handlers::set_notice_topic_handler))
         .route("/ws",                                   get(handlers::ws_handler))
         .layer(auth_mw)
         .with_state(api_state);
