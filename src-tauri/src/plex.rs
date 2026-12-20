@@ -19,6 +19,7 @@ use reqwest::{Method, StatusCode};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tauri::Manager;
 use tokio::sync::Notify;
 
 use crate::db::Db;
@@ -36,6 +37,9 @@ pub const TABLES_SQL: &str = "
         -- FTP account and quality the automatic mode asks with.
         account_id INTEGER,
         quality    TEXT    NOT NULL DEFAULT 'hd',
+        -- Automatic mode also downloads, with this quality profile.
+        auto_download INTEGER NOT NULL DEFAULT 0,
+        profile_id INTEGER,
         -- The list it had on connecting is already in plex_titles.
         listed     INTEGER NOT NULL DEFAULT 0
     );
@@ -56,6 +60,13 @@ pub const TABLES_SQL: &str = "
         tries     INTEGER NOT NULL DEFAULT 0,
         UNIQUE (user_id, plex_key)
     );";
+
+/// Columns an install from before them lacks.
+pub fn migrate(c: &Connection) {
+    for column in ["auto_download INTEGER NOT NULL DEFAULT 0", "profile_id INTEGER"] {
+        c.execute_batch(&format!("ALTER TABLE plex_accounts ADD COLUMN {column};")).ok();
+    }
+}
 
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -91,6 +102,9 @@ pub struct PlexStatus {
     pub mode: String,
     pub account_id: Option<i64>,
     pub quality: String,
+    /// Automatic mode also downloads what it follows or asks for.
+    pub auto_download: bool,
+    pub profile_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -122,6 +136,8 @@ struct Account {
     auto: bool,
     account_id: Option<i64>,
     quality: String,
+    auto_download: bool,
+    profile_id: Option<i64>,
     listed: bool,
 }
 
@@ -253,7 +269,7 @@ pub fn status(db: &Db, user_id: i64) -> Result<PlexStatus, PetError> {
     db.conn()
         .and_then(|c| {
             c.query_row(
-                "SELECT username, token <> '', mode, account_id, quality FROM plex_accounts WHERE user_id = ?1",
+                "SELECT username, token <> '', mode, account_id, quality, auto_download, profile_id FROM plex_accounts WHERE user_id = ?1",
                 params![user_id],
                 |r| {
                     let alive: bool = r.get(1)?;
@@ -264,6 +280,8 @@ pub fn status(db: &Db, user_id: i64) -> Result<PlexStatus, PetError> {
                         mode: r.get(2)?,
                         account_id: r.get(3)?,
                         quality: r.get(4)?,
+                        auto_download: r.get(5)?,
+                        profile_id: r.get(6)?,
                     })
                 },
             )
@@ -278,6 +296,8 @@ pub fn status(db: &Db, user_id: i64) -> Result<PlexStatus, PetError> {
                 mode: "ask".into(),
                 account_id: None,
                 quality: "hd".into(),
+                auto_download: false,
+                profile_id: None,
             })
         })
         .map_err(PetError::Upstream)
@@ -384,15 +404,26 @@ pub async fn disconnect(db: &Db, user_id: i64) -> Result<(), PetError> {
     Ok(())
 }
 
-pub fn set_options(db: &Db, user_id: i64, mode: &str, account_id: Option<i64>, quality: &str) -> Result<PlexStatus, PetError> {
+/// `download` and `profile_id` stay as they were when they don't come.
+pub fn set_options(
+    db: &Db,
+    user_id: i64,
+    mode: &str,
+    account_id: Option<i64>,
+    quality: &str,
+    download: Option<bool>,
+    profile_id: Option<i64>,
+) -> Result<PlexStatus, PetError> {
     if !matches!(mode, "ask" | "auto") || !matches!(quality, "hd" | "uhd") {
         return Err(PetError::Invalid("Opción no válida.".to_string()));
     }
     db.conn()
         .and_then(|c| {
             c.execute(
-                "UPDATE plex_accounts SET mode = ?2, account_id = ?3, quality = ?4 WHERE user_id = ?1",
-                params![user_id, mode, account_id, quality],
+                "UPDATE plex_accounts SET mode = ?2, account_id = ?3, quality = ?4,
+                    auto_download = COALESCE(?5, auto_download), profile_id = COALESCE(?6, profile_id)
+                 WHERE user_id = ?1",
+                params![user_id, mode, account_id, quality, download, profile_id],
             )
             .map_err(|e| e.to_string())?;
             if mode == "ask" {
@@ -503,7 +534,7 @@ fn changed() {
 fn accounts(db: &Db) -> Result<Vec<Account>, String> {
     let c = db.conn()?;
     let mut stmt = c
-        .prepare("SELECT user_id, token, mode = 'auto', account_id, quality, listed FROM plex_accounts WHERE token <> ''")
+        .prepare("SELECT user_id, token, mode = 'auto', account_id, quality, auto_download, profile_id, listed FROM plex_accounts WHERE token <> ''")
         .map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map([], |r| {
@@ -513,7 +544,9 @@ fn accounts(db: &Db) -> Result<Vec<Account>, String> {
                 auto: r.get(2)?,
                 account_id: r.get(3)?,
                 quality: r.get(4)?,
-                listed: r.get(5)?,
+                auto_download: r.get(5)?,
+                profile_id: r.get(6)?,
+                listed: r.get(7)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -729,11 +762,11 @@ async fn act(db: &Db, a: &Account, t: &Title) -> Result<Done, PetError> {
     let Some(tmdb_id) = t.tmdb_id else { return Ok(Done::Ask) };
     let (has, followed) = has_and_followed(db, t.id).map_err(PetError::Upstream)?;
     if has {
-        if followed {
+        if followed && !(a.auto_download && !downloads(db, tmdb_id).map_err(PetError::Upstream)?) {
             return Ok(Done::Nothing);
         }
-        follow(db, t, tmdb_id).map_err(PetError::Upstream)?;
-        return Ok(Done::Told("plex_followed", json!({})));
+        follow(db, a, t, tmdb_id).map_err(PetError::Upstream)?;
+        return Ok(Done::Told("plex_followed", json!({ "download": a.auto_download })));
     }
     let links = crate::peticiones::statuses(db, a.user_id).await?;
     let mut connected = links.iter().filter(|l| l.connected);
@@ -757,14 +790,20 @@ async fn act(db: &Db, a: &Account, t: &Title) -> Result<Done, PetError> {
         .find(|r| r.media_type == t.tmdb_type && r.tmdb_id == tmdb_id && r.season == season);
     match &there {
         // Asking again would change the quality they chose by hand.
-        Some(r) if r.voted_by_me && r.status != "rejected" => return Ok(Done::Nothing),
+        Some(r) if r.voted_by_me && r.status != "rejected" => {
+            download_when_there(db, a, t, tmdb_id, who.account_id, r.id, season).map_err(PetError::Upstream)?;
+            return Ok(Done::Nothing);
+        }
         Some(r) if matches!(r.status.as_str(), "rejected" | "uploaded") => return Ok(Done::Ask),
         _ => {}
     }
     match crate::peticiones::ask(db, who, &t.tmdb_type, tmdb_id, season, Some(a.quality.clone()), None).await {
         Ok(done) => {
             let kind = if done.outcome == "created" { "plex_asked" } else { "plex_voted" };
-            let extra = json!({ "account_id": who.account_id, "request_id": done.request.id, "season": season });
+            download_when_there(db, a, t, tmdb_id, who.account_id, done.request.id, season).map_err(PetError::Upstream)?;
+            let extra = json!({
+                "account_id": who.account_id, "request_id": done.request.id, "season": season, "download": a.auto_download,
+            });
             Ok(Done::Told(kind, extra))
         }
         // Every request server says it with these words.
@@ -773,19 +812,57 @@ async fn act(db: &Db, a: &Account, t: &Title) -> Result<Done, PetError> {
     }
 }
 
-fn follow(db: &Db, t: &Title, tmdb_id: i64) -> Result<(), String> {
-    let profile = db.get_quality_profiles().ok().and_then(|p| p.into_iter().next()).map_or(1, |p| p.id);
+/// The chosen quality profile while it exists, else the first one.
+fn profile(db: &Db, a: &Account) -> i64 {
+    let ids: Vec<i64> = db.get_quality_profiles().unwrap_or_default().into_iter().map(|p| p.id).collect();
+    a.profile_id.filter(|id| ids.contains(id)).or(ids.first().copied()).unwrap_or(1)
+}
+
+/// Followed and already downloading by itself.
+fn downloads(db: &Db, tmdb_id: i64) -> Result<bool, String> {
+    db.conn()?
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM watchlist WHERE user_id = 0 AND tmdb_id = ?1 AND auto_download = 1)",
+            params![tmdb_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// Marks a request to download once it is uploaded, unless it already was
+/// (with a profile chosen by hand, maybe).
+fn download_when_there(
+    db: &Db,
+    a: &Account,
+    t: &Title,
+    tmdb_id: i64,
+    account_id: i64,
+    request: i64,
+    season: Option<i64>,
+) -> Result<(), String> {
+    if !a.auto_download || db.peticion_autodl_list()?.iter().any(|m| m.account_id == account_id && m.peticion_id == request) {
+        return Ok(());
+    }
+    db.set_peticion_autodl(account_id, request, tmdb_id, &t.tmdb_type, season, &t.title, profile(db, a), true)
+}
+
+fn follow(db: &Db, a: &Account, t: &Title, tmdb_id: i64) -> Result<(), String> {
+    // Downloading a whole series because it is in a list would be too much.
+    let scope = if a.auto_download && t.tmdb_type == "tv" { "latest" } else { "all" };
     let poster = t.poster.as_ref().map(|p| format!("https://image.tmdb.org/t/p/w500{p}"));
     db.add_watchlist_item(
-        0, tmdb_id, &t.tmdb_type, &t.title, None, poster.as_deref(), None, None, None, None, None, None, "all", false, profile,
+        0, tmdb_id, &t.tmdb_type, &t.title, None, poster.as_deref(), None, None, None, None, None, None, scope,
+        a.auto_download, profile(db, a),
     )?;
     // What it already has is not news.
     crate::notices::followed(db);
     Ok(())
 }
 
-async fn act_all(db: &Db, a: &Account) -> Result<bool, String> {
+/// Whether anything changed, and whether there is something to download now.
+async fn act_all(db: &Db, a: &Account) -> Result<(bool, bool), String> {
     let mut any = false;
+    let mut download = false;
     for t in pending(db, a.user_id, "'auto', 'waiting'")? {
         let (state, kind, extra) = match act(db, a, &t).await {
             Ok(Done::Told(kind, extra)) => ("done", Some(kind), extra),
@@ -802,21 +879,27 @@ async fn act_all(db: &Db, a: &Account) -> Result<bool, String> {
             Err(PetError::Upstream(_)) => continue,
         };
         set_state(db, t.id, state)?;
+        download |= kind == Some("plex_followed") && a.auto_download;
         if let Some(kind) = kind {
             notice(db, a, &t, kind, extra)?;
         }
         any = true;
     }
-    Ok(any)
+    Ok((any, download))
 }
 
-async fn round(db: &Db) {
+/// True when there is something to download now.
+async fn round(db: &Db) -> bool {
     let list = match accounts(db) {
-        Ok(l) if l.is_empty() => return,
+        Ok(l) if l.is_empty() => return false,
         Ok(l) => l,
-        Err(e) => return eprintln!("[plex] {e}"),
+        Err(e) => {
+            eprintln!("[plex] {e}");
+            return false;
+        }
     };
-    let Ok(client) = client_id(db) else { return };
+    let Ok(client) = client_id(db) else { return false };
+    let mut download = false;
     for a in list {
         let mut any = false;
         let mut read = read_list(db, &client, &a).await;
@@ -827,7 +910,10 @@ async fn round(db: &Db) {
         }
         match read {
             Ok(_) => match act_all(db, &a).await {
-                Ok(done) => any |= done,
+                Ok((done, get)) => {
+                    any |= done;
+                    download |= get;
+                }
                 Err(e) => eprintln!("[plex] {e}"),
             },
             Err(PlexError::Ended) => {
@@ -844,6 +930,7 @@ async fn round(db: &Db) {
             changed();
         }
     }
+    download
 }
 
 fn session_ended(db: &Db, a: &Account) -> Result<(), String> {
@@ -858,10 +945,13 @@ fn session_ended(db: &Db, a: &Account) -> Result<(), String> {
 }
 
 /// Starts looking at the lists every few minutes, window open or not.
-pub fn start(db: Db) {
+pub fn start(app: tauri::AppHandle, db: Db, queue: crate::downloads::SharedQueue) {
     tauri::async_runtime::spawn(async move {
         loop {
-            round(&db).await;
+            if round(&db).await {
+                let window = app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false));
+                crate::commands::trigger_watchlist_auto_downloads(db.clone(), queue.clone(), window).await;
+            }
             // A long first list goes on at once, without the wait.
             let more = db
                 .conn()
@@ -909,8 +999,10 @@ pub fn set_plex_options(
     mode: String,
     account_id: Option<i64>,
     quality: String,
+    auto_download: Option<bool>,
+    profile_id: Option<i64>,
 ) -> Result<PlexStatus, String> {
-    Ok(set_options(&db, 0, &mode, account_id, &quality)?)
+    Ok(set_options(&db, 0, &mode, account_id, &quality, auto_download, profile_id)?)
 }
 
 #[tauri::command]
@@ -1058,12 +1150,12 @@ mod tests {
         let db = Db::in_memory_for_tests();
         let a = connect(&db, 0);
         keep(&db, &a, &[entry("a", "movie")]).expect("list");
-        set_options(&db, 0, "auto", Some(1), "uhd").expect("auto");
+        set_options(&db, 0, "auto", Some(1), "uhd", None, None).expect("auto");
         identified(&db, "a", Some(10), "waiting");
         assert!(titles(&db, 0).expect("titles")[0].waiting);
-        set_options(&db, 0, "ask", None, "hd").expect("ask");
+        set_options(&db, 0, "ask", None, "hd", None, None).expect("ask");
         assert!(!titles(&db, 0).expect("titles")[0].waiting);
-        assert!(set_options(&db, 0, "siempre", None, "hd").is_err());
+        assert!(set_options(&db, 0, "siempre", None, "hd", None, None).is_err());
     }
 
     #[tokio::test]
@@ -1078,7 +1170,7 @@ mod tests {
         db.save_config(&config).expect("save config");
         let a = connect(&db, 0);
         keep(&db, &a, &[entry("a", "movie"), entry("b", "movie")]).expect("list");
-        set_options(&db, 0, "auto", None, "hd").expect("auto");
+        set_options(&db, 0, "auto", None, "hd", None, None).expect("auto");
         identified(&db, "a", Some(10), "auto");
         identified(&db, "b", Some(20), "auto");
         file(&db, 10, "movie");
@@ -1088,5 +1180,47 @@ mod tests {
         assert_eq!(kinds, ["plex_new", "plex_followed"]);
         assert_eq!(titles(&db, 0).expect("titles").iter().map(|t| t.tmdb_id).collect::<Vec<_>>(), [Some(20)]);
         assert_eq!(db.get_watchlist(0).expect("watchlist").len(), 1);
+        assert!(!downloads(&db, 10).expect("downloads"), "off until chosen");
+    }
+
+    #[tokio::test]
+    async fn automatic_downloads_only_when_chosen_and_the_last_season_of_a_series() {
+        let db = Db::in_memory_for_tests();
+        let a = connect(&db, 0);
+        keep(&db, &a, &[entry("a", "movie"), entry("b", "tv")]).expect("list");
+        let st = set_options(&db, 0, "auto", None, "hd", Some(true), Some(2)).expect("auto");
+        assert!(st.auto_download);
+        // An older client that doesn't send them changes neither.
+        let st = set_options(&db, 0, "auto", None, "uhd", None, None).expect("quality");
+        assert_eq!((st.auto_download, st.profile_id), (true, Some(2)));
+        identified(&db, "a", Some(10), "auto");
+        identified(&db, "b", Some(20), "auto");
+        file(&db, 10, "movie");
+        file(&db, 20, "tv");
+        // Followed by hand, without downloading: adding it to the list turns it on.
+        db.add_watchlist_item(0, 10, "movie", "A", None, None, None, None, None, None, None, None, "all", false, 1).expect("followed");
+        assert_eq!(act_all(&db, &account(&db, 0)).await.expect("act"), (true, true));
+        let list = db.get_watchlist(0).expect("watchlist");
+        let of = |id: i64| list.iter().find(|w| w.tmdb_id == id).map(|w| (w.scope.as_str(), w.auto_download == 1)).expect("followed");
+        assert_eq!(of(10), ("all", true));
+        assert_eq!(of(20), ("latest", true));
+    }
+
+    #[test]
+    fn a_request_is_marked_once_and_keeps_its_profile() {
+        let db = Db::in_memory_for_tests();
+        let mut a = connect(&db, 0);
+        let t = Title {
+            id: 1, plex_key: "a".into(), tmdb_type: "tv".into(), title: "A".into(), tmdb_id: Some(10), poster: None, first: false,
+            state: "auto".into(),
+        };
+        download_when_there(&db, &a, &t, 10, 1, 7, Some(1)).expect("off");
+        assert!(db.peticion_autodl_list().expect("list").is_empty());
+        a.auto_download = true;
+        db.set_peticion_autodl(1, 8, 10, "tv", Some(1), "A", 99, true).expect("by hand");
+        download_when_there(&db, &a, &t, 10, 1, 7, Some(1)).expect("on");
+        download_when_there(&db, &a, &t, 10, 1, 8, Some(1)).expect("kept");
+        let marks: Vec<_> = db.peticion_autodl_list().expect("list").iter().map(|m| (m.peticion_id, m.profile_id)).collect();
+        assert_eq!(marks, [(7, profile(&db, &a)), (8, 99)]);
     }
 }

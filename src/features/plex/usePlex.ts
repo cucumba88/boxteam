@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onBackendChange } from "../../lib/backendEvents";
 import { call } from "../../lib/transport";
-import { errorMessage, type PeticionQuality } from "../peticiones/types";
-import type { PlexLogin, PlexLoginState, PlexMode, PlexStatus, PlexTitle } from "./types";
+import { errorMessage } from "../peticiones/types";
+import type { PlexLogin, PlexLoginState, PlexOptions, PlexStatus, PlexTitle } from "./types";
 
 const LOGIN_POLL_MS = 2000;
 const CHANGED = "plex:changed";
@@ -50,7 +50,8 @@ export interface UsePlexAccountReturn {
   connect: () => Promise<string | null>;
   cancel: () => void;
   disconnect: () => Promise<void>;
-  setOptions: (mode: PlexMode, accountId: number | null, quality: PeticionQuality) => Promise<void>;
+  /** False if it couldn't be saved. */
+  setOptions: (options: PlexOptions) => Promise<boolean>;
 }
 
 export function usePlexAccount(expiredText: string): UsePlexAccountReturn {
@@ -112,9 +113,10 @@ export function usePlexAccount(expiredText: string): UsePlexAccountReturn {
   }, [run]);
 
   const setOptions = useCallback(
-    async (mode: PlexMode, accountId: number | null, quality: PeticionQuality) => {
-      await run(() => call<PlexStatus>("set_plex_options", { mode, accountId, quality }));
+    async (options: PlexOptions) => {
+      const saved = await run(() => call<PlexStatus>("set_plex_options", { ...options }));
       announce();
+      return saved != null;
     },
     [run],
   );

@@ -1230,6 +1230,7 @@ impl Db {
         conn.execute_batch(PETICIONES_TABLES_SQL)?;
         conn.execute_batch(crate::notices::TABLES_SQL)?;
         conn.execute_batch(crate::plex::TABLES_SQL)?;
+        crate::plex::migrate(conn);
         conn.execute_batch(crate::stats::TABLES_SQL)?;
         Self::migrate_peticiones_to_accounts(conn)?;
 

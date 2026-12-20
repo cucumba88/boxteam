@@ -412,7 +412,7 @@ pub fn run() {
             // Spawn WEBGUI HTTP server if enabled in config
             web::spawn_if_enabled(db.clone(), queue.clone(), app.handle().clone());
             notices::start(app.handle().clone(), db.clone());
-            plex::start(db.clone());
+            plex::start(app.handle().clone(), db.clone(), queue.clone());
             let current_version = app.package_info().version.to_string();
 
             let handle = app.handle().clone();

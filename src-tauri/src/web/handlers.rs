@@ -2154,7 +2154,8 @@ pub async fn set_plex_options_handler(
     State(state): State<AppState>,
     Json(body): Json<PlexOptionsRequest>,
 ) -> ApiResult<Json<crate::plex::PlexStatus>> {
-    crate::plex::set_options(&state.db, user.id, &body.mode, body.account_id, &body.quality).map(Json).map_err(pet_error)
+    crate::plex::set_options(&state.db, user.id, &body.mode, body.account_id, &body.quality, body.auto_download, body.profile_id)
+        .map(Json).map_err(pet_error)
 }
 
 /// GET /plex/titles — what the caller has to choose about.

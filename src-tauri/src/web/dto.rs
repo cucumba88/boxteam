@@ -390,4 +390,8 @@ pub struct PlexOptionsRequest {
     #[serde(default)]
     pub account_id: Option<i64>,
     pub quality: String,
+    #[serde(default)]
+    pub auto_download: Option<bool>,
+    #[serde(default)]
+    pub profile_id: Option<i64>,
 }
