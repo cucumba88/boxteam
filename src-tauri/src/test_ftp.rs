@@ -196,10 +196,18 @@ async fn session(socket: TcpStream, state: Arc<Mutex<State>>) {
                     .collect();
                 names.sort();
                 names.dedup();
+                let files: Vec<(String, usize)> = state.lock().unwrap().files.iter()
+                    .filter_map(|(k, v)| Some((k.strip_prefix(&prefix)?.to_string(), v.len())))
+                    .filter(|(name, _)| !name.contains('/'))
+                    .collect();
                 write.write_all(b"150 listing\r\n").await.ok();
                 if let Ok(Ok((mut conn, _))) = tokio::time::timeout(Duration::from_secs(5), l.accept()).await {
                     for n in names {
                         let row = format!("drwxr-xr-x 1 user group 0 Jan 01 00:00 {n}\r\n");
+                        conn.write_all(row.as_bytes()).await.ok();
+                    }
+                    for (n, size) in files {
+                        let row = format!("-rw-r--r-- 1 user group {size} Jan 01 00:00 {n}\r\n");
                         conn.write_all(row.as_bytes()).await.ok();
                     }
                     conn.shutdown().await.ok();

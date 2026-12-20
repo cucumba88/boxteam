@@ -107,7 +107,7 @@ const media = [
   indexed_at: "2026-01-01",
 }));
 let peticiones = [
-  { id: 1, media_type: "movie", tmdb_id: 102, season: null, title: TITLE(102), year: 2020, poster_path: null, status: "pending", reject_reason: null, created_by: "otra", created_at: 1, updated_at: 1, votes: 2, voted_by_me: false },
+  { id: 1, account_id: 1, media_type: "movie", tmdb_id: 102, season: null, title: TITLE(102), year: 2020, poster_path: null, status: "pending", reject_reason: null, created_by: "otra", created_at: 1, updated_at: 1, votes: 2, voted_by_me: false },
 ];
 let watchlist = [
   { id: 1, user_id: 0, tmdb_id: 103, tmdb_type: "movie", title: TITLE(103), scope: "all", auto_download: 0, profile_id: 1, added_at: "2026-01-01", library_count: 0, library_status: "pending" },
@@ -134,11 +134,14 @@ function placeholder(path) {
 
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
+  "/api/notices": { unread: 0, notices: [], off: [] },
+  "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
   "/api/settings/has-config": true,
   "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es" },
   "/api/indexing/status": { running: false },
   "/api/uploads": { paused: false, queue_mode: false, items: [] },
   "/api/peticiones/account": { server_url: "https://peticiones.example.invalid", connected: true, username: "e2e", role: "user" },
+  "/api/peticiones/accounts": [{ account_id: 1, server_url: "https://peticiones.example.invalid", connected: true, username: "e2e", role: "user" }],
 };
 
 const executablePath = process.env.BOXTEAM_E2E_BROWSER || undefined;
@@ -271,7 +274,7 @@ try {
     // 100 = Netflix (8) + Prime Video (119), both with TMDB logos.
     const logos = card("movie", 100).locator("[data-card-platforms] img");
     assert.equal(await logos.count(), 2);
-    assert.match(await logos.first().getAttribute("src"), /image\.tmdb\.org\/t\/p\/w92\/logo-8\.jpg$/);
+    assert.match(await logos.first().getAttribute("src"), /logo-8\.jpg$|^data:image\//);
     assert.equal(await card("tv", 5100).locator("[data-card-episode]").textContent(), "T2 · E2");
     const shown = await page.locator("[data-card-platforms]").evaluateAll((els) => els.map((e) => e.dataset.cardPlatforms));
     assert.ok(shown.length > 0 && shown.every((ids) => !ids.split(",").includes("2")), "only chip platforms on posters");
@@ -286,10 +289,10 @@ try {
 
   await check("platform chips use TMDB's logos (app glyph as fallback) and filter every row", async () => {
     const netflix = page.locator('[data-platform-chip="8"]');
-    assert.match(await netflix.locator("img").getAttribute("src"), /logo-8\.jpg$/);
+    assert.match(await netflix.locator("img").getAttribute("src"), /logo-8\.jpg$|^data:image\//);
     const max = page.locator('[data-platform-chip="1899"]');
     assert.match(await max.textContent(), /Max/);
-    assert.equal(await max.locator("img").count(), 0, "not in TMDB's (mocked) list");
+    assert.equal(await max.locator("img").count(), 1, "bundled logo");
     await netflix.click();
     assert.equal(await netflix.getAttribute("aria-pressed"), "true");
     await card("movie", 1000 + 8 * 20 + 100).waitFor();
@@ -306,7 +309,7 @@ try {
     await ask.getByText(TITLE(104)).waitFor();
     await ask.getByRole("button", { name: "Pedir", exact: true }).click();
     await page.getByText("Petición enviada").first().waitFor();
-    const post = calls.find((c) => c.method === "POST" && c.path === "/api/peticiones");
+    const post = calls.find((c) => c.method === "POST" && c.path === "/api/peticiones?account_id=1");
     assert.deepEqual([post.body.media_type, post.body.tmdb_id, post.body.season], ["movie", 104, null]);
     await page.waitForTimeout(300);
     assert.match(await card("movie", 104).getAttribute("aria-label"), /Pedida/);
@@ -365,7 +368,7 @@ try {
     await ask.getByLabel("Temporada").selectOption("1");
     await ask.getByRole("button", { name: "Pedir", exact: true }).click();
     await page.getByText("Petición enviada").first().waitFor();
-    const post = calls.filter((c) => c.method === "POST" && c.path === "/api/peticiones").at(-1);
+    const post = calls.filter((c) => c.method === "POST" && c.path === "/api/peticiones?account_id=1").at(-1);
     assert.deepEqual([post.body.media_type, post.body.tmdb_id, post.body.season], ["tv", 5201, 1]);
     await page.getByRole("tab", { name: "Todo" }).click();
     await card("movie", 100).waitFor();
@@ -397,12 +400,13 @@ if (!mobile) {
         get_discover_providers: () => ["GET", "/api/discover/providers"],
         get_watchlist: () => ["GET", "/api/watchlist"],
         get_peticiones_status: () => ["GET", "/api/peticiones/account"],
+        list_peticiones_accounts: () => ["GET", "/api/peticiones/accounts"],
         list_peticiones: () => ["GET", "/api/peticiones"],
         get_all_media: () => ["GET", "/api/media"],
         get_config: () => ["GET", "/api/settings"],
         get_indexing_status: () => ["GET", "/api/indexing/status"],
       };
-      const answers = { has_config: true, check_ftp_write_permission: true, get_downloads: [], get_uploads: { paused: false, queue_mode: false, items: [] }, get_quality_profiles: [], is_portable_mode: false, get_db_path: "/tmp/e2e/library.db", "plugin:app|version": "0.0.0-e2e" };
+      const answers = { list_peticiones_accounts: [], get_plex_account: { connected: false }, list_plex_titles: [], get_notices: { unread: 0, notices: [], off: [] }, has_config: true, check_ftp_write_permission: true, get_downloads: [], get_uploads: { paused: false, queue_mode: false, items: [] }, get_quality_profiles: [], is_portable_mode: false, get_db_path: "/tmp/e2e/library.db", "plugin:app|version": "0.0.0-e2e" };
       let cb = 0;
       window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
       window.__TAURI_INTERNALS__ = {

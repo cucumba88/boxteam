@@ -15,13 +15,13 @@ export function announceOpenCount(count: number): void {
   window.dispatchEvent(new CustomEvent<number>(OPEN_COUNT_EVENT, { detail: count }));
 }
 
-/** Open requests, for the navigation menu. null = not known (yet). */
-export function usePeticionesOpenCount(connected: boolean): number | null {
+/** Open requests of these FTP accounts, for the navigation menu. null = not known (yet). */
+export function usePeticionesOpenCount(accounts: number[]): number | null {
   const [count, setCount] = useState<number | null>(null);
   const updatedAt = useRef(0);
 
   useEffect(() => {
-    if (!connected) {
+    if (accounts.length === 0) {
       setCount(null);
       return;
     }
@@ -35,13 +35,16 @@ export function usePeticionesOpenCount(connected: boolean): number | null {
     };
     const load = async () => {
       const id = ++seq;
-      try {
-        const open = await call<Peticion[]>("list_peticiones", { filter: "open" });
-        if (alive && id === seq) store(open.length);
-      } catch (e) {
-        // Keep the last number; the tab itself shows what went wrong. An
-        // ended session drops the link on the backend: re-read the account.
-        if (alive && errorMessage(e).includes("Ajustes")) announcePeticionesAccountChange();
+      const lists = await Promise.allSettled(
+        accounts.map((accountId) => call<Peticion[]>("list_peticiones", { accountId, filter: "open" })),
+      );
+      if (!alive) return;
+      const answers = lists.flatMap((l) => (l.status === "fulfilled" ? [l.value.length] : []));
+      // With one failing, keep the last number; the tab itself shows what went
+      // wrong. An ended session drops the link on the backend: re-read it.
+      if (answers.length === lists.length && id === seq) store(answers.reduce((a, b) => a + b, 0));
+      if (lists.some((l) => l.status === "rejected" && errorMessage(l.reason).includes("Ajustes"))) {
+        announcePeticionesAccountChange();
       }
     };
     const onCount = (e: Event) => {
@@ -64,7 +67,7 @@ export function usePeticionesOpenCount(connected: boolean): number | null {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [connected]);
+  }, [accounts]);
 
   return count;
 }

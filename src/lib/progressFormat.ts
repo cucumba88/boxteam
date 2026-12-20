@@ -102,7 +102,7 @@ export function indexingView(
 /** "12 nuevos · 3 ya no están en el FTP" / "Sin cambios" / undefined if unknown. */
 export function completionSublabel(
   language: AppLanguage,
-  summary: { newItems: number | null; removed: number | null },
+  summary: { newItems: number | null; removed: number | null; failedAccounts?: string[] },
 ): string | undefined {
   if (summary.newItems == null) return undefined;
   const parts: string[] = [];
@@ -119,6 +119,8 @@ export function completionSublabel(
     parts.push(
       t(language, "toast.itemsRemoved", { count: formatCount(removed, language) }),
     );
+  if (summary.failedAccounts?.length)
+    parts.push(t(language, "accounts.notIndexed", { names: summary.failedAccounts.join(", ") }));
   return parts.length ? parts.join(" · ") : t(language, "toast.noNewItems");
 }
 

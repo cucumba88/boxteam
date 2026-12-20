@@ -41,11 +41,14 @@ export function useTelegramSetup({
   token,
   chatId,
   setChatId,
+  accountId,
 }: {
   language: AppLanguage;
   token: string;
   chatId: string;
   setChatId: (chatId: string) => void;
+  /** FTP account the channel is for (none = the main channel). */
+  accountId?: number;
 }) {
   const [check, setCheck] = useState<TelegramSetupCheck | null>(null);
   const [checkedKey, setCheckedKey] = useState("");
@@ -66,6 +69,7 @@ export function useTelegramSetup({
       const result = await call<TelegramSetupCheck>("check_telegram_setup", {
         token: token.trim(),
         chatId: chatId.trim(),
+        accountId,
       });
       if (request !== requestRef.current) return;
       setCheck(result);
@@ -84,7 +88,7 @@ export function useTelegramSetup({
     } finally {
       if (request === requestRef.current) setChecking(false);
     }
-  }, [token, chatId]);
+  }, [token, chatId, accountId]);
 
   // Re-check on its own a moment after the token or chat id changes, so
   // each step ticks green as soon as it's right.
@@ -115,6 +119,7 @@ export function useTelegramSetup({
     try {
       const chat = await call<DetectedChat>("detect_telegram_chat", {
         token: token.trim(),
+        accountId,
       });
       setChatId(chat.id);
       setDetectMsg(
@@ -127,14 +132,14 @@ export function useTelegramSetup({
       setDetectMsg(String(error));
       setDetectState("error");
     }
-  }, [language, token, setChatId]);
+  }, [language, token, setChatId, accountId]);
 
   const sendTest = useCallback(
     async (kind: "plain" | "sample") => {
       setTestState("running");
       setTestMsg("");
       try {
-        const args = { token: token.trim(), chatId: chatId.trim() };
+        const args = { token: token.trim(), chatId: chatId.trim(), accountId };
         if (kind === "plain") await call("test_telegram", args);
         else await call("test_telegram_upload_sample", args);
         setTestMsg(
@@ -151,7 +156,7 @@ export function useTelegramSetup({
         setTestState("error");
       }
     },
-    [language, token, chatId],
+    [language, token, chatId, accountId],
   );
 
   return {

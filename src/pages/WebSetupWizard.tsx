@@ -4,12 +4,17 @@ import AppIcon from "../components/AppIcon";
 import ApiKeysGuideLink from "../components/ApiKeysGuideLink";
 import { friendlyFtpError } from "../components/wizard/wizardUi";
 import FtpTlsFields from "../components/FtpTlsFields";
+import BoxteamUrlField, { checkBoxteamUrl } from "../features/accounts/BoxteamUrlField";
+import { errorMessage } from "../features/peticiones/types";
+import WizardAccounts from "../features/accounts/WizardAccounts";
+import { saveDraftAccounts } from "../features/accounts/draftAccounts";
+import type { FtpAccount } from "../features/accounts/types";
 import StepPeticiones from "../components/wizard/StepPeticiones";
 
 interface WebSetupWizardProps {
   onComplete: () => void;
-  /** Admins also get the optional Peticiones step (it picks a server URL). */
-  showPeticiones?: boolean;
+  /** Admins can also set up requests and more FTP accounts. */
+  isAdmin?: boolean;
 }
 
 interface FtpFields {
@@ -20,6 +25,7 @@ interface FtpFields {
   ftp_root: string;
   ftp_tls: boolean;
   ftp_tls_accept_invalid_certs: boolean;
+  peticiones_url: string;
 }
 
 const shellCard: React.CSSProperties = {
@@ -111,15 +117,38 @@ function authedFetch(path: string, options: RequestInit = {}) {
 
 function StepFTP({
   defaults,
+  extraAccounts,
+  onExtraAccounts,
+  isAdmin,
   onNext,
 }: {
   defaults: FtpFields;
+  extraAccounts: FtpAccount[];
+  onExtraAccounts: (accounts: FtpAccount[]) => void;
+  isAdmin: boolean;
   onNext: (f: FtpFields) => void;
 }) {
   const [form, setForm] = useState(defaults);
   const [testing, setTesting] = useState(false);
   const [testStatus, setTestStatus] = useState<"idle" | "ok" | "error">("idle");
   const [testError, setTestError] = useState("");
+
+  const [petError, setPetError] = useState("");
+  const [checking, setChecking] = useState(false);
+
+  const goOn = async () => {
+    setChecking(true);
+    setPetError("");
+    try {
+      await checkBoxteamUrl(form.peticiones_url, defaults.peticiones_url);
+    } catch (e: unknown) {
+      setPetError(errorMessage(e));
+      return;
+    } finally {
+      setChecking(false);
+    }
+    onNext({ ...form, peticiones_url: form.peticiones_url.trim() });
+  };
 
   const set =
     (key: keyof FtpFields) =>
@@ -165,17 +194,18 @@ function StepFTP({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (testStatus === "ok") onNext(form);
+        if (checking) return;
+        if (testStatus === "ok") void goOn();
         else if (!testing && form.ftp_host) void testConnection();
       }}
       style={{ display: "grid", gap: 20 }}
     >
       <div>
         <h2 style={{ margin: "0 0 6px", fontSize: 22, fontWeight: 800, letterSpacing: "-0.03em", color: "var(--color-text)" }}>
-          Servidor FTP
+          Cuentas FTP
         </h2>
         <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
-          BoxTeam se conecta a tu servidor FTP para indexar y descargar archivos.
+          BoxTeam se conecta a tus servidores FTP para indexar y descargar archivos. Necesitas al menos uno.
         </p>
       </div>
 
@@ -217,6 +247,22 @@ function StepFTP({
             }}
           />
 
+          {isAdmin && (
+            <BoxteamUrlField
+              language="es"
+              value={form.peticiones_url}
+              onChange={(peticiones_url) => {
+                setPetError("");
+                setForm((f) => ({ ...f, peticiones_url }));
+              }}
+            />
+          )}
+          {petError && (
+            <div role="alert" style={{ fontSize: 13, color: "var(--color-danger)" }}>
+              {petError}
+            </div>
+          )}
+
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <button
               type="button"
@@ -252,11 +298,21 @@ function StepFTP({
         </div>
       </section>
 
+      {isAdmin && (
+        <WizardAccounts
+          language="es"
+          main={{ host: form.ftp_host, port: form.ftp_port, user: form.ftp_user, root: form.ftp_root }}
+          mainReady={testStatus === "ok"}
+          accounts={extraAccounts}
+          onChange={onExtraAccounts}
+        />
+      )}
+
       <div style={{ display: "flex", justifyContent: "flex-end" }}>
         <button
           type="submit"
-          style={primaryBtn(testStatus !== "ok")}
-          disabled={testStatus !== "ok"}
+          style={primaryBtn(testStatus !== "ok" || checking)}
+          disabled={testStatus !== "ok" || checking}
           title={testStatus !== "ok" ? "Prueba la conexión antes de continuar" : undefined}
         >
           Siguiente
@@ -356,10 +412,9 @@ function StepTMDB({
 
 // ── Shell ─────────────────────────────────────────────────────────────────────
 
-export default function WebSetupWizard({ onComplete, showPeticiones = false }: WebSetupWizardProps) {
+export default function WebSetupWizard({ onComplete, isAdmin = false }: WebSetupWizardProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [tmdbKey, setTmdbKey] = useState("");
-  const [peticiones, setPeticiones] = useState({ peticiones_url: "", peticiones_user: "" });
   const [ftp, setFtp] = useState<FtpFields>({
     ftp_host: "",
     ftp_port: 21,
@@ -368,11 +423,15 @@ export default function WebSetupWizard({ onComplete, showPeticiones = false }: W
     ftp_root: "/",
     ftp_tls: false,
     ftp_tls_accept_invalid_certs: false,
+    peticiones_url: "",
   });
+  const [extraAccounts, setExtraAccounts] = useState<FtpAccount[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
 
-  const handleFinish = async (tmdbKey: string, peticionesUrl: string) => {
+  const withPeticiones = isAdmin && (ftp.peticiones_url !== "" || extraAccounts.some((a) => a.peticiones_url.trim()));
+
+  const handleFinish = async (tmdbKey: string) => {
     setSaving(true);
     setSaveError("");
     try {
@@ -380,11 +439,12 @@ export default function WebSetupWizard({ onComplete, showPeticiones = false }: W
       const existing = (await authedFetch("/settings").then((r) =>
         r.ok ? r.json() : {}
       )) as Record<string, unknown>;
+      const { peticiones_url, ...connection } = ftp;
       const config = {
         ...existing,
-        ...ftp,
+        ...connection,
         tmdb_api_key: tmdbKey,
-        ...(peticionesUrl ? { peticiones_url: peticionesUrl } : {}),
+        ...(peticiones_url ? { peticiones_url } : {}),
         default_language: existing.default_language ?? "es",
         download_folder: existing.download_folder ?? "/downloads",
         folder_types: existing.folder_types ?? "{}",
@@ -398,7 +458,9 @@ export default function WebSetupWizard({ onComplete, showPeticiones = false }: W
         const d = await res.json().catch(() => ({}));
         throw new Error(d.error ?? `Error ${res.status}`);
       }
-      onComplete();
+      await saveDraftAccounts(extraAccounts);
+      if (withPeticiones) setStep(3);
+      else onComplete();
     } catch (err: unknown) {
       setSaveError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -406,9 +468,9 @@ export default function WebSetupWizard({ onComplete, showPeticiones = false }: W
     }
   };
 
-  const STEPS = showPeticiones
-    ? ["Servidor FTP", "API de TMDB", "Peticiones"]
-    : ["Servidor FTP", "API de TMDB"];
+  const STEPS = withPeticiones
+    ? ["Cuentas FTP", "API de TMDB", "Peticiones"]
+    : ["Cuentas FTP", "API de TMDB"];
 
   return (
     <div
@@ -482,6 +544,9 @@ export default function WebSetupWizard({ onComplete, showPeticiones = false }: W
           {step === 1 && (
             <StepFTP
               defaults={ftp}
+              extraAccounts={extraAccounts}
+              onExtraAccounts={setExtraAccounts}
+              isAdmin={isAdmin}
               onNext={(f) => {
                 setFtp(f);
                 setStep(2);
@@ -494,11 +559,10 @@ export default function WebSetupWizard({ onComplete, showPeticiones = false }: W
               onBack={() => setStep(1)}
               onFinish={(key) => {
                 setTmdbKey(key);
-                if (showPeticiones) setStep(3);
-                else void handleFinish(key, "");
+                void handleFinish(key);
               }}
               saving={saving}
-              isLast={!showPeticiones}
+              isLast={!withPeticiones}
             />
           )}
           {step === 3 && (
@@ -508,21 +572,10 @@ export default function WebSetupWizard({ onComplete, showPeticiones = false }: W
                   Peticiones <span style={{ fontSize: 14, fontWeight: 600, color: "var(--color-text-muted)" }}>(opcional)</span>
                 </h2>
                 <p style={{ margin: 0, fontSize: 13, color: "var(--color-text-muted)" }}>
-                  Conecta tu cuenta para pedir películas y series desde BoxTeam.
+                  Conecta tu Telegram para pedir títulos y votar.
                 </p>
               </div>
-              <StepPeticiones
-                language="es"
-                defaults={peticiones}
-                onBack={() => setStep(2)}
-                busy={saving}
-                nextLabel={saving ? "Guardando..." : "Guardar y empezar"}
-                skipLabel={saving ? "Guardando..." : "Saltar y empezar"}
-                onNext={(choice) => {
-                  setPeticiones(choice);
-                  void handleFinish(tmdbKey, choice.peticiones_url);
-                }}
-              />
+              <StepPeticiones language="es" onFinish={onComplete} />
             </div>
           )}
           {saveError && (

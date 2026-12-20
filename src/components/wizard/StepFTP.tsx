@@ -4,6 +4,10 @@ import AppIcon from "../AppIcon";
 import FtpTlsFields from "../FtpTlsFields";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { t } from "../../utils/i18n";
+import BoxteamUrlField, { checkBoxteamUrl } from "../../features/accounts/BoxteamUrlField";
+import { errorMessage } from "../../features/peticiones/types";
+import WizardAccounts from "../../features/accounts/WizardAccounts";
+import type { FtpAccount } from "../../features/accounts/types";
 import type { WizardConfig } from "./types";
 import {
   WizardFooter,
@@ -36,12 +40,17 @@ const responsivePairGrid: React.CSSProperties = {
 
 export default function StepFTP({
   defaults,
+  extraAccounts,
+  onExtraAccounts,
   language,
   onNext,
   onBack,
   transitioning = false,
 }: {
   defaults: WizardConfig;
+  /** Accounts besides the first one. */
+  extraAccounts: FtpAccount[];
+  onExtraAccounts: (accounts: FtpAccount[]) => void;
   language: AppLanguage;
   onNext: (p: Partial<WizardConfig>) => void;
   onBack: () => void;
@@ -93,13 +102,32 @@ export default function StepFTP({
     }
   };
 
+  const [petUrl, setPetUrl] = useState(defaults.peticiones_url);
+  const [petError, setPetError] = useState("");
+  const [checking, setChecking] = useState(false);
+
+  const goOn = async () => {
+    setChecking(true);
+    setPetError("");
+    try {
+      await checkBoxteamUrl(petUrl, defaults.peticiones_url);
+    } catch (e: unknown) {
+      setPetError(errorMessage(e));
+      return;
+    } finally {
+      setChecking(false);
+    }
+    onNext({ ...form, ftp_host: form.ftp_host.trim(), peticiones_url: petUrl.trim() });
+  };
+
   const canTest = form.ftp_host.trim() !== "" && form.ftp_user.trim() !== "";
 
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (status === "ok") onNext({ ...form, ftp_host: form.ftp_host.trim() });
+        if (checking) return;
+        if (status === "ok") void goOn();
         else if (canTest && status !== "testing") void test();
       }}
       style={{ display: "grid", gap: 16 }}
@@ -109,7 +137,7 @@ export default function StepFTP({
           <div
             style={{
               ...responsivePairGrid,
-              gridTemplateColumns: "minmax(0, 1fr) minmax(120px, 180px)",
+              gridTemplateColumns: "minmax(0, 1fr) 110px",
             }}
           >
             <div style={wizardField}>
@@ -197,6 +225,42 @@ export default function StepFTP({
             }}
             onChange={(next) => update(next)}
           />
+
+          <BoxteamUrlField
+            language={language}
+            value={petUrl}
+            onChange={(url) => {
+              setPetUrl(url);
+              setPetError("");
+            }}
+          />
+          {petError && (
+            <div role="alert" style={{ ...wizardSubtext, color: "var(--color-danger)" }}>
+              {petError}
+            </div>
+          )}
+
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              style={wizardGhostBtn(status === "testing" || !canTest)}
+              onClick={test}
+              disabled={status === "testing" || !canTest}
+            >
+              <AppIcon name="activity" size={15} strokeWidth={2.1} />
+              {status === "testing"
+                ? t(language, "common.testing")
+                : t(language, "wizard.testConnection")}
+            </button>
+            {status === "ok" && (
+              <WizardStatusPill tone="success">
+                {t(language, "common.connected")}
+              </WizardStatusPill>
+            )}
+            {status === "stale" && (
+              <span style={wizardSubtext}>{t(language, "wizard.retestNeeded")}</span>
+            )}
+          </div>
         </div>
       </section>
 
@@ -227,36 +291,21 @@ export default function StepFTP({
         </div>
       )}
 
+      <WizardAccounts
+        language={language}
+        main={{ host: form.ftp_host, port: form.ftp_port, user: form.ftp_user, root: form.ftp_root }}
+        mainReady={status === "ok"}
+        accounts={extraAccounts}
+        onChange={onExtraAccounts}
+      />
+
       <WizardFooter
         language={language}
         onBack={onBack}
         nextType="submit"
         nextDisabled={status !== "ok"}
-        nextBusy={transitioning}
-        nextLabel={transitioning ? t(language, "common.loading") : undefined}
-        extra={
-          <>
-            <button
-              type="button"
-              style={wizardGhostBtn(status === "testing" || !canTest)}
-              onClick={test}
-              disabled={status === "testing" || !canTest}
-            >
-              <AppIcon name="activity" size={15} strokeWidth={2.1} />
-              {status === "testing"
-                ? t(language, "common.testing")
-                : t(language, "wizard.testConnection")}
-            </button>
-            {status === "ok" && (
-              <WizardStatusPill tone="success">
-                {t(language, "common.connected")}
-              </WizardStatusPill>
-            )}
-            {status === "stale" && (
-              <span style={wizardSubtext}>{t(language, "wizard.retestNeeded")}</span>
-            )}
-          </>
-        }
+        nextBusy={transitioning || checking}
+        nextLabel={transitioning || checking ? t(language, "common.loading") : undefined}
       />
     </form>
   );

@@ -1,3 +1,4 @@
+import AccountTag from "../features/accounts/AccountTag";
 import { useState } from "react";
 import {
   Check,
@@ -146,6 +147,7 @@ function DownloadRow({
         </>
       }
     >
+      <AccountTag accountId={item.account_id} />
       {item.status === "downloading" && (
         <TransferProgress
           language={language}

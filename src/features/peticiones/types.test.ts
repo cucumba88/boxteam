@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { errorMessage, filterRequests, isOpen, isStaffRole, qualityBadges } from "./types";
+import {
+  connectedLinks,
+  errorMessage,
+  filterRequests,
+  isOpen,
+  isStaffRole,
+  linksToOffer,
+  mergeRequests,
+  qualityBadges,
+  requestKey,
+  type Peticion,
+  type PeticionesStatus,
+} from "./types";
 
 describe("peticiones helpers", () => {
   it("only admin and owner are staff", () => {
@@ -80,5 +92,44 @@ describe("peticiones auto-download profile", () => {
     expect(pickProfile([1, 3], 2)).toBe(1);
     expect(pickProfile([4], null)).toBe(4);
     expect(pickProfile([], 2)).toBeNull();
+  });
+
+  it("puts the requests of several FTPs in one order, open ones first", () => {
+    const r = (account_id: number, id: number, votes: number, created_at: number, status: Peticion["status"] = "pending") =>
+      ({ account_id, id, votes, created_at, status }) as Peticion;
+    const main = [r(1, 1, 5, 10), r(1, 2, 1, 30), r(1, 3, 9, 5, "uploaded")];
+    const other = [r(2, 1, 5, 20), r(2, 2, 3, 1), r(2, 3, 0, 40, "rejected")];
+    const keys = (sort: "votes" | "oldest" | "newest") => mergeRequests([main, other], sort).map(requestKey);
+    expect(keys("votes")).toEqual(["1:1", "2:1", "2:2", "1:2", "1:3", "2:3"]);
+    expect(keys("oldest")).toEqual(["2:2", "1:1", "2:1", "1:2", "1:3", "2:3"]);
+    expect(keys("newest")).toEqual(["1:2", "2:1", "1:1", "2:2", "2:3", "1:3"]);
+    // With one FTP the server's own order stays.
+    expect(mergeRequests([main], "newest")).toBe(main);
+    expect(mergeRequests([], "votes")).toEqual([]);
+  });
+
+  it("reads each server once and only where signed in", () => {
+    const l = (account_id: number, server_url: string, connected: boolean): PeticionesStatus => ({
+      account_id,
+      server_url,
+      connected,
+      username: null,
+      role: null,
+    });
+    const links = [l(1, "https://a", false), l(2, "https://a", true), l(3, "https://a", true), l(4, "https://b", true)];
+    expect(connectedLinks(links).map((x) => x.account_id)).toEqual([2, 4]);
+  });
+
+  it("offers each server once, and not the ones already in use", () => {
+    const l = (account_id: number, server_url: string, connected: boolean) => ({
+      account_id,
+      server_url,
+      connected,
+      username: null,
+      role: null,
+    });
+    const links = [l(1, "https://a", false), l(2, "https://a", true), l(3, "https://b", false), l(4, "https://b", false)];
+    expect(linksToOffer(links)).toEqual([3]);
+    expect(linksToOffer([])).toEqual([]);
   });
 });

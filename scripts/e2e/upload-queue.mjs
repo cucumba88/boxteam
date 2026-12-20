@@ -107,6 +107,8 @@ const reorder = (ids) => {
 
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
+  "/api/notices": { unread: 0, notices: [], off: [] },
+  "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
   "/api/settings/has-config": true,
   "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es" },
   "/api/indexing/status": { running: false },
@@ -444,7 +446,7 @@ if (!mobile) {
         get_config: () => ["GET", "/api/settings"],
         get_indexing_status: () => ["GET", "/api/indexing/status"],
       };
-      const answers = { has_config: true, check_ftp_write_permission: true, get_all_media: [], get_downloads: [], get_watchlist: [], get_quality_profiles: [], is_portable_mode: false, get_db_path: "/tmp/e2e/library.db", "plugin:app|version": "0.0.0-e2e" };
+      const answers = { list_peticiones_accounts: [], get_plex_account: { connected: false }, list_plex_titles: [], get_notices: { unread: 0, notices: [], off: [] }, has_config: true, check_ftp_write_permission: true, get_all_media: [], get_downloads: [], get_watchlist: [], get_quality_profiles: [], is_portable_mode: false, get_db_path: "/tmp/e2e/library.db", "plugin:app|version": "0.0.0-e2e" };
       let cb = 0;
       window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
       window.__TAURI_INTERNALS__ = {

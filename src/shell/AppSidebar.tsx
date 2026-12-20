@@ -57,6 +57,8 @@ interface Props<TabId extends string> {
    * essential profile / menu access reachable.
    */
   collapsedFooterSlot?: ReactNode;
+  /** Next to the wordmark; under the arrow when collapsed (the bell). */
+  headerSlot?: ReactNode;
 }
 
 export default function AppSidebar<TabId extends string>({
@@ -68,6 +70,7 @@ export default function AppSidebar<TabId extends string>({
   settingsActive = false,
   footerSlot,
   collapsedFooterSlot,
+  headerSlot,
 }: Props<TabId>) {
   const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed());
 
@@ -84,6 +87,7 @@ export default function AppSidebar<TabId extends string>({
             <span>BoxTeam</span>
           </span>
         )}
+        {!collapsed && headerSlot && <span className="shell-sidebar-header-slot">{headerSlot}</span>}
         <button
           type="button"
           className="shell-sidebar-collapse"
@@ -97,6 +101,7 @@ export default function AppSidebar<TabId extends string>({
             <ChevronsLeft size={16} strokeWidth={2.2} aria-hidden="true" />
           )}
         </button>
+        {collapsed && headerSlot}
       </div>
 
       {sections.map((section) => (

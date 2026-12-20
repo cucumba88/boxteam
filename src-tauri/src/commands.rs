@@ -200,6 +200,10 @@ pub(crate) fn spawn_download_job_pub(
         // Failures since the last new byte. A cut connection is tried again
         // by itself and goes on from the partial file.
         let mut failures = 0usize;
+        // A copy already complete on disk ends well without downloading:
+        // that isn't one more download for the statistics.
+        let had_file = !replace_existing && std::path::Path::new(&local_path).exists();
+        let moved = std::sync::atomic::AtomicBool::new(false);
         let result = loop {
             let known_size = queue_state.lock().unwrap().items.iter()
                 .find(|i| i.id == id)
@@ -228,6 +232,7 @@ pub(crate) fn spawn_download_job_pub(
                         .compare_exchange(u64::MAX, done, Ordering::SeqCst, Ordering::SeqCst)
                         .is_ok();
                     let recovered = !first && !advanced.swap(true, Ordering::SeqCst);
+                    moved.fetch_or(!first, Ordering::SeqCst);
                     let mut was_retrying = false;
                     {
                         let mut queue = queue_state.lock().unwrap();
@@ -313,6 +318,10 @@ pub(crate) fn spawn_download_job_pub(
                 };
                 persist_download_state(&db, &queue_state);
                 if let Some(item) = finished {
+                    if !had_file || moved.load(Ordering::SeqCst) {
+                        crate::stats::download_ended(&db, &item);
+                    }
+                    crate::notices::download_ended(&db, &item);
                     notify_download_done(&db, &item).await;
                 }
                 if let Some(ref w) = window {
@@ -325,8 +334,15 @@ pub(crate) fn spawn_download_job_pub(
                 }
             }
             Err(e) => {
-                { queue_state.lock().unwrap().mark_error(id, e.clone()); }
+                let failed = {
+                    let mut q = queue_state.lock().unwrap();
+                    q.mark_error(id, e.clone());
+                    q.items.iter().find(|i| i.id == id).cloned()
+                };
                 persist_download_state(&db, &queue_state);
+                if let Some(item) = failed {
+                    crate::notices::download_ended(&db, &item);
+                }
                 if let Some(ref w) = window {
                     w.emit("download:update", serde_json::json!({
                         "id": id,
@@ -411,7 +427,11 @@ pub(crate) fn restart_download_item(
     window: Option<WebviewWindow>,
     id: u64,
 ) -> Result<u64, String> {
-    let config = db.load_config()?;
+    let account_id = {
+        let queue = queue_state.lock().unwrap();
+        queue.items.iter().find(|i| i.id == id).map(|i| i.account_id).ok_or("Download not found")?
+    };
+    let config = db.load_config_for(account_id)?;
     let (item, semaphore, cancel_flag) = queue_state.lock().unwrap().retry(id)?;
     if let Some(parent) = std::path::Path::new(&item.local_path).parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -462,7 +482,6 @@ pub async fn resume_pending_downloads(
     queue_state: crate::downloads::SharedQueue,
     window: Option<WebviewWindow>,
 ) -> Result<(), String> {
-    let config = db.load_config()?;
     let pending = {
         let queue = queue_state.lock().unwrap();
         queue.items
@@ -473,6 +492,14 @@ pub async fn resume_pending_downloads(
     };
 
     for item in pending {
+        let config = match db.load_config_for(item.account_id) {
+            Ok(c) => c,
+            Err(e) => {
+                queue_state.lock().unwrap().mark_error(item.id, e);
+                persist_download_state(&db, &queue_state);
+                continue;
+            }
+        };
         let (semaphore, cancel_flag) = {
             let mut queue = queue_state.lock().unwrap();
             let (_, semaphore, cancel_flag) = queue.retry(item.id)?;
@@ -494,7 +521,7 @@ pub async fn resume_pending_downloads(
             db.clone(),
             queue_state.clone(),
             window.clone(),
-            config.clone(),
+            config,
             item.id,
             item.ftp_path,
             item.local_path,
@@ -2062,12 +2089,15 @@ pub async fn is_portable_mode(
 /// Only the installed builds can: the macOS .app, the Windows NSIS install
 /// and the Linux AppImage. The portable Windows zip, the .deb/.rpm packages
 /// (owned by the system package manager) and the Docker image are updated
-/// by replacing them, so the app doesn't offer an update there.
+/// by replacing them, so the app doesn't offer an update there. Neither does
+/// a beta (`x.y.z-beta.n`): a normal release would replace it with a version
+/// that can't read its database.
 #[tauri::command]
 pub async fn app_update_supported(
     state: tauri::State<'_, crate::db::Db>,
 ) -> Result<bool, String> {
-    Ok(update_supported_for(
+    let beta = env!("CARGO_PKG_VERSION").contains('-');
+    Ok(!beta && update_supported_for(
         std::env::consts::OS,
         state.is_portable(),
         std::env::var_os("APPIMAGE").is_some(),
@@ -2317,7 +2347,7 @@ pub async fn start_indexing_internal(
     window: Option<tauri::WebviewWindow>,
     queue: Option<crate::downloads::SharedQueue>,
 ) -> Result<(), String> {
-    let result = run_index_pass(db.clone(), window, queue).await;
+    let result = run_index_passes(db.clone(), window, queue).await;
     match &result {
         Ok(()) => {
             println!("[index] Index pass finished");
@@ -2329,23 +2359,148 @@ pub async fn start_indexing_internal(
     result
 }
 
-async fn run_index_pass(
+/// How many accounts are crawled at once. Each crawl opens up to 8
+/// connections of its own.
+const MAX_ACCOUNT_CRAWLS: usize = 2;
+
+/// What the accounts of one index pass share.
+struct PassContext {
+    db: crate::db::Db,
+    window: Option<tauri::WebviewWindow>,
+    crawls: tokio::sync::Semaphore,
+    /// One per server: two accounts on the same host take turns, since
+    /// servers limit the connections they accept from one address.
+    hosts: std::collections::HashMap<String, tokio::sync::Mutex<()>>,
+    /// The accounts share one SQLite connection, which can only have one
+    /// batch open.
+    writing: tokio::sync::Mutex<()>,
+    // Counters for TMDB enrichment progress events (index:tmdb_progress)
+    tmdb_done: Arc<std::sync::atomic::AtomicUsize>,
+    tmdb_total: Arc<std::sync::atomic::AtomicUsize>,
+    lookups: LookupCache,
+}
+
+#[derive(Default)]
+struct PassTotals {
+    total: usize,
+    new_items: usize,
+    metadata_queued: usize,
+    removed: usize,
+}
+
+fn host_key(host: &str) -> String {
+    host.trim().to_lowercase()
+}
+
+/// Indexes every FTP account. They go on independently: one that fails is
+/// noted on the account and the rest still finish. The pass as a whole fails
+/// only when no account could be indexed.
+async fn run_index_passes(
     db: crate::db::Db,
     window: Option<tauri::WebviewWindow>,
     queue: Option<crate::downloads::SharedQueue>,
 ) -> Result<(), String> {
-    // Read before the settings: a change saved after this point stops the crawl.
-    let ftp_generation = crate::ftp::ftp_config_generation();
-    let config = db.load_config()?;
+    db.load_config()?;
+    let mut accounts = db.ftp_accounts()?;
+    if accounts.len() > 1 {
+        // The extra accounts work on their own when the main one isn't set up.
+        accounts.retain(|a| !a.host.trim().is_empty());
+    }
+
+    if let Some(ref w) = window { w.emit("index:start", serde_json::json!({})).ok(); }
+    crate::ws_broadcast("index:start", serde_json::json!({}));
+
+    let ctx = Arc::new(PassContext {
+        db: db.clone(),
+        window: window.clone(),
+        crawls: tokio::sync::Semaphore::new(MAX_ACCOUNT_CRAWLS),
+        hosts: accounts.iter().map(|a| (host_key(&a.host), tokio::sync::Mutex::new(()))).collect(),
+        writing: tokio::sync::Mutex::new(()),
+        tmdb_done: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        tmdb_total: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        lookups: LookupCache::default(),
+    });
+    let mut passes = Vec::with_capacity(accounts.len());
+    for account in accounts {
+        let ctx = ctx.clone();
+        let pass = tokio::spawn(async move { run_index_pass(&ctx, account.id).await });
+        passes.push((account.id, account.name, pass));
+    }
+    let mut results = Vec::with_capacity(passes.len());
+    for (id, name, pass) in passes {
+        let result = pass.await.unwrap_or_else(|e| Err(format!("La indexación se ha interrumpido: {e}")));
+        db.set_ftp_account_indexed(id, result.as_ref().err().map(String::as_str)).ok();
+        results.push((name, result));
+    }
+    db.purge_orphan_media().ok();
+
+    let mut totals = PassTotals::default();
+    let mut failed: Vec<(String, String)> = Vec::new();
+    let mut indexed = 0usize;
+    for (name, result) in results {
+        match result {
+            Ok(t) => {
+                indexed += 1;
+                totals.total += t.total;
+                totals.new_items += t.new_items;
+                totals.metadata_queued += t.metadata_queued;
+                totals.removed += t.removed;
+            }
+            Err(e) => {
+                eprintln!("[index] Account '{name}' failed: {e}");
+                failed.push((name, e));
+            }
+        }
+    }
+
+    if indexed == 0 {
+        let message = match failed.as_slice() {
+            [] => "No hay ninguna cuenta FTP configurada.".to_string(),
+            [(_, e)] => e.clone(),
+            many => many.iter().map(|(name, e)| format!("{name}: {e}")).collect::<Vec<_>>().join(" · "),
+        };
+        if let Some(ref w) = window { w.emit("index:error", serde_json::json!({ "message": message })).ok(); }
+        crate::ws_broadcast("index:error", serde_json::json!({ "message": message }));
+        return Err(message);
+    }
+
+    let complete_payload = serde_json::json!({
+        "total": totals.total,
+        "new_items": totals.new_items,
+        "metadata_queued": totals.metadata_queued,
+        "removed": totals.removed,
+        // Names only: any signed-in user may see these.
+        "failed_accounts": failed.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+    });
+    if let Some(ref w) = window {
+        w.emit("index:complete", complete_payload.clone()).ok();
+    }
+    crate::ws_broadcast("index:complete", complete_payload);
+
+    db.save_last_indexed_at(&chrono::Utc::now().to_rfc3339()).ok();
+
+    crate::notices::followed(&db);
+
+    // Trigger watchlist auto-downloads now that tmdb_ids are fully written.
+    if let Some(q) = queue {
+        trigger_watchlist_auto_downloads(db, q, window).await;
+    }
+
+    Ok(())
+}
+
+/// Crawls one account and brings its library rows up to date.
+async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals, String> {
+    let PassContext { db, window, tmdb_done, tmdb_total, lookups, .. } = ctx;
+    // Taken before the settings: a change saved after this point stops the crawl.
+    let stamp = crate::ftp::ConfigStamp::now(account_id);
+    let config = db.load_config_for(account_id)?;
     println!(
-        "[index] Index pass started: {}:{} root {}",
+        "[index] Index pass started: account {account_id}, {}:{} root {}",
         config.ftp_host.trim(),
         config.ftp_port,
         config.ftp_root
     );
-
-    if let Some(ref w) = window { w.emit("index:start", serde_json::json!({})).ok(); }
-    crate::ws_broadcast("index:start", serde_json::json!({}));
 
     let window_log = window.clone();
     let on_log = Arc::new(move |msg: String| {
@@ -2357,15 +2512,21 @@ async fn run_index_pass(
     let root = config.ftp_root.clone();
 
     const MAX_RETRIES: u32 = 3;
-    const RETRY_DELAY_SECS: u64 = 5;
+    const RETRY_DELAY_SECS: u64 = if cfg!(test) { 0 } else { 5 };
 
     let crate::ftp::FtpCrawl { files, failed_dirs } = {
+        // The host first, so waiting for it doesn't hold a crawl slot.
+        let _host = match ctx.hosts.get(&host_key(&config.ftp_host)) {
+            Some(lock) => Some(lock.lock().await),
+            None => None,
+        };
+        let _slot = ctx.crawls.acquire().await.map_err(|e| e.to_string())?;
         let mut attempt = 0u32;
         loop {
             match crate::ftp::list_files(
                 &crate::ftp::FtpEndpoint::from_config(&config),
                 &root,
-                ftp_generation,
+                stamp,
                 on_log.clone(),
             )
             .await
@@ -2376,8 +2537,6 @@ async fn run_index_pass(
                     // Retrying would reuse the old settings; the scheduler's
                     // next pass picks up the new ones.
                     if attempt >= MAX_RETRIES || e == crate::ftp::FTP_CONFIG_CHANGED_ERROR {
-                        if let Some(ref w) = window { w.emit("index:error", serde_json::json!({ "message": e })).ok(); }
-                        crate::ws_broadcast("index:error", serde_json::json!({ "message": e }));
                         return Err(e);
                     }
                     on_log(format!("⚠ {e} — retrying in {RETRY_DELAY_SECS}s ({attempt}/{MAX_RETRIES})…"));
@@ -2393,15 +2552,18 @@ async fn run_index_pass(
     let mut metadata_queued = 0usize;
     let mut new_items = 0usize;
 
-    // Counters for TMDB enrichment progress events (index:tmdb_progress)
-    let tmdb_done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let tmdb_total = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let lookups = LookupCache::default();
-
     if total == 0 {
-        if let Some(ref w) = window { w.emit("index:error", serde_json::json!({ "message": "FTP crawl returned 0 media files. Check your Root Path setting." })).ok(); }
-        crate::ws_broadcast("index:error", serde_json::json!({ "message": "FTP crawl returned 0 media files. Check your Root Path setting." }));
-        return Ok(());
+        // An empty listing is far more often a wrong root than an emptied
+        // server, so the titles already known are kept.
+        on_log("⚠ FTP crawl returned 0 media files. Check the root path setting.".to_string());
+        return Err("No se ha encontrado ningún vídeo en el FTP. Revisa la carpeta raíz en Ajustes.".to_string());
+    }
+
+    // Titles another account already has matched need no TMDB request.
+    let twins = db.metadata_twins(account_id).unwrap_or_default();
+    let writing = ctx.writing.lock().await;
+    if !stamp.is_current() {
+        return Err(crate::ftp::FTP_CONFIG_CHANGED_ERROR.to_string());
     }
 
     // ── IPC progress event batching ────────────────────────────────────────
@@ -2458,6 +2620,7 @@ async fn run_index_pass(
         }.to_string();
 
         let upsert = match db.upsert_media(
+            account_id,
             &file.path,
             &file.filename,
             Some(file.size),
@@ -2476,10 +2639,7 @@ async fn run_index_pass(
                 for task in &metadata_tasks {
                     task.abort();
                 }
-                let message = format!("Error guardando {}: {e}", file.path);
-                if let Some(ref w) = window { w.emit("index:error", serde_json::json!({ "message": message })).ok(); }
-                crate::ws_broadcast("index:error", serde_json::json!({ "message": message }));
-                return Err(message);
+                return Err(format!("Error guardando {}: {e}", file.path));
             }
         };
         let id = upsert.id;
@@ -2488,6 +2648,7 @@ async fn run_index_pass(
 
         progress_batch.push(serde_json::json!({
             "id": id,
+            "account_id": account_id,
             "current": i + 1,
             "total": total,
             "filename": file.filename,
@@ -2512,14 +2673,24 @@ async fn run_index_pass(
         }));
 
         if progress_batch.len() >= PROGRESS_BATCH_SIZE {
-            flush_progress_batch(&mut progress_batch, &window);
+            flush_progress_batch(&mut progress_batch, window);
         }
 
         if upsert.is_new {
             new_items += 1;
         }
 
-        if upsert.needs_metadata {
+        let twin = twins
+            .get(&(parsed.title.to_lowercase(), parsed.year.map(i64::from), tmdb_search_type.clone()))
+            // An id in the file name outranks a match by title.
+            .filter(|t| {
+                parsed.tmdb_id.is_none_or(|id| id as i64 == t.tmdb_id)
+                    && (parsed.imdb_id.is_none() || parsed.imdb_id == t.imdb_id)
+            });
+        let copied = upsert.needs_metadata
+            && twin.is_some_and(|t| db.copy_metadata(t.id, id).is_ok());
+
+        if upsert.needs_metadata && !copied {
             metadata_queued += 1;
             let api_key = config.tmdb_api_key.clone();
             let title = parsed.title.clone();
@@ -2608,7 +2779,7 @@ async fn run_index_pass(
     }
 
     // Flush any remaining progress items that didn't fill a full batch.
-    flush_progress_batch(&mut progress_batch, &window);
+    flush_progress_batch(&mut progress_batch, window);
 
     // Commit the batch transaction opened before the upsert loop.
     db.commit_batch().map_err(|e| {
@@ -2616,6 +2787,8 @@ async fn run_index_pass(
         db.rollback_batch().ok();
         e
     })?;
+
+    drop(writing);
 
     for task in metadata_tasks {
         if task.await.is_err() {
@@ -2631,10 +2804,10 @@ async fn run_index_pass(
     }
     // The listing came from settings that are no longer saved: removing what
     // it lacks would wipe the new server's titles.
-    if crate::ftp::ftp_config_generation() != ftp_generation {
+    if !stamp.is_current() {
         return Err(crate::ftp::FTP_CONFIG_CHANGED_ERROR.to_string());
     }
-    let removed_stale = db.delete_media_missing_from_scan(&current_paths, &failed_dirs)?;
+    let removed_stale = db.delete_media_missing_from_scan(account_id, &current_paths, &failed_dirs)?;
     if removed_stale > 0 {
         on_log(format!(
             "🧹 Cleanup removed {} stale item{} no longer present on FTP",
@@ -2652,25 +2825,7 @@ async fn run_index_pass(
         if removed_stale == 1 { "" } else { "s" }
     ));
 
-    let complete_payload = serde_json::json!({
-        "total": total,
-        "new_items": new_items,
-        "metadata_queued": metadata_queued,
-        "removed": removed_stale,
-    });
-    if let Some(ref w) = window {
-        w.emit("index:complete", complete_payload.clone()).ok();
-    }
-    crate::ws_broadcast("index:complete", complete_payload);
-
-    db.save_last_indexed_at(&chrono::Utc::now().to_rfc3339()).ok();
-
-    // Trigger watchlist auto-downloads now that tmdb_ids are fully written.
-    if let Some(q) = queue {
-        trigger_watchlist_auto_downloads(db, q, window).await;
-    }
-
-    Ok(())
+    Ok(PassTotals { total, new_items, metadata_queued, removed: removed_stale })
 }
 
 pub fn compute_local_path(
@@ -2854,17 +3009,19 @@ pub async fn queue_download(
     filename: String,
     media_title: Option<String>,
     replace_existing: Option<bool>,
+    account_id: Option<i64>,
 ) -> Result<u64, String> {
     let db = db_state.inner().clone();
-    let config = db.load_config()?;
-    let db_media_type: Option<String> = db_state.get_media_type_by_path(&ftp_path).ok().flatten();
-    let tmdb_genres: Option<String> = db_state.get_tmdb_genres_by_path(&ftp_path).ok().flatten();
+    let account_id = account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    let config = db.load_config_for(account_id)?;
+    let db_media_type: Option<String> = db_state.get_media_type_by_path(account_id, &ftp_path).ok().flatten();
+    let tmdb_genres: Option<String> = db_state.get_tmdb_genres_by_path(account_id, &ftp_path).ok().flatten();
     let local_path = compute_local_path(&config, &ftp_path, &filename, db_media_type.as_deref(), tmdb_genres.as_deref())?;
 
     let local_str = local_path.to_string_lossy().to_string();
 
     // A paused download of this file goes on from where it was.
-    let paused = queue_state.lock().unwrap().find_paused_for(&ftp_path, &local_str);
+    let paused = queue_state.lock().unwrap().find_paused_for(account_id, &ftp_path, &local_str);
     if let Some(id) = paused {
         return restart_download_item(&db, queue_state.inner(), Some(window), id);
     }
@@ -2873,7 +3030,7 @@ pub async fn queue_download(
     // file) is already Queued or Downloading, return the existing id.
     let existing_id = {
         let queue = queue_state.lock().unwrap();
-        queue.find_active_for(&ftp_path, &local_str)
+        queue.find_active_for(account_id, &ftp_path, &local_str)
     };
     if let Some(id) = existing_id {
         return Ok(id);
@@ -2884,7 +3041,7 @@ pub async fn queue_download(
 
     let (id, semaphore, cancel_flag) = {
         let mut queue = queue_state.lock().unwrap();
-        let added = queue.add(ftp_path.clone(), filename.clone(), local_str.clone(), media_title.clone());
+        let added = queue.add(account_id, ftp_path.clone(), filename.clone(), local_str.clone(), media_title.clone());
         queue.set_requested_by(added.0, 0);
         queue.set_replace_existing(added.0, replace_existing.unwrap_or(false));
         added
@@ -3863,6 +4020,8 @@ pub async fn add_to_watchlist(
         auto_download,
         resolved_profile_id,
     )?;
+    // What it already has is not news.
+    crate::notices::followed(&state);
 
     // If auto-download is enabled, immediately check whether any already-indexed
     // files match this new watchlist entry and queue them.
@@ -4075,13 +4234,6 @@ pub async fn trigger_watchlist_auto_downloads(
     // Used when the entry's profile no longer exists.
     let fallback_profile = fallback_profile();
 
-    let config = match db.load_config() {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("[watchlist] auto-download: could not load config: {e}");
-            return;
-        }
-    };
     let candidates = match db.get_watchlist_auto_download_candidates() {
         Ok(c) => c,
         Err(e) => {
@@ -4106,7 +4258,11 @@ pub async fn trigger_watchlist_auto_downloads(
     }
     // A title both followed and requested must not be offered twice.
     let mut seen = std::collections::HashSet::new();
-    candidates.retain(|c| seen.insert(c.ftp_path.clone()));
+    candidates.retain(|c| seen.insert((c.account_id, c.ftp_path.clone())));
+    // Between two equally good releases the first one wins: prefer the
+    // default account's.
+    let default_account = db.default_ftp_account().unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    candidates.sort_by_key(|c| c.account_id != default_account);
 
     // Group candidates by (tmdb_id, season, episode) so we pick the best
     // quality version for each distinct piece of content.
@@ -4128,6 +4284,13 @@ pub async fn trigger_watchlist_auto_downloads(
             continue;
         };
         let item = &group[best];
+        let config = match db.load_config_for(item.account_id) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[watchlist] auto-download: account of '{}': {e}", item.filename);
+                continue;
+            }
+        };
 
         // Stable, root-independent identity for grab-history dedup.
         let rel_of = |c: &crate::db::WatchlistAutoItem| {
@@ -4185,8 +4348,8 @@ pub async fn trigger_watchlist_auto_downloads(
         // folder that saves to the same local file).
         {
             let q = queue.lock().unwrap();
-            if q.find_active_for(&item.ftp_path, &local_str).is_some()
-                || q.find_paused_for(&item.ftp_path, &local_str).is_some()
+            if q.find_active_for(item.account_id, &item.ftp_path, &local_str).is_some()
+                || q.find_paused_for(item.account_id, &item.ftp_path, &local_str).is_some()
             {
                 println!("[watchlist] auto-download: '{}' already in queue, skipping", item.filename);
                 continue;
@@ -4196,6 +4359,7 @@ pub async fn trigger_watchlist_auto_downloads(
         let (id, semaphore, cancel_flag) = {
             let mut q = queue.lock().unwrap();
             q.add(
+                item.account_id,
                 item.ftp_path.clone(),
                 item.filename.clone(),
                 local_str.clone(),
@@ -4295,9 +4459,10 @@ pub fn list_local_video_files(dir: String) -> Result<Vec<String>, String> {
 
 #[tauri::command]
 pub async fn check_ftp_write_permission(
+    account_id: Option<i64>,
     state: tauri::State<'_, crate::db::Db>,
 ) -> Result<bool, String> {
-    let config = state.load_config()?;
+    let config = state.load_config_for(account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT))?;
     crate::ftp::check_write_permission(
         &crate::ftp::FtpEndpoint::from_config(&config),
         &config.ftp_root,
@@ -4309,9 +4474,10 @@ pub async fn check_ftp_write_permission(
 /// download / delete), measured against the saved configuration.
 #[tauri::command]
 pub async fn get_ftp_permissions(
+    account_id: Option<i64>,
     state: tauri::State<'_, crate::db::Db>,
 ) -> Result<crate::ftp::FtpPermissions, String> {
-    let config = state.load_config()?;
+    let config = state.load_config_for(account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT))?;
     Ok(crate::ftp::probe_permissions(
         &crate::ftp::FtpEndpoint::from_config(&config),
         &config.ftp_root,
@@ -4428,10 +4594,12 @@ fn fuzzy_best_show(show_title: &str, dirs: &[String]) -> Option<String> {
 #[tauri::command]
 pub async fn suggest_upload_destination(
     local_path: String,
+    account_id: Option<i64>,
     state: tauri::State<'_, crate::db::Db>,
 ) -> Result<UploadSuggestion, String> {
     use std::path::Path;
-    let config = state.load_config()?;
+    let account_id = account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    let config = state.load_config_for(account_id)?;
     let p = Path::new(&local_path);
 
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
@@ -4750,9 +4918,11 @@ pub async fn suggest_upload_destination(
 #[tauri::command]
 pub async fn ftp_list_dir(
     path: String,
+    account_id: Option<i64>,
     state: tauri::State<'_, crate::db::Db>,
 ) -> Result<Vec<String>, String> {
-    let config = state.load_config()?;
+    let account_id = account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    let config = state.load_config_for(account_id)?;
     let entries = crate::ftp::list_raw(
         &crate::ftp::FtpEndpoint::from_config(&config),
         &path,
@@ -4793,9 +4963,11 @@ pub async fn find_tv_season_folder(
     year: Option<u32>,
     season: u32,
     tmdb_id: Option<i64>,
+    account_id: Option<i64>,
     state: tauri::State<'_, crate::db::Db>,
 ) -> Result<Option<String>, String> {
-    let config = state.load_config()?;
+    let account_id = account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    let config = state.load_config_for(account_id)?;
     let entries = match crate::ftp::list_raw(&crate::ftp::FtpEndpoint::from_config(&config), &parent).await {
         Ok(e) => e,
         // A category folder that is not there yet has no season folders.
@@ -4815,6 +4987,7 @@ pub async fn rename_tv_season_folder(
     parent: String,
     from: String,
     to: String,
+    account_id: Option<i64>,
     state: tauri::State<'_, crate::db::Db>,
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
 ) -> Result<(), String> {
@@ -4828,14 +5001,15 @@ pub async fn rename_tv_season_folder(
     let new_dir = format!("{parent}/{to}");
     // Check before touching the server; the rebase waits until the rename
     // went through.
-    upload_queue.lock().unwrap().check_no_upload_into(&old_dir)?;
-    let config = state.load_config()?;
+    let account_id = account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    upload_queue.lock().unwrap().check_no_upload_into(account_id, &old_dir)?;
+    let config = state.load_config_for(account_id)?;
     crate::ftp::rename_dir(&crate::ftp::FtpEndpoint::from_config(&config), &parent, &from, &to).await?;
-    let moved = upload_queue.lock().unwrap().rebase_dest(&old_dir, &new_dir).unwrap_or(0);
+    let moved = upload_queue.lock().unwrap().rebase_dest(account_id, &old_dir, &new_dir).unwrap_or(0);
     if moved > 0 {
         persist_upload_state(state.inner(), upload_queue.inner());
     }
-    if let Err(e) = state.rename_ftp_dir(&old_dir, &new_dir, &config.ftp_root) {
+    if let Err(e) = state.rename_ftp_dir(account_id, &old_dir, &new_dir, &config.ftp_root) {
         // The next index run picks the new paths up anyway.
         eprintln!("[rename_tv_season_folder] index update failed: {e}");
     }
@@ -4941,6 +5115,7 @@ fn spawn_upload_job(
 
         let crate::uploads::UploadItem {
             id,
+            account_id,
             local_path,
             ftp_dest_path,
             filename,
@@ -4963,7 +5138,7 @@ fn spawn_upload_job(
         } = item;
         let stopped = || stop_flag.load(Ordering::SeqCst) != crate::uploads::STOP_NONE;
 
-        let config = match db.load_config() {
+        let config = match db.load_config_for(account_id) {
             Ok(c) => c,
             Err(e) => {
                 let human = crate::ftp::humanize_ftp_error(&e);
@@ -5156,9 +5331,13 @@ fn spawn_upload_job(
         // batches still notify. For grouped uploads we only notify once,
         // when the group reaches `all_finished` for the first time.
         {
-            let tg_token = config.telegram_bot_token.clone();
-            let tg_chat = config.telegram_chat_id.clone();
-            if !tg_token.is_empty() && !tg_chat.is_empty() {
+            // Each FTP account can have its own channel; a private one is not
+            // announced anywhere.
+            let channel = db
+                .ftp_accounts()
+                .ok()
+                .and_then(|all| crate::accounts::telegram_channel(&all, account_id));
+            if let Some((tg_token, tg_chat)) = channel {
                 // For grouped uploads, claim the notification slot atomically:
                 // only the first task to observe `all_finished` AND insert into
                 // `notified_groups` proceeds. Singletons (no group_id) only
@@ -5477,10 +5656,15 @@ pub async fn queue_upload(
     video_encoder: Option<String>,
     bit_depth: Option<u8>,
     season_finale: Option<bool>,
+    account_id: Option<i64>,
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
     db: tauri::State<'_, crate::db::Db>,
     app: tauri::AppHandle,
 ) -> Result<u64, String> {
+    let account_id = account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    if !db.ftp_accounts()?.iter().any(|a| a.id == account_id && a.allow_uploads) {
+        return Err("Esta cuenta FTP no admite subidas.".into());
+    }
     let item = {
         let mut q = upload_queue.lock().unwrap();
         let id = q.add(
@@ -5502,6 +5686,7 @@ pub async fn queue_upload(
             group_id,
         );
         let item = q.items.iter_mut().find(|i| i.id == id).ok_or("Upload not found")?;
+        item.account_id = account_id;
         item.media_type = media_type
             .as_deref()
             .map(|t| if t.eq_ignore_ascii_case("tv") { "tv" } else { "movie" }.to_string());
@@ -5529,7 +5714,7 @@ pub fn uploads_snapshot(queue: &crate::uploads::SharedUploadQueue) -> crate::upl
 
 /// Delete what a stopped upload left on the server, in the background.
 fn delete_partial_upload(db: &crate::db::Db, item: crate::uploads::UploadItem) {
-    let Ok(config) = db.load_config() else { return };
+    let Ok(config) = db.load_config_for(item.account_id) else { return };
     tokio::spawn(async move {
         if let Err(e) = crate::ftp::delete_file(
             &crate::ftp::FtpEndpoint::from_config(&config),
@@ -5672,7 +5857,7 @@ pub async fn uploads_delete(
             || (item.status == crate::uploads::UploadStatus::Error && item.bytes_done > 0);
         let finished = item.status == crate::uploads::UploadStatus::Done;
         if (delete_remote && finished) || partial_left {
-            if let Ok(config) = db.load_config() {
+            if let Ok(config) = db.load_config_for(item.account_id) {
                 if let Err(e) = crate::ftp::delete_file(
                     &crate::ftp::FtpEndpoint::from_config(&config),
                     &item.ftp_dest_path,
@@ -5968,74 +6153,134 @@ pub async fn revoke_telegram_sub(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 // ── Request server ("peticiones") ─────────────────────────────────────────────
-// Desktop twins of the /peticiones web routes. The desktop is user 0.
+// Desktop twins of the /peticiones web routes. The desktop is user 0, and
+// `account_id` the FTP account whose request server is used (none = main).
+
+use crate::peticiones::Who;
 
 #[tauri::command]
 pub async fn test_peticiones_server(url: String) -> Result<String, String> {
     crate::peticiones::test_server(&url).await.map_err(String::from)
 }
 
+/// The links on every FTP account that has a request server.
+#[tauri::command]
+pub async fn list_peticiones_accounts(
+    state: tauri::State<'_, crate::db::Db>,
+) -> Result<Vec<crate::peticiones::PeticionesStatus>, String> {
+    crate::peticiones::statuses(&state, 0).await.map_err(String::from)
+}
+
 #[tauri::command]
 pub async fn get_peticiones_status(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
 ) -> Result<crate::peticiones::PeticionesStatus, String> {
-    crate::peticiones::status(&state, 0).await.map_err(String::from)
+    crate::peticiones::status(&state, Who::new(0, account_id)).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn connect_peticiones(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     username: String,
     password: String,
-    url: Option<String>,
 ) -> Result<crate::peticiones::PeticionesStatus, String> {
-    crate::peticiones::connect(&state, 0, url.as_deref(), &username, &password).await.map_err(String::from)
+    crate::peticiones::connect(&state, Who::new(0, account_id), &username, &password).await.map_err(String::from)
+}
+
+/// «Conectar Telegram»: a link and a code for the bot.
+#[tauri::command]
+pub async fn start_peticiones_telegram(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::TelegramLink, String> {
+    crate::peticiones::start_telegram(&state, Who::new(0, account_id)).await.map_err(String::from)
 }
 
 #[tauri::command]
-pub async fn disconnect_peticiones(state: tauri::State<'_, crate::db::Db>) -> Result<(), String> {
-    crate::peticiones::disconnect(&state, 0).await.map_err(String::from)
+pub async fn poll_peticiones_telegram(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::TelegramLogin, String> {
+    crate::peticiones::poll_telegram(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn get_peticiones_login_options(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::LoginOptions, String> {
+    crate::peticiones::login_options(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn get_peticiones_profile(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::Profile, String> {
+    crate::peticiones::profile(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn link_peticiones_telegram(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::TelegramLink, String> {
+    crate::peticiones::telegram_link(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn disconnect_peticiones(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<(), String> {
+    crate::peticiones::disconnect(&state, Who::new(0, account_id)).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn list_peticiones(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     filter: String,
     sort: Option<String>,
 ) -> Result<Vec<crate::peticiones::Peticion>, String> {
     let sort = sort.unwrap_or_else(|| "votes".to_string());
-    crate::peticiones::list(&state, 0, &filter, &sort).await.map_err(String::from)
+    crate::peticiones::list(&state, Who::new(0, account_id), &filter, &sort).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn set_peticion_note(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     id: i64,
     note: String,
 ) -> Result<crate::peticiones::Peticion, String> {
-    crate::peticiones::set_note(&state, 0, id, &note).await.map_err(String::from)
+    crate::peticiones::set_note(&state, Who::new(0, account_id), id, &note).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn ask_peticion(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     media_type: String,
     tmdb_id: i64,
     season: Option<i64>,
     quality: Option<String>,
     note: Option<String>,
 ) -> Result<crate::peticiones::AskResult, String> {
-    crate::peticiones::ask(&state, 0, &media_type, tmdb_id, season, quality, note).await.map_err(String::from)
+    crate::peticiones::ask(&state, Who::new(0, account_id), &media_type, tmdb_id, season, quality, note).await.map_err(String::from)
 }
 
 #[tauri::command]
 pub async fn set_peticion_status(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     id: i64,
     status: String,
     reason: Option<String>,
 ) -> Result<crate::peticiones::Peticion, String> {
-    crate::peticiones::set_status(&state, 0, id, &status, reason).await.map_err(String::from)
+    crate::peticiones::set_status(&state, Who::new(0, account_id), id, &status, reason).await.map_err(String::from)
 }
 
 /// Requests marked to download by themselves, with their quality profile.
@@ -6053,6 +6298,7 @@ pub async fn set_peticion_autodl(
     state: tauri::State<'_, crate::db::Db>,
     queue_state: tauri::State<'_, crate::downloads::SharedQueue>,
     app: tauri::AppHandle,
+    account_id: Option<i64>,
     id: i64,
     media_type: String,
     tmdb_id: i64,
@@ -6067,6 +6313,7 @@ pub async fn set_peticion_autodl(
         state.inner().clone(),
         queue_state.inner().clone(),
         window,
+        account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT),
         id,
         &media_type,
         tmdb_id,
@@ -6083,6 +6330,7 @@ pub fn apply_peticion_autodl(
     db: crate::db::Db,
     queue: crate::downloads::SharedQueue,
     window: Option<tauri::WebviewWindow>,
+    account_id: i64,
     id: i64,
     media_type: &str,
     tmdb_id: i64,
@@ -6106,7 +6354,7 @@ pub fn apply_peticion_autodl(
         .filter(|id| profiles.iter().any(|p| p.id == *id))
         .or_else(|| profiles.first().map(|p| p.id))
         .unwrap_or(1);
-    db.set_peticion_autodl(id, tmdb_id, media_type, season, &title, profile_id, enabled)?;
+    db.set_peticion_autodl(account_id, id, tmdb_id, media_type, season, &title, profile_id, enabled)?;
     if enabled {
         tokio::spawn(async move {
             trigger_watchlist_auto_downloads(db, queue, window).await;
@@ -6118,9 +6366,10 @@ pub fn apply_peticion_autodl(
 #[tauri::command]
 pub async fn unvote_peticion(
     state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
     id: i64,
 ) -> Result<String, String> {
-    crate::peticiones::unvote(&state, 0, id).await.map_err(String::from)
+    crate::peticiones::unvote(&state, Who::new(0, account_id), id).await.map_err(String::from)
 }
 
 // `start_indexing_internal` requires a live FTP connection and a Tauri
@@ -6539,6 +6788,90 @@ mod audio_preference_tests {
         assert!(!audio_codec_matches("EAC3", "AC3"));
         assert!(!audio_codec_matches("DTS-HD MA", "DTS"));
         assert!(!audio_codec_matches("AAC", ""));
+    }
+}
+
+#[cfg(test)]
+mod account_index_tests {
+    use crate::accounts::{FtpAccount, MAIN_ACCOUNT};
+    use crate::test_ftp::{Behaviour, FakeFtp};
+
+    fn extra(name: &str, server: &FakeFtp) -> FtpAccount {
+        serde_json::from_value(serde_json::json!({
+            "name": name,
+            "host": server.endpoint.host,
+            "port": server.endpoint.port,
+            "user": server.endpoint.user,
+            "pass": server.endpoint.pass,
+        }))
+        .expect("account json")
+    }
+
+    /// The whole pass against three servers: one account per server, one of
+    /// them refusing the login.
+    #[tokio::test]
+    async fn accounts_are_indexed_apart_and_one_failing_does_not_stop_the_rest() {
+        let dir = std::env::temp_dir().join(format!("boxteam-accounts-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = crate::db::Db::open_at_for_tests(&dir.join("library.db"));
+
+        let main = FakeFtp::start(Behaviour::default()).await;
+        main.put("/Films/Alpha.2020.1080p.mkv", vec![1; 10]);
+        main.put("/Films/Beta.2021.1080p.mkv", vec![1; 10]);
+        let second = FakeFtp::start(Behaviour::default()).await;
+        // The same path as on the main server, and another release of Beta.
+        second.put("/Films/Alpha.2020.1080p.mkv", vec![1; 20]);
+        second.put("/Films/Beta.2021.2160p.mkv", vec![1; 20]);
+        let broken = FakeFtp::start(Behaviour { refuse_login: true, ..Behaviour::default() }).await;
+
+        let config: crate::db::AppConfig = serde_json::from_value(serde_json::json!({
+            "ftp_host": main.endpoint.host, "ftp_port": main.endpoint.port,
+            "ftp_user": main.endpoint.user, "ftp_pass": main.endpoint.pass,
+            "ftp_root": "/", "tmdb_api_key": "", "default_language": "es",
+            "download_folder": "", "folder_types": "{}", "max_concurrent_downloads": 2
+        }))
+        .expect("config");
+        db.save_config(&config).expect("save config");
+        let second_id = db.save_ftp_account(extra("Segunda", &second)).expect("second");
+        let broken_id = db.save_ftp_account(extra("Rota", &broken)).expect("broken");
+
+        // Already matched on the main account, so nothing here asks TMDB.
+        for name in ["Alpha.2020.1080p.mkv", "Beta.2021.1080p.mkv", "Gone.2019.1080p.mkv"] {
+            let path = format!("/Films/{name}");
+            let parsed = crate::parser::parse_media_path(&path, name);
+            db.upsert_media(MAIN_ACCOUNT, &path, name, Some(10), &parsed, Some("movie"), None, "/").expect("upsert");
+        }
+        db.fill_synthetic_metadata_for_tests().expect("metadata");
+
+        super::run_index_passes(db.clone(), None, None).await.expect("pass");
+
+        let items = db.get_all_media().expect("media");
+        let of = |id: i64| {
+            let mut v: Vec<_> = items.iter().filter(|i| i.account_id == id).collect();
+            v.sort_by(|a, b| a.ftp_path.cmp(&b.ftp_path));
+            v
+        };
+        // Cleaned up only where the file is gone.
+        let (a, b) = (of(MAIN_ACCOUNT), of(second_id));
+        assert_eq!(a.len(), 2);
+        assert_eq!(b.len(), 2);
+        assert_eq!(a[0].ftp_path, b[0].ftp_path);
+        assert_eq!((a[0].size_bytes, b[0].size_bytes), (Some(10), Some(20)));
+        // The second account got the match the first one already had.
+        assert!(a[0].tmdb_id.is_some());
+        assert_eq!((a[0].tmdb_id, a[1].tmdb_id), (b[0].tmdb_id, b[1].tmdb_id));
+
+        let accounts = db.ftp_accounts().expect("accounts");
+        let by = |id: i64| accounts.iter().find(|a| a.id == id).expect("account");
+        assert!(by(second_id).last_indexed_at.is_some() && by(second_id).last_error.is_none());
+        assert!(by(broken_id).last_indexed_at.is_none() && by(broken_id).last_error.is_some());
+
+        // A server that stops answering keeps its titles.
+        second.with(|b| b.refuse_login = true);
+        super::run_index_passes(db.clone(), None, None).await.expect("second pass");
+        assert_eq!(db.get_all_media().expect("media").len(), 4);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
 
@@ -7203,7 +7536,7 @@ mod download_job_tests {
     impl Rig {
         fn start(&self, remote: &str, local: &str) -> u64 {
             let (id, sem, flag) = self.queue.lock().unwrap()
-                .add(remote.into(), "Film.mkv".into(), local.into(), None);
+                .add(1, remote.into(), "Film.mkv".into(), local.into(), None);
             let config = self.db.load_config().unwrap();
             spawn_download_job_pub(
                 self.db.clone(), self.queue.clone(), None, config, id, remote.into(), local.into(), sem, flag,

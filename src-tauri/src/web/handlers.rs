@@ -1,7 +1,7 @@
 use std::net::SocketAddr;
 
 use axum::{
-    extract::{ConnectInfo, Multipart, Path, State},
+    extract::{ConnectInfo, Multipart, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -746,9 +746,10 @@ pub async fn queue_download(
     State(state): State<AppState>,
     Json(body): Json<QueueDownloadRequest>,
 ) -> ApiResult<Json<u64>> {
-    let config = state.db.load_config().map_err(ApiError::from)?;
-    let media_type = state.db.get_media_type_by_path(&body.ftp_path).ok().flatten();
-    let tmdb_genres = state.db.get_tmdb_genres_by_path(&body.ftp_path).ok().flatten();
+    let account_id = body.account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    let config = state.db.load_config_for(account_id).map_err(ApiError::from)?;
+    let media_type = state.db.get_media_type_by_path(account_id, &body.ftp_path).ok().flatten();
+    let tmdb_genres = state.db.get_tmdb_genres_by_path(account_id, &body.ftp_path).ok().flatten();
     let local_path = crate::commands::compute_local_path(
         &config, &body.ftp_path, &body.filename, media_type.as_deref(), tmdb_genres.as_deref(),
     ).map_err(ApiError::from)?;
@@ -756,13 +757,13 @@ pub async fn queue_download(
     // Deduplicate (also another FTP file that saves to the same local file)
     let local_str = local_path.to_string_lossy().to_string();
     let window = state.app_handle.get_webview_window("main");
-    let paused = state.queue.lock().unwrap().find_paused_for(&body.ftp_path, &local_str);
+    let paused = state.queue.lock().unwrap().find_paused_for(account_id, &body.ftp_path, &local_str);
     if let Some(id) = paused {
         return crate::commands::restart_download_item(&state.db, &state.queue, window, id)
             .map(Json)
             .map_err(ApiError::from);
     }
-    let existing = state.queue.lock().unwrap().find_active_for(&body.ftp_path, &local_str);
+    let existing = state.queue.lock().unwrap().find_active_for(account_id, &body.ftp_path, &local_str);
     if let Some(id) = existing { return Ok(Json(id)); }
 
     if let Some(parent) = local_path.parent() {
@@ -771,7 +772,7 @@ pub async fn queue_download(
 
     let (id, semaphore, cancel_flag) = {
         let mut queue = state.queue.lock().unwrap();
-        let added = queue.add(body.ftp_path.clone(), body.filename.clone(),
+        let added = queue.add(account_id, body.ftp_path.clone(), body.filename.clone(),
             local_path.to_string_lossy().to_string(), body.media_title.clone());
         queue.set_requested_by(added.0, user.id);
         queue.set_replace_existing(added.0, body.replace_existing);
@@ -1142,9 +1143,12 @@ pub async fn has_config_handler(State(state): State<AppState>) -> Json<Value> {
 /// probe at its own server and receive the real FTP password in PASS.
 fn ftp_probe_endpoint(state: &AppState, body: TestFtpRequest) -> ApiResult<crate::ftp::FtpEndpoint> {
     let pass = if body.pass == redact::REDACTED {
-        match state.db.load_config() {
-            Ok(c) if c.ftp_host == body.host && c.ftp_port == body.port && c.ftp_user == body.user => c.ftp_pass,
-            _ => return Err(ApiError::from("Vuelve a escribir la contraseña FTP para probar un servidor distinto".to_string())),
+        // The stored password only ever goes to the server it belongs to.
+        let stored = state.db.ftp_accounts().unwrap_or_default().into_iter()
+            .find(|a| a.same_endpoint(&body.host, body.port, &body.user));
+        match stored {
+            Some(a) => a.pass,
+            None => return Err(ApiError::from("Vuelve a escribir la contraseña FTP para probar un servidor distinto".to_string())),
         }
     } else {
         body.pass
@@ -1215,9 +1219,20 @@ pub async fn test_plex_handler(
 // `test_telegram` and `test_telegram_upload_sample` commands. Admin-only,
 // like the other connection tests.
 
-fn telegram_token(state: &AppState, provided: &str) -> ApiResult<String> {
-    let config = state.db.load_config().map_err(ApiError::from)?;
-    let token = redact::preserve(provided.trim(), &config.telegram_bot_token);
+/// A redacted token is the one stored for that FTP account's channel (the
+/// main channel without an account, or when that one uses the main bot). Any
+/// token only ever goes to Telegram.
+fn telegram_token(state: &AppState, body: &crate::web::dto::TelegramChannelRequest) -> ApiResult<String> {
+    let own = match body.account_id {
+        None | Some(crate::accounts::MAIN_ACCOUNT) => None,
+        Some(id) => state.db.ftp_accounts().map_err(ApiError::from)?
+            .into_iter().find(|a| a.id == id).map(|a| a.telegram_bot_token).filter(|t| !t.is_empty()),
+    };
+    let stored = match own {
+        Some(token) => token,
+        None => state.db.load_config().map_err(ApiError::from)?.telegram_bot_token,
+    };
+    let token = redact::preserve(body.token.trim(), &stored);
     if token.trim().is_empty() {
         return Err(ApiError::bad_request("Falta el token del bot."));
     }
@@ -1229,7 +1244,7 @@ pub async fn telegram_setup_check_handler(
     State(state): State<AppState>,
     Json(body): Json<crate::web::dto::TelegramChannelRequest>,
 ) -> ApiResult<Json<crate::telegram::SetupCheck>> {
-    let token = telegram_token(&state, &body.token)?;
+    let token = telegram_token(&state, &body)?;
     let check = crate::commands::check_telegram_setup(token, body.chat_id.trim().to_string())
         .await
         .map_err(ApiError::from)?;
@@ -1241,7 +1256,7 @@ pub async fn telegram_detect_chat_handler(
     State(state): State<AppState>,
     Json(body): Json<crate::web::dto::TelegramChannelRequest>,
 ) -> ApiResult<Json<crate::telegram::DetectedChat>> {
-    let token = telegram_token(&state, &body.token)?;
+    let token = telegram_token(&state, &body)?;
     let chat = crate::commands::detect_telegram_chat(token).await.map_err(ApiError::from)?;
     Ok(Json(chat))
 }
@@ -1251,7 +1266,7 @@ pub async fn telegram_test_handler(
     State(state): State<AppState>,
     Json(body): Json<crate::web::dto::TelegramChannelRequest>,
 ) -> ApiResult<Json<Value>> {
-    let token = telegram_token(&state, &body.token)?;
+    let token = telegram_token(&state, &body)?;
     crate::commands::test_telegram(token, body.chat_id.trim().to_string())
         .await
         .map_err(ApiError::from)?;
@@ -1263,11 +1278,72 @@ pub async fn telegram_test_sample_handler(
     State(state): State<AppState>,
     Json(body): Json<crate::web::dto::TelegramChannelRequest>,
 ) -> ApiResult<Json<Value>> {
-    let token = telegram_token(&state, &body.token)?;
+    let token = telegram_token(&state, &body)?;
     crate::commands::test_telegram_upload_sample(token, body.chat_id.trim().to_string())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+// ── FTP accounts ─────────────────────────────────────────────────────────────
+
+#[derive(Debug, serde::Deserialize)]
+pub struct FtpAccountQuery {
+    #[serde(default)]
+    account_id: Option<i64>,
+}
+
+/// Names and colours for the library filter: any signed-in user.
+pub async fn ftp_account_names_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::accounts::FtpAccountSummary>>> {
+    crate::accounts::summaries(&state.db).map(Json).map_err(ApiError::from)
+}
+
+/// Accounts with their connection, for Settings. Admin-only, and even then
+/// the passwords stay on the server.
+pub async fn ftp_accounts_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::accounts::FtpAccount>>> {
+    let mut accounts = state.db.ftp_accounts().map_err(ApiError::from)?;
+    for a in &mut accounts {
+        a.pass = redact::mask(&a.pass);
+        a.telegram_bot_token = redact::mask(&a.telegram_bot_token);
+    }
+    Ok(Json(accounts))
+}
+
+pub async fn save_ftp_account_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Json(mut account): Json<crate::accounts::FtpAccount>,
+) -> ApiResult<Json<i64>> {
+    let stored = state.db.ftp_accounts().map_err(ApiError::from)?
+        .into_iter().find(|a| a.id == account.id);
+    account.host = account.host.trim().to_string();
+    let same = stored.as_ref()
+        .is_some_and(|a| a.same_endpoint(&account.host, account.port, &account.user));
+    if stored.is_none() && account.pass == redact::REDACTED {
+        return Err(ApiError::bad_request("Escribe la contraseña de la cuenta."));
+    }
+    let (current, bot) = stored.map(|a| (a.pass, a.telegram_bot_token)).unwrap_or_default();
+    account.telegram_bot_token = redact::preserve(account.telegram_bot_token.trim(), &bot);
+    account.pass = redact::preserve_for_endpoint(&account.pass, &current, same, "la contraseña FTP")
+        .map_err(ApiError::bad_request)?;
+    state.db.save_ftp_account(account).map(Json).map_err(ApiError::from)
+}
+
+pub async fn delete_ftp_account_handler(
+    AdminUser(_admin): AdminUser,
+    Path(id): Path<i64>,
+    State(state): State<AppState>,
+) -> ApiResult<Json<usize>> {
+    let sessions = state.db.peticiones_sessions_of(id).map_err(ApiError::from)?;
+    let removed = crate::accounts::remove(&state.db, &state.queue, &state.app_handle, id).map_err(ApiError::from)?;
+    crate::peticiones::end_sessions(sessions);
+    Ok(Json(removed))
 }
 
 /// Settings → FTP permission report. Admin-only: the probe writes (and
@@ -1275,8 +1351,10 @@ pub async fn telegram_test_sample_handler(
 pub async fn ftp_permissions_handler(
     AdminUser(_admin): AdminUser,
     State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<FtpAccountQuery>,
 ) -> ApiResult<Json<crate::ftp::FtpPermissions>> {
-    let config = state.db.load_config().map_err(ApiError::from)?;
+    let account_id = query.account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT);
+    let config = state.db.load_config_for(account_id).map_err(ApiError::from)?;
     Ok(Json(
         crate::ftp::probe_permissions(&crate::ftp::FtpEndpoint::from_config(&config), &config.ftp_root).await,
     ))
@@ -1426,6 +1504,8 @@ pub async fn add_watchlist_handler(
         auto_download,
         body.profile_id.unwrap_or(1),
     ).map_err(ApiError::from)?;
+    // What it already has is not news.
+    crate::notices::followed(&state.db);
 
     // If auto-download is on, check already-indexed files for matches immediately.
     if auto_download {
@@ -1829,7 +1909,10 @@ async fn handle_ws(
 
 // ── Request server ("peticiones") ─────────────────────────────────────────────
 // The browser talks to BoxTeam only; BoxTeam calls the request server with
-// the caller's own linked account (see crate::peticiones).
+// the caller's own linked account (see crate::peticiones). `?account_id=` picks
+// the FTP account whose request server is used; without it, the main one's.
+
+use crate::peticiones::Who;
 
 fn pet_error(e: crate::peticiones::PetError) -> ApiError {
     use crate::peticiones::PetError;
@@ -1851,12 +1934,21 @@ pub async fn test_peticiones_handler(
     crate::peticiones::test_server(&body.url).await.map(Json).map_err(pet_error)
 }
 
+/// GET /peticiones/accounts — the caller's links on every FTP account.
+pub async fn list_peticiones_accounts_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::peticiones::PeticionesStatus>>> {
+    crate::peticiones::statuses(&state.db, user.id).await.map(Json).map_err(pet_error)
+}
+
 /// GET /peticiones/account — the caller's link (never the token).
 pub async fn get_peticiones_account_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
 ) -> ApiResult<Json<crate::peticiones::PeticionesStatus>> {
-    crate::peticiones::status(&state.db, user.id).await.map(Json).map_err(pet_error)
+    crate::peticiones::status(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
 }
 
 /// POST /peticiones/account — logs in to the request server and keeps the
@@ -1865,17 +1957,11 @@ pub async fn get_peticiones_account_handler(
 pub async fn connect_peticiones_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<PeticionesLoginRequest>,
 ) -> ApiResult<Json<crate::peticiones::PeticionesStatus>> {
-    let url = body.url.as_deref().map(str::trim).filter(|u| !u.is_empty());
-    if url.is_some() && user.role != "admin" {
-        return Err(ApiError {
-            status: StatusCode::FORBIDDEN,
-            message: "Solo un administrador puede elegir el servidor de peticiones.".to_string(),
-        });
-    }
     let ip = client_ip(&headers, peer.ip());
     let subject = format!("peticiones:{}", body.username.trim().to_lowercase());
     if let Err(retry_after) = rate_limit::check_login_allowed(&subject, ip) {
@@ -1884,7 +1970,7 @@ pub async fn connect_peticiones_handler(
             message: format!("Demasiados intentos. Prueba otra vez en {} minutos.", retry_after.as_secs() / 60 + 1),
         });
     }
-    match crate::peticiones::connect(&state.db, user.id, url, &body.username, &body.password).await {
+    match crate::peticiones::connect(&state.db, Who::new(user.id, on.account_id), &body.username, &body.password).await {
         Ok(status) => {
             rate_limit::clear(&subject, ip);
             Ok(Json(status))
@@ -1898,12 +1984,58 @@ pub async fn connect_peticiones_handler(
     }
 }
 
+/// POST /peticiones/login/telegram — a link and a code to sign in with Telegram.
+pub async fn start_peticiones_telegram_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<crate::peticiones::TelegramLink>> {
+    crate::peticiones::start_telegram(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
+/// POST /peticiones/login/telegram/poll — whether they confirmed in the bot.
+pub async fn poll_peticiones_telegram_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<crate::peticiones::TelegramLogin>> {
+    crate::peticiones::poll_telegram(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
+/// GET /peticiones/login — how the caller can sign in.
+pub async fn peticiones_login_options_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<crate::peticiones::LoginOptions>> {
+    crate::peticiones::login_options(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
+/// GET /peticiones/profile — the caller's account as the server has it now.
+pub async fn peticiones_profile_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<crate::peticiones::Profile>> {
+    crate::peticiones::profile(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
+/// POST /peticiones/telegram — a one-time code to link the caller's Telegram.
+pub async fn peticiones_telegram_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<crate::peticiones::TelegramLink>> {
+    crate::peticiones::telegram_link(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
 /// DELETE /peticiones/account — ends the session there and forgets it here.
 pub async fn disconnect_peticiones_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
 ) -> ApiResult<StatusCode> {
-    crate::peticiones::disconnect(&state.db, user.id).await.map_err(pet_error)?;
+    crate::peticiones::disconnect(&state.db, Who::new(user.id, on.account_id)).await.map_err(pet_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1911,21 +2043,146 @@ pub async fn disconnect_peticiones_handler(
 pub async fn list_peticiones_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
     axum::extract::Query(q): axum::extract::Query<PeticionesListQuery>,
 ) -> ApiResult<Json<Vec<crate::peticiones::Peticion>>> {
     let filter = q.filter.unwrap_or_else(|| "open".to_string());
     let sort = q.sort.unwrap_or_else(|| "votes".to_string());
-    crate::peticiones::list(&state.db, user.id, &filter, &sort).await.map(Json).map_err(pet_error)
+    crate::peticiones::list(&state.db, Who::new(user.id, on.account_id), &filter, &sort).await.map(Json).map_err(pet_error)
 }
 
 /// POST /peticiones/{id}/note — staff note everyone sees; empty clears it.
 pub async fn set_peticion_note_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
     Path(id): Path<i64>,
     Json(body): Json<PeticionNoteRequest>,
 ) -> ApiResult<Json<crate::peticiones::Peticion>> {
-    crate::peticiones::set_note(&state.db, user.id, id, &body.note).await.map(Json).map_err(pet_error)
+    crate::peticiones::set_note(&state.db, Who::new(user.id, on.account_id), id, &body.note).await.map(Json).map_err(pet_error)
+}
+
+/// GET /notices — the caller's own bell.
+pub async fn list_notices_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::notices::NoticeList>> {
+    crate::notices::list(&state.db, user.id).map(Json).map_err(ApiError::from)
+}
+
+/// POST /notices/read — one of the caller's notices, or all without `id`.
+pub async fn read_notices_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<OptionalIdRequest>,
+) -> ApiResult<StatusCode> {
+    crate::notices::mark_read(&state.db, user.id, body.id).map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// PUT /notices/topics — switches one type of notice on or off for the caller.
+pub async fn set_notice_topic_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<NoticeTopicRequest>,
+) -> ApiResult<StatusCode> {
+    crate::notices::set_topic(&state.db, user.id, &body.topic, body.enabled).map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /stats/downloads — what the caller downloaded.
+pub async fn download_stats_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::stats::Downloaded>>> {
+    crate::stats::downloaded(&state.db, user.id).map(Json).map_err(ApiError::from)
+}
+
+/// GET /stats/group — the request server's figures, with the caller's session.
+pub async fn group_stats_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<Option<crate::peticiones::MemberStats>>> {
+    crate::peticiones::stats(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
+/// PUT /stats/named — appear with one's name in the group's statistics, or not.
+pub async fn set_stats_named_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Json(body): Json<StatsNamedRequest>,
+) -> ApiResult<StatusCode> {
+    crate::peticiones::set_stats_named(&state.db, Who::new(user.id, on.account_id), body.named).await.map_err(pet_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /plex — the caller's own Plex account (never its session).
+pub async fn plex_account_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::plex::PlexStatus>> {
+    crate::plex::status(&state.db, user.id).map(Json).map_err(pet_error)
+}
+
+/// POST /plex/login — Plex's page for the caller to sign in on.
+pub async fn start_plex_login_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::plex::PlexLogin>> {
+    crate::plex::start_login(&state.db, user.id).await.map(Json).map_err(pet_error)
+}
+
+/// POST /plex/login/poll — "waiting", "ok" or "expired".
+pub async fn poll_plex_login_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<&'static str>> {
+    crate::plex::poll_login(&state.db, user.id).await.map(Json).map_err(pet_error)
+}
+
+/// DELETE /plex
+pub async fn disconnect_plex_handler(AuthUser(user): AuthUser, State(state): State<AppState>) -> ApiResult<StatusCode> {
+    crate::plex::disconnect(&state.db, user.id).await.map_err(pet_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// PUT /plex — ask each time or do it by itself.
+pub async fn set_plex_options_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<PlexOptionsRequest>,
+) -> ApiResult<Json<crate::plex::PlexStatus>> {
+    crate::plex::set_options(&state.db, user.id, &body.mode, body.account_id, &body.quality).map(Json).map_err(pet_error)
+}
+
+/// GET /plex/titles — what the caller has to choose about.
+pub async fn list_plex_titles_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::plex::PlexTitle>>> {
+    crate::plex::titles(&state.db, user.id).map(Json).map_err(pet_error)
+}
+
+/// POST /plex/titles/answer — one title, or without `id` all that were in the
+/// list on connecting.
+pub async fn answer_plex_title_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<OptionalIdRequest>,
+) -> ApiResult<StatusCode> {
+    crate::plex::answered(&state.db, user.id, body.id).map_err(pet_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /plex/missing-season/{tmdb_id}
+pub async fn plex_missing_season_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+    Path(tmdb_id): Path<i64>,
+) -> ApiResult<Json<Option<i64>>> {
+    crate::plex::missing_season(&state.db, tmdb_id).await.map(Json).map_err(pet_error)
 }
 
 /// GET /peticiones/autodl — ids of the requests that download by themselves.
@@ -1942,6 +2199,7 @@ pub async fn list_peticion_autodl_handler(
 pub async fn set_peticion_autodl_handler(
     AuthUser(_u): AuthUser,
     State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
     Path(id): Path<i64>,
     Json(body): Json<PeticionAutodlRequest>,
 ) -> ApiResult<Json<Value>> {
@@ -1951,6 +2209,7 @@ pub async fn set_peticion_autodl_handler(
         state.db.clone(),
         state.queue.clone(),
         window,
+        on.account_id.unwrap_or(crate::accounts::MAIN_ACCOUNT),
         id,
         &body.media_type,
         body.tmdb_id,
@@ -1967,9 +2226,10 @@ pub async fn set_peticion_autodl_handler(
 pub async fn ask_peticion_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
     Json(body): Json<PeticionAskRequest>,
 ) -> ApiResult<Json<crate::peticiones::AskResult>> {
-    crate::peticiones::ask(&state.db, user.id, &body.media_type, body.tmdb_id, body.season, body.quality, body.note)
+    crate::peticiones::ask(&state.db, Who::new(user.id, on.account_id), &body.media_type, body.tmdb_id, body.season, body.quality, body.note)
         .await
         .map(Json)
         .map_err(pet_error)
@@ -1979,9 +2239,10 @@ pub async fn ask_peticion_handler(
 pub async fn unvote_peticion_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<String>> {
-    crate::peticiones::unvote(&state.db, user.id, id).await.map(Json).map_err(pet_error)
+    crate::peticiones::unvote(&state.db, Who::new(user.id, on.account_id), id).await.map(Json).map_err(pet_error)
 }
 
 /// POST /peticiones/{id}/status — staff actions; the request server checks
@@ -1989,10 +2250,11 @@ pub async fn unvote_peticion_handler(
 pub async fn set_peticion_status_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
     Path(id): Path<i64>,
     Json(body): Json<PeticionStatusRequest>,
 ) -> ApiResult<Json<crate::peticiones::Peticion>> {
-    crate::peticiones::set_status(&state.db, user.id, id, &body.status, body.reason)
+    crate::peticiones::set_status(&state.db, Who::new(user.id, on.account_id), id, &body.status, body.reason)
         .await
         .map(Json)
         .map_err(pet_error)

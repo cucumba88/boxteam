@@ -62,7 +62,7 @@ await new Promise((r) => server.listen(port, r));
 const DAY = 86400;
 const t0 = Math.floor(Date.now() / 1000);
 const req = (id, media_type, title, year, season, status, by, daysAgo, votes, voted, extra = {}) => ({
-  id, media_type, tmdb_id: 1000 + id, season, title, year, poster_path: `/p${id}.jpg`, status,
+  id, account_id: 1, media_type, tmdb_id: 1000 + id, season, title, year, poster_path: `/p${id}.jpg`, status,
   reject_reason: null, created_by: by, created_at: t0 - daysAgo * DAY, updated_at: t0, votes, voted_by_me: voted,
   admin_note: null, admin_note_at: null, uploaded_at: null,
   votes_hd: 0, votes_uhd: 0, my_quality: null, my_note: null, voters: [], ...extra,
@@ -94,12 +94,15 @@ const notes = [];
 const asks = [];
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
+  "/api/notices": { unread: 0, notices: [], off: [] },
+  "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
   "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
   "/api/settings/has-config": true,
   "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es", peticiones_url: "https://peticiones.example.invalid" },
   "/api/indexing/status": { running: false },
   "/api/uploads": { paused: false, queue_mode: false, items: [] },
   "/api/peticiones/account": { server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: before ? "user" : "admin" },
+  "/api/peticiones/accounts": [{ account_id: 1, server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: before ? "user" : "admin" }],
 };
 
 // PW_CHROME: a local Chromium-based browser when Playwright's own isn't installed.
@@ -232,6 +235,16 @@ try {
   await check("every card is the same size, whatever it has", async () => {
     const sizes = await page.locator("article.media-card").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
     assert.equal(new Set(sizes).size, 1, `heights ${sizes}`);
+  });
+  await check("the grid lines up with the library's: same columns, edge to edge", async () => {
+    const { first, width, pane } = await page.locator("article.media-card").first().evaluate((el) => {
+      const card = el.getBoundingClientRect();
+      const grid = el.parentElement.getBoundingClientRect();
+      return { first: card.width, width: grid.width, pane: el.closest("[data-peticiones-pane]").clientWidth };
+    });
+    assert.equal(Math.round(width), pane - 48);
+    const cols = Math.floor((width + 16) / (160 + 16));
+    assert.ok(Math.abs(first - (width - 16 * (cols - 1)) / cols) < 1, `card ${first} in ${width}`);
   });
   await check("the details show the staff note, the votes and the members' notes", async () => {
     await openDetails("Dune: Parte dos");

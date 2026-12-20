@@ -1,3 +1,4 @@
+mod accounts;
 mod analysis;
 mod commands;
 mod db;
@@ -5,14 +6,17 @@ mod discover;
 mod downloads;
 mod env_compat;
 mod ftp;
+mod notices;
 mod omdb;
 mod parser;
 #[cfg(test)]
 mod perf_bench;
 mod peticiones;
+mod plex;
 mod finale_card;
 mod poster_badge;
 mod season_folder;
+mod stats;
 mod telegram;
 mod upload_notify;
 mod tmdb;
@@ -154,6 +158,10 @@ pub fn run() {
         .manage(WatchdogState(Mutex::new(HashMap::new())))
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
+            accounts::list_ftp_accounts,
+            accounts::get_ftp_accounts,
+            accounts::save_ftp_account,
+            accounts::delete_ftp_account,
             commands::ftp_list_raw,
             commands::test_ftp_connection,
             commands::test_tmdb_key,
@@ -255,8 +263,14 @@ pub fn run() {
             commands::update_telegram_sub,
             commands::revoke_telegram_sub,
             commands::test_peticiones_server,
+            commands::list_peticiones_accounts,
             commands::get_peticiones_status,
             commands::connect_peticiones,
+            commands::start_peticiones_telegram,
+            commands::poll_peticiones_telegram,
+            commands::get_peticiones_login_options,
+            commands::get_peticiones_profile,
+            commands::link_peticiones_telegram,
             commands::disconnect_peticiones,
             commands::list_peticiones,
             commands::ask_peticion,
@@ -265,6 +279,21 @@ pub fn run() {
             commands::set_peticion_autodl,
             commands::set_peticion_status,
             commands::set_peticion_note,
+            notices::get_notices,
+            notices::mark_notices_read,
+            notices::set_notice_topic,
+            plex::get_plex_account,
+            plex::start_plex_login,
+            plex::poll_plex_login,
+            plex::disconnect_plex,
+            plex::set_plex_options,
+            plex::list_plex_titles,
+            plex::answer_plex_title,
+            plex::plex_missing_season,
+            stats::get_download_stats,
+            stats::get_group_stats,
+            stats::set_stats_named,
+            stats::save_stats_image,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -382,6 +411,8 @@ pub fn run() {
             }
             // Spawn WEBGUI HTTP server if enabled in config
             web::spawn_if_enabled(db.clone(), queue.clone(), app.handle().clone());
+            notices::start(app.handle().clone(), db.clone());
+            plex::start(db.clone());
             let current_version = app.package_info().version.to_string();
 
             let handle = app.handle().clone();

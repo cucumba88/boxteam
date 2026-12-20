@@ -1,3 +1,5 @@
+import { accountOf } from "../features/accounts/accountItems";
+import { ACCOUNT_REMOVED_EVENT } from "../features/accounts/accountsStore";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import type { LogEntry } from "../components/ActivityLog";
@@ -16,6 +18,8 @@ import {
 
 export interface MediaItem {
   id: number;
+  /** FTP account the file is on (see features/accounts). */
+  account_id?: number;
   ftp_path: string;
   filename: string;
   size_bytes?: number;
@@ -81,6 +85,8 @@ export function useIndexing() {
   const [completionSummary, setCompletionSummary] = useState<{
     newItems: number | null;
     removed: number | null;
+    /** Names of the accounts that could not be indexed. */
+    failedAccounts?: string[];
   } | null>(null);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [tmdbProgress, setTmdbProgress] = useState<{
@@ -241,6 +247,7 @@ export function useIndexing() {
       new_items: number;
       metadata_queued: number;
       removed?: number;
+      failed_accounts?: string[];
     }>("index:complete", ({ payload }) => {
       setProgress(null);
       setTmdbProgress(null);
@@ -248,6 +255,7 @@ export function useIndexing() {
       setCompletionSummary({
         newItems: payload.new_items,
         removed: payload.removed ?? 0,
+        failedAccounts: payload.failed_accounts,
       });
       addLog(
         `✓ Done — ${payload.total} files indexed, ${payload.new_items} new, ${payload.metadata_queued} sent to TMDB, ${payload.removed ?? 0} stale items removed`,
@@ -419,6 +427,21 @@ export function useIndexing() {
     };
   }, [markRunning]);
 
+  // An account was removed in Settings: its titles go without a reload.
+  useEffect(() => {
+    const onRemoved = (event: Event) => {
+      const id = (event as CustomEvent<number>).detail;
+      invalidateMedia();
+      setItems((prev) => {
+        const next = prev.filter((item) => accountOf(item) !== id);
+        rebuildIndex(next);
+        return next;
+      });
+    };
+    window.addEventListener(ACCOUNT_REMOVED_EVENT, onRemoved);
+    return () => window.removeEventListener(ACCOUNT_REMOVED_EVENT, onRemoved);
+  }, []);
+
   const dismissCompletion = useCallback(() => setCompletionSummary(null), []);
 
   // In web mode: connect via WebSocket for real-time events, with polling as a fallback.
@@ -490,6 +513,7 @@ export function useIndexing() {
         setCompletionSummary({
           newItems: (p.new_items as number) ?? 0,
           removed: (p.removed as number) ?? 0,
+          failedAccounts: p.failed_accounts as string[] | undefined,
         });
         addLog(
           `✓ Done — ${p.total} files indexed, ${p.new_items} new, ${p.removed ?? 0} stale items removed`,

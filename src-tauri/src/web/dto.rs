@@ -103,6 +103,9 @@ pub struct QueueDownloadRequest {
     /// Download again even if a complete copy is already on disk.
     #[serde(default)]
     pub replace_existing: bool,
+    /// FTP account of the file; the main one when missing.
+    #[serde(default)]
+    pub account_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -284,6 +287,9 @@ pub struct TelegramChannelRequest {
     pub token: String,
     #[serde(default)]
     pub chat_id: String,
+    /// FTP account whose stored token a redacted one stands for.
+    #[serde(default)]
+    pub account_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -302,10 +308,6 @@ pub struct PeticionesTestRequest {
 pub struct PeticionesLoginRequest {
     pub username: String,
     pub password: String,
-    /// First-run wizard only: the server URL it is about to save. Admin-only,
-    /// because it makes BoxTeam call a URL the caller picked.
-    #[serde(default)]
-    pub url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -363,4 +365,29 @@ pub struct TrailerQuery {
     pub media_type: String,
     pub tmdb_id: i64,
     pub language: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StatsNamedRequest {
+    pub named: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OptionalIdRequest {
+    #[serde(default)]
+    pub id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NoticeTopicRequest {
+    pub topic: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlexOptionsRequest {
+    pub mode: String,
+    #[serde(default)]
+    pub account_id: Option<i64>,
+    pub quality: String,
 }

@@ -12,6 +12,8 @@
   --color-warning: #c8932a;
   --color-teal: #14b8a6;
   --color-info: #0ea5e9;
+  --color-account-orange: #f97316;
+  --color-account-green: #84cc16;
 
   --radius: 8px;
   --radius-lg: 12px;
@@ -44,6 +46,8 @@
   --color-warning: #a87020;
   --color-teal: #0d9488;
   --color-info: #0284c7;
+  --color-account-orange: #ea580c;
+  --color-account-green: #65a30d;
 }
 
 *,

@@ -60,6 +60,8 @@ let settings = {
 };
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
+  "/api/notices": { unread: 0, notices: [], off: [] },
+  "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
   "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
   "/api/settings/has-config": true,
   "/api/indexing/status": { running: false },

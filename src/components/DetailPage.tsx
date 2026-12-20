@@ -1,3 +1,6 @@
+import { useFtpAccount } from "../features/accounts/accountsStore";
+import AccountTag from "../features/accounts/AccountTag";
+import { fileKey } from "../features/accounts/accountItems";
 import { audioLabel, hdrLabel, isPremiumAudio, videoFormatLabel } from "../utils/techTags";
 import { useMemo, useState } from "react";
 import {
@@ -75,7 +78,7 @@ interface Props {
   downloadedBadgeMap: Record<number, MediaBadge>;
   isDownloaded?: boolean;
   onDownload: (item: MediaItem, options?: DownloadOptions) => Promise<number>;
-  isDownloadPending: (ftpPath: string) => boolean;
+  isDownloadPending: (file: string) => boolean;
   onRetry?: (id: number) => void;
   watchlistedTmdbIds?: Set<number>;
   onAddToWatchlist?: (params: AddWatchlistParams) => Promise<void>;
@@ -189,11 +192,13 @@ export default function DetailPage({
     }
   };
 
+  const account = useFtpAccount(item.account_id);
+
   // ─── Download button state for the primary CTA ───────────────────────
   const itemCopy = localCopyOf(
     downloadItem,
     { ...downloadedBadgeMap[item.id], downloaded: isDownloaded || undefined },
-    isDownloadPending(item.ftp_path),
+    isDownloadPending(fileKey(item)),
   );
   const itemIsActive = itemCopy === "active";
   const itemIsDone = itemCopy === "complete";
@@ -930,6 +935,11 @@ export default function DetailPage({
                   {item.ftp_path}
                 </span>
               </FileRow>
+              {account && (
+                <FileRow label={t(language, "accounts.filter")}>
+                  <AccountTag accountId={item.account_id} />
+                </FileRow>
+              )}
               {item.release_group && (
                 <FileRow label={language === "es" ? "Grupo" : "Group"}>{item.release_group}</FileRow>
               )}
@@ -1202,14 +1212,14 @@ function VersionRow({
   isCurrent?: boolean;
   downloadMap: Map<string, DownloadItem>;
   downloadedBadgeMap: Props["downloadedBadgeMap"];
-  isDownloadPending: (ftpPath: string) => boolean;
+  isDownloadPending: (file: string) => boolean;
   onDownload: (item: MediaItem, options?: DownloadOptions) => Promise<number>;
   onOpenItem?: (item: MediaItem) => void;
 }) {
   const copy = localCopyOf(
-    downloadMap.get(version.ftp_path),
+    downloadMap.get(fileKey(version)),
     downloadedBadgeMap[version.id],
-    isDownloadPending(version.ftp_path),
+    isDownloadPending(fileKey(version)),
   );
   const isActive = copy === "active";
   const isDone = copy === "complete";
@@ -1274,6 +1284,7 @@ function VersionRow({
     >
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <AccountTag accountId={version.account_id} />
           {qualityPills.length > 0 ? (
             qualityPills.map((p) => (
               <span

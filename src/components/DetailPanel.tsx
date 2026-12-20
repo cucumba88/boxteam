@@ -1,3 +1,4 @@
+import { fileKey } from "../features/accounts/accountItems";
 import { audioLabel, hdrLabel } from "../utils/techTags";
 import React, { useState } from "react";
 import {
@@ -87,7 +88,7 @@ export default function DetailPanel({
   downloadedBadgeMap: Record<number, MediaBadge>;
   isDownloaded?: boolean;
   onDownload: (item: MediaItem, options?: DownloadOptions) => Promise<number>;
-  isDownloadPending: (ftpPath: string) => boolean;
+  isDownloadPending: (file: string) => boolean;
   onRetry?: (id: number) => void;
   onDevCheckInLibrary?: (item: MediaItem) => Promise<void>;
   watchlistedTmdbIds?: Set<number>;
@@ -665,12 +666,8 @@ export default function DetailPanel({
                       </button>
                     )}
                     {(() => {
-                      const versionDownloadItem = downloadMap.get(
-                        version.ftp_path,
-                      );
-                      const versionIsPending = isDownloadPending(
-                        version.ftp_path,
-                      );
+                      const versionDownloadItem = downloadMap.get(fileKey(version));
+                      const versionIsPending = isDownloadPending(fileKey(version));
                       const versionCopy = localCopyOf(
                         versionDownloadItem,
                         downloadedBadgeMap[version.id],
@@ -933,7 +930,7 @@ export default function DetailPanel({
               downloadItem,
               isDownloaded,
               localCopyOf(downloadItem, downloadedBadgeMap[item.id]) === "broken",
-              isDownloadPending(item.ftp_path),
+              isDownloadPending(fileKey(item)),
               onDownload,
               onRetry,
               language,

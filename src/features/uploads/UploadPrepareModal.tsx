@@ -1,3 +1,7 @@
+import AccountFilter from "../accounts/AccountFilter";
+import AccountTag from "../accounts/AccountTag";
+import { useWritableAccounts } from "../accounts/accountsStore";
+import { MAIN_ACCOUNT } from "../accounts/types";
 import { canonicalAudio } from "../../utils/techTags";
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -68,6 +72,14 @@ export default function UploadPrepareModal({
   onClose,
   onQueued,
 }: UploadPrepareModalProps) {
+  // Where the files go. Chosen before the analysis, which suggests folders
+  // of that account; "Atrás" lets you change it.
+  const accounts = useWritableAccounts();
+  const [pickedAccount, setPickedAccount] = useState<number | null>(null);
+  const accountId =
+    (accounts.find((a) => a.id === pickedAccount) ??
+      accounts.find((a) => a.is_default) ??
+      accounts[0])?.id ?? MAIN_ACCOUNT;
   const [step, setStep] = useState<Step>("select");
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [analysisResults, setAnalysisResults] = useState<
@@ -169,6 +181,7 @@ export default function UploadPrepareModal({
             : Promise.resolve(null),
           invoke<UploadSuggestion>("suggest_upload_destination", {
             localPath: f.path,
+            accountId,
           }),
         ]);
         suggestion = sug;
@@ -299,6 +312,7 @@ export default function UploadPrepareModal({
           parent: r.parent,
           from: r.from,
           to: r.to,
+          accountId,
         });
         renamed.add(key);
       }
@@ -362,6 +376,7 @@ export default function UploadPrepareModal({
           for (let i = 0; i < f.episodePlan.length; i++) {
             const ep = f.episodePlan[i];
             await invoke("queue_upload", {
+              accountId,
               localPath: ep.localPath,
               ftpDestPath: f.customDest,
               filename: ep.filename,
@@ -385,6 +400,7 @@ export default function UploadPrepareModal({
           }
         } else {
           await invoke("queue_upload", {
+            accountId,
             localPath: f.path,
             ftpDestPath: f.customDest,
             filename: f.customFilename,
@@ -478,6 +494,33 @@ export default function UploadPrepareModal({
 
         {/* Step indicator */}
         <StepIndicator current={stepIndex} />
+
+        {accounts.length > 1 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "10px 20px",
+              borderBottom: "1px solid var(--color-border)",
+              flexShrink: 0,
+            }}
+          >
+            {step === "select" ? (
+              <AccountFilter
+                accounts={accounts}
+                selected={accountId}
+                onSelect={setPickedAccount}
+                label="Subir a"
+              />
+            ) : (
+              <>
+                <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>Se sube a</span>
+                <AccountTag accountId={accountId} />
+              </>
+            )}
+          </div>
+        )}
 
         {/* Body */}
         <div style={{ flex: 1, overflowY: "auto", padding: "16px 20px" }}>
@@ -686,6 +729,7 @@ export default function UploadPrepareModal({
                 };
                 return (
                   <AnalysisRow
+                    accountId={accountId}
                     key={f.path}
                     result={result}
                     suggestion={f.suggestion}

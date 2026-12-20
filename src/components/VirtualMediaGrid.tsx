@@ -1,3 +1,4 @@
+import { accountOf, fileKey, titleGroupKey } from "../features/accounts/accountItems";
 import {
   memo,
   useCallback,
@@ -29,6 +30,14 @@ const PADDING_BOTTOM = 104; // ~6.5rem, room for the pagination-less floating UI
 const META_OVERHEAD = 46; // gap + title line + meta row
 const VISIBLE_RANGE_DEBOUNCE_MS = 150;
 
+/** One array per account, so a card's props don't change on every render. */
+const singleAccounts = new Map<number, number[]>();
+function singleAccount(id: number): number[] {
+  const ids = singleAccounts.get(id) ?? [id];
+  singleAccounts.set(id, ids);
+  return ids;
+}
+
 export default memo(function VirtualMediaGrid({
   items,
   selecting,
@@ -40,6 +49,7 @@ export default memo(function VirtualMediaGrid({
   language,
   badgeMap,
   downloadMap,
+  titleAccounts,
   hideEpisodeBadge = false,
   showFileSize = false,
   disableQuickAction = false,
@@ -70,6 +80,8 @@ export default memo(function VirtualMediaGrid({
     }
   >;
   downloadMap: Map<string, DownloadItem>;
+  /** Accounts that hold each title; only with more than one account. */
+  titleAccounts?: Map<string, number[]>;
   hideEpisodeBadge?: boolean;
   showFileSize?: boolean;
   disableQuickAction?: boolean;
@@ -394,7 +406,13 @@ export default memo(function VirtualMediaGrid({
                     item={item}
                     language={language}
                     badges={badgeMap[item.id]}
-                    downloadItem={downloadMap.get(item.ftp_path)}
+                    downloadItem={downloadMap.get(fileKey(item))}
+                    accountIds={
+                      titleAccounts &&
+                      (disableQuickAction || hideEpisodeBadge
+                        ? titleAccounts.get(titleGroupKey(item))
+                        : singleAccount(accountOf(item)))
+                    }
                     hideEpisodeBadge={hideEpisodeBadge}
                     showFileSize={showFileSize}
                     disableQuickAction={disableQuickAction}

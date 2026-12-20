@@ -1,3 +1,4 @@
+import AccountTag from "../accounts/AccountTag";
 import { useState } from "react";
 import { Clock, Pause, Play, RefreshCw, Trash2, X } from "lucide-react";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -163,6 +164,7 @@ export default function UploadCard({
         </>
       }
     >
+      <AccountTag accountId={item.account_id} />
       {/* What is being uploaded — the tags that end up in the library. */}
       <TransferMeta
         items={[

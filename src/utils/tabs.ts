@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   Bookmark,
   Clapperboard,
   Compass,
@@ -20,6 +21,7 @@ export type TabId =
   | "downloads"
   | "watchlist"
   | "peticiones"
+  | "stats"
   | "uploads";
 
 export type SortableTab = "all" | "movie" | "tv" | "documentary" | "watchlist";
@@ -46,6 +48,7 @@ export const TABS: TabDef[] = [
   { id: "discover", labelKey: "nav.discover", icon: Compass },
   { id: "watchlist", labelKey: "nav.watchlist", icon: Bookmark },
   { id: "peticiones", labelKey: "nav.peticiones", icon: Inbox },
+  { id: "stats", labelKey: "nav.stats", icon: BarChart3 },
   { id: "downloads", labelKey: "nav.downloads", icon: Download },
   // Shown when there is something to show (see Library's uploadsTabVisible);
   // on the web only to admins of a desktop app that serves its web GUI.
@@ -61,6 +64,7 @@ export const TAB_SLUGS: Record<TabId, string> = {
   downloads: "/descargas",
   watchlist: "/watchlist",
   peticiones: "/peticiones",
+  stats: "/estadisticas",
   uploads: "/subidas",
 };
 

@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Inbox,
   Plus,
   RefreshCw,
   Search,
+  Send,
   Settings as SettingsIcon,
 } from "lucide-react";
 import Button from "../../components/ui/Button";
@@ -19,7 +20,11 @@ import {
 } from "../transfers/TransferUI";
 import PeticionAskModal from "./PeticionAskModal";
 import { usePeticiones } from "./usePeticiones";
-import { usePeticionesAccount } from "./usePeticionesAccount";
+import { useFtpAccounts } from "../accounts/accountsStore";
+import { quietLink } from "./PeticionesLogin";
+import { openTelegramLink } from "./telegramPrompt";
+import { useTelegramLogin } from "./useTelegramLogin";
+import { usePeticionesLinks } from "./usePeticionesAccount";
 import { usePeticionAutodl } from "./autodl";
 import PeticionAutodlDialog from "./PeticionAutodlDialog";
 import PeticionCard from "./PeticionCard";
@@ -29,6 +34,7 @@ import { rememberQuality } from "./WishFields";
 import {
   filterRequests,
   isStaffRole,
+  requestKey,
   type AskResult,
   type Peticion,
   type PeticionStatus,
@@ -56,16 +62,24 @@ function savedSort(): PeticionesSort {
 
 interface PeticionesTabProps {
   language: AppLanguage;
-  /** Opens Settings on the Peticiones section. */
+  /** Opens Settings on the Cuentas FTP section. */
   onOpenSettings: () => void;
+  /** `requestKey` of a request to show (from the bell). */
+  openKey?: string | null;
+  /** It has been taken: the same one can be asked for again. */
+  onOpened?: () => void;
 }
 
-export default function PeticionesTab({ language, onOpenSettings }: PeticionesTabProps) {
+export default function PeticionesTab({ language, onOpenSettings, openKey = null, onOpened }: PeticionesTabProps) {
   const es = language === "es";
   const isMobile = useIsMobile();
-  const account = usePeticionesAccount();
-  const connected = Boolean(account.status?.connected);
-  const staff = connected && isStaffRole(account.status?.role);
+  const { links, connected, loading: linksLoading } = usePeticionesLinks();
+  /** Where to offer signing in while there is no account yet. */
+  const offer = connected.length === 0 ? links[0]?.account_id ?? null : null;
+  const telegram = useTelegramLogin(offer);
+  const ftpAccounts = useFtpAccounts();
+  /** Requests from more than one FTP: each one says which. */
+  const several = connected.length > 1;
   const [filter, setFilter] = useState<PeticionesFilter>("open");
   const [sort, setSortState] = useState<PeticionesSort>(savedSort);
   const setSort = (s: PeticionesSort) => {
@@ -77,10 +91,10 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
     }
   };
   const pet = usePeticiones(connected, sort);
-  const autodl = usePeticionAutodl(connected);
+  const autodl = usePeticionAutodl(connected.length > 0);
   const [autodlFor, setAutodlFor] = useState<Peticion | null>(null);
   const saveAutodl = async (r: Peticion, profileId: number | null) => {
-    const wasOn = autodl.marks.has(r.id);
+    const wasOn = autodl.marks.has(requestKey(r));
     try {
       await autodl.save(r, profileId);
       setAutodlFor(null);
@@ -103,10 +117,15 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
     }
   };
   const [asking, setAsking] = useState(false);
-  const [detailId, setDetailId] = useState<number | null>(null);
-  const detail = detailId != null ? pet.requests.find((r) => r.id === detailId) ?? null : null;
-  const [votingId, setVotingId] = useState<number | null>(null);
-  const votingOn = votingId != null ? pet.requests.find((r) => r.id === votingId) ?? null : null;
+  const [detailKey, setDetailKey] = useState<string | null>(null);
+  const detail = detailKey != null ? pet.requests.find((r) => requestKey(r) === detailKey) ?? null : null;
+  useEffect(() => {
+    if (openKey == null) return;
+    setDetailKey(openKey);
+    onOpened?.();
+  }, [openKey, onOpened]);
+  const [votingKey, setVotingKey] = useState<string | null>(null);
+  const votingOn = votingKey != null ? pet.requests.find((r) => requestKey(r) === votingKey) ?? null : null;
   const [query, setQuery] = useState("");
 
   const onAsked = (result: AskResult) => {
@@ -133,28 +152,43 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const count = (f: PeticionesFilter) =>
     pet.loaded ? filterRequests(pet.requests, f).length : undefined;
 
-  if (account.loading) return null;
+  if (linksLoading) return null;
 
-  if (!account.status?.server_url || !connected) {
-    const noServer = !account.status?.server_url;
+  if (connected.length === 0) {
+    const noServer = links.length === 0;
     return (
       <div style={{ height: "100%", overflowY: "auto" }}>
         <TransferEmpty
           icon={Inbox}
-          title={noServer ? (es ? "Peticiones sin configurar" : "Requests not set up") : es ? "Conecta tu cuenta" : "Connect your account"}
+          title={noServer ? (es ? "Peticiones sin configurar" : "Requests not set up") : telegram ? (es ? "Conecta tu Telegram" : "Connect your Telegram") : es ? "Entra para ver las peticiones" : "Sign in to see the requests"}
           body={
             noServer
               ? es
                 ? "Añade la dirección del servidor de peticiones en Ajustes para ver lo que pide el grupo, pedir títulos y votar."
                 : "Add the request server's address in Settings to see what the group asks for, request titles and vote."
+              : telegram
+                ? es
+                  ? "Con él ves lo que pide el grupo, pides títulos y votas. Sin otra cuenta ni otra contraseña."
+                  : "With it you see what the group asks for, request titles and vote. No other account or password."
               : es
-                ? "Entra con tu usuario de peticiones en Ajustes. Si no tienes, pídeselo al bot de Telegram con /peticiones."
-                : "Sign in with your request account in Settings. No account? Ask the Telegram bot with /peticiones."
+                ? "Entra en Ajustes para ver lo que pide el grupo, pedir títulos y votar."
+                : "Sign in from Settings to see what the group asks for, request titles and vote."
           }
           action={
-            <Button variant="primary" icon={SettingsIcon} onClick={onOpenSettings}>
-              {es ? "Ir a Ajustes" : "Open Settings"}
-            </Button>
+            telegram && offer != null ? (
+              <div style={{ display: "grid", gap: 10, justifyItems: "center", fontSize: 12, color: "var(--color-text-muted)" }}>
+                <Button variant="primary" icon={Send} onClick={() => openTelegramLink(offer)}>
+                  {es ? "Conectar Telegram" : "Connect Telegram"}
+                </Button>
+                <button type="button" style={quietLink} onClick={onOpenSettings}>
+                  {es ? "Ya tengo usuario y contraseña" : "I already have a username and password"}
+                </button>
+              </div>
+            ) : (
+              <Button variant="primary" icon={SettingsIcon} onClick={onOpenSettings}>
+                {es ? "Ir a Ajustes" : "Open Settings"}
+              </Button>
+            )
           }
         />
       </div>
@@ -164,7 +198,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const saveVote = async (r: Peticion, wish: PeticionWish) => {
     const result = await pet.vote(r, wish);
     // On an error the dialog closes too: the message shows above the list.
-    setVotingId(null);
+    setVotingKey(null);
     if (!result) return;
     rememberQuality(wish.quality);
     pushToast({
@@ -183,7 +217,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const changeStatus = async (r: Peticion, status: PeticionStatus, reason?: string) => {
     // On an error the details stay open and show it.
     if (!(await pet.setStatus(r, status, reason))) return;
-    setDetailId(null);
+    setDetailKey(null);
     const done: Record<PeticionStatus, string> = es
       ? { pending: "Petición reabierta", accepted: "Petición aceptada", uploaded: "Marcada como subida", rejected: "Petición rechazada" }
       : { pending: "Request reopened", accepted: "Request accepted", uploaded: "Marked as uploaded", rejected: "Request rejected" };
@@ -192,9 +226,11 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
 
   return (
     <div
+      data-peticiones-pane
+      // Same reserved scrollbar space as the library: same card size in both.
+      className="media-grid-scroller"
       style={{
         height: "100%",
-        overflowY: "auto",
         overscrollBehavior: "contain",
         display: "flex",
         flexDirection: "column",
@@ -277,7 +313,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
           </>
         }
       />
-      <TransferBody>
+      <TransferBody wide>
         {pet.error && (
           <div
             role="alert"
@@ -326,26 +362,28 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))",
-              gap: "20px 14px",
+              // Same columns and gap as VirtualMediaGrid.
+              gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
+              gap: 16,
             }}
           >
             {shown.map((r) => (
               <PeticionCard
-                key={r.id}
+                key={requestKey(r)}
                 r={r}
                 // Position in the open list (in the chosen order), not after filtering by text.
                 rank={filter === "open" ? inTab.indexOf(r) + 1 : null}
                 es={es}
-                busy={pet.busyId === r.id}
-                autodl={autodl.marks.has(r.id)}
-                autodlBusy={autodl.busyId === r.id}
+                ftp={several ? ftpAccounts.find((a) => a.id === r.account_id) : undefined}
+                busy={pet.busyKey === requestKey(r)}
+                autodl={autodl.marks.has(requestKey(r))}
+                autodlBusy={autodl.busyKey === requestKey(r)}
                 onAutodl={() => setAutodlFor(r)}
-                onVote={() => (r.voted_by_me ? void pet.unvote(r) : setVotingId(r.id))}
+                onVote={() => (r.voted_by_me ? void pet.unvote(r) : setVotingKey(requestKey(r)))}
                 onOpen={() => {
                   // The details show errors too: not one from before.
                   pet.clearError();
-                  setDetailId(r.id);
+                  setDetailKey(requestKey(r));
                 }}
               />
             ))}
@@ -356,8 +394,8 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
         <PeticionAutodlDialog
           language={language}
           request={autodlFor}
-          currentProfile={autodl.marks.get(autodlFor.id) ?? null}
-          busy={autodl.busyId === autodlFor.id}
+          currentProfile={autodl.marks.get(requestKey(autodlFor)) ?? null}
+          busy={autodl.busyKey === requestKey(autodlFor)}
           onSave={(profileId) => void saveAutodl(autodlFor, profileId)}
           onClose={() => setAutodlFor(null)}
         />
@@ -366,25 +404,26 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
         <PeticionDetailDialog
           language={language}
           request={detail}
-          staff={staff}
-          busy={pet.busyId === detail.id}
+          staff={isStaffRole(links.find((l) => l.account_id === detail.account_id)?.role)}
+          showFtp={several}
+          busy={pet.busyKey === requestKey(detail)}
           error={pet.error}
           onEditVote={() => {
-            setDetailId(null);
-            setVotingId(detail.id);
+            setDetailKey(null);
+            setVotingKey(requestKey(detail));
           }}
           onStatus={(status, reason) => void changeStatus(detail, status, reason)}
           onSaveNote={(note) => saveNote(detail, note)}
-          onClose={() => setDetailId(null)}
+          onClose={() => setDetailKey(null)}
         />
       )}
       {votingOn && (
         <PeticionVoteDialog
           language={language}
           request={votingOn}
-          busy={pet.busyId === votingOn.id}
+          busy={pet.busyKey === requestKey(votingOn)}
           onSave={(wish) => void saveVote(votingOn, wish)}
-          onClose={() => setVotingId(null)}
+          onClose={() => setVotingKey(null)}
         />
       )}
       {asking && (
@@ -392,6 +431,7 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
           language={language}
           search={pet.search}
           seasons={pet.seasons}
+          accounts={connected}
           onAsk={pet.ask}
           onDone={onAsked}
           onClose={() => setAsking(false)}

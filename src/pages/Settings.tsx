@@ -1,3 +1,4 @@
+import AccountsSettings from "../features/accounts/AccountsSettings";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import ConfirmDialog from "../components/ConfirmDialog";
 import {
@@ -6,14 +7,13 @@ import {
   Bell,
   CircleHelp,
   Download,
-  FolderCog,
   FolderTree,
   Gauge,
   Globe,
   HardDrive,
-  Inbox,
   Languages,
   ListOrdered,
+  ListPlus,
   MonitorPlay,
   Palette,
   Server,
@@ -37,10 +37,6 @@ import {
 import { formInputStandard, formSelectStandard } from "../lib/formStyles";
 import type { AppLanguage } from "../utils/mediaLanguage";
 import { t } from "../utils/i18n";
-import {
-  mergeInferredFolderTypes,
-  parseFolderTypes,
-} from "../utils/folderTypes";
 import { call, isTauri, apiBase } from "../lib/transport";
 import {
   markRatingsRefreshError,
@@ -71,15 +67,15 @@ import {
   type SortKey,
 } from "../utils/userPrefs";
 import { SORT_OPTIONS } from "../components/FilterBar";
-import FtpTlsFields from "../components/FtpTlsFields";
 import DangerZone from "../features/reset/DangerZone";
 import LibraryMaintenance from "../features/maintenance/LibraryMaintenance";
 import AppUpdatesSection from "../features/updates/AppUpdatesSection";
 import { TelegramBotGuide } from "../features/uploads/TelegramBotGuide";
 import TelegramSetupWizard from "../features/notifications/TelegramSetupWizard";
 import WebBackupControls from "../features/backups/WebBackupControls";
-import PeticionesSettings from "../features/peticiones/PeticionesSettings";
-import { announcePeticionesAccountChange } from "../features/peticiones/usePeticionesAccount";
+import NoticeSettings from "../features/notices/NoticeSettings";
+import PlexAccount from "../features/plex/PlexAccount";
+import MyFtpAccounts from "../features/peticiones/MyFtpAccounts";
 import {
   SETTINGS_GROUPS,
   SettingsNavContext,
@@ -93,9 +89,7 @@ import ApiKeysGuideLink from "../components/ApiKeysGuideLink";
 import SettingsNavMenu, {
   type SettingsIndexEntry,
 } from "../features/settings/SettingsNavMenu";
-import FtpPermissionsPanel, {
-  FTP_CONFIG_SAVED_EVENT,
-} from "../components/FtpPermissionsPanel";
+import { FTP_CONFIG_SAVED_EVENT } from "../components/FtpPermissionsPanel";
 import {
   CANONICAL_ORDER,
   parseRatingOrder,
@@ -987,7 +981,7 @@ export default function Settings({
   /** FTP write probe passed: shows the Telegram bot setup guide. */
   canUpload?: boolean;
   /** Section to open and scroll to on mount. */
-  focusSection?: "telegram" | "peticiones" | null;
+  focusSection?: "telegram" | "peticiones" | "notices" | "plex" | null;
   /** Library wiped from the danger zone: clear the grid and re-index. */
   onLibraryReset?: () => void;
 }) {
@@ -1000,8 +994,8 @@ export default function Settings({
     Boolean(user && (user.role === "admin" || user.role === "editor"));
   // The announcement-channel checks are admin-only on the web API, like the
   // other connection tests.
-  const canConfigureChannel =
-    isTauri() || Boolean(user && user.role === "admin");
+  const isAdmin = isTauri() || Boolean(user && user.role === "admin");
+  const canConfigureChannel = isAdmin;
   const [form, setForm] = useState<Config | null>(null);
   // Snapshot of the last loaded/saved config. The save bar only appears
   // while `form` differs from it.
@@ -1025,9 +1019,9 @@ export default function Settings({
   // set, shows matching sections from every block instead).
   const [activeGroup, setActiveGroupState] = useState<SettingsGroupId>(
     () =>
-      (focusSection === "telegram"
+      (focusSection === "telegram" || focusSection === "notices"
         ? "notifications"
-        : focusSection === "peticiones"
+        : focusSection === "peticiones" || focusSection === "plex"
           ? "connection"
           : readStoredGroup()) ?? "general",
   );
@@ -1089,15 +1083,8 @@ export default function Settings({
     searchingSettings &&
     sectionIndex.length > 0 &&
     sectionIndex.every((entry) => entry.hidden);
-  const [ftpStatus, setFtpStatus] = useState<ConnectionState>("idle");
-  const [ftpError, setFtpError] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [rawList, setRawList] = useState<string[] | null>(null);
-  const [loadingRaw, setLoadingRaw] = useState(false);
-  const [rootDirs, setRootDirs] = useState<string[] | null>(null);
-  const [loadingDirs, setLoadingDirs] = useState(false);
-  const [rootDirsError, setRootDirsError] = useState("");
   const [embyStatus, setEmbyStatus] = useState<ConnectionState>("idle");
   const [embyMsg, setEmbyMsg] = useState("");
   const [plexStatus, setPlexStatus] = useState<ConnectionState>("idle");
@@ -1385,19 +1372,6 @@ export default function Settings({
     );
   }
 
-  const folderTypes: Record<string, string> = parseFolderTypes(
-    form.folder_types,
-  );
-
-  const setFolderType = (dir: string, type: string) => {
-    const next = { ...folderTypes };
-    if (!type) delete next[dir];
-    else next[dir] = type;
-    setForm((current) =>
-      current ? { ...current, folder_types: JSON.stringify(next) } : current,
-    );
-  };
-
   const set =
     (key: keyof Config) =>
     (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
@@ -1405,10 +1379,7 @@ export default function Settings({
         current
           ? ({
               ...current,
-              [key]:
-                key === "ftp_port"
-                  ? Number(event.target.value)
-                  : event.target.value,
+              [key]: event.target.value,
             } as Config)
           : current,
       );
@@ -1450,25 +1421,6 @@ export default function Settings({
       [order[idx], order[target]] = [order[target], order[idx]];
       return { ...current, rating_source_order: ratingOrderToCsv(order) };
     });
-  };
-
-  const testFtp = async () => {
-    setFtpStatus("testing");
-    setFtpError("");
-    try {
-      await call("test_ftp_connection", {
-        host: form.ftp_host,
-        port: form.ftp_port,
-        user: form.ftp_user,
-        pass: form.ftp_pass,
-        tls: Boolean(form.ftp_tls),
-        tlsAcceptInvalidCerts: Boolean(form.ftp_tls_accept_invalid_certs),
-      });
-      setFtpStatus("ok");
-    } catch (error: unknown) {
-      setFtpError(String(error));
-      setFtpStatus("error");
-    }
   };
 
   const testEmby = async () => {
@@ -1553,8 +1505,6 @@ export default function Settings({
     setSaving(true);
     try {
       await call("save_config", { config: form });
-      // The Peticiones tab shows or hides with the server URL.
-      announcePeticionesAccountChange();
       await call("set_max_concurrent", {
         max: form.max_concurrent_downloads ?? 2,
       });
@@ -1575,59 +1525,30 @@ export default function Settings({
     }
   };
 
+  // The main account is edited in «Cuentas FTP» but lives in this config too:
+  // without this, the next save here would put its old connection back.
+  const reloadMainAccount = async () => {
+    invalidateConfig();
+    const fresh = await call<Config>("get_config");
+    const main: Partial<Config> = {
+      ftp_host: fresh.ftp_host,
+      ftp_port: fresh.ftp_port,
+      ftp_user: fresh.ftp_user,
+      ftp_pass: fresh.ftp_pass,
+      ftp_root: fresh.ftp_root,
+      ftp_tls: fresh.ftp_tls,
+      ftp_tls_accept_invalid_certs: fresh.ftp_tls_accept_invalid_certs,
+      folder_types: fresh.folder_types,
+      peticiones_url: fresh.peticiones_url,
+    };
+    setForm((current) => (current ? { ...current, ...main } : current));
+    setSavedForm((current) => (current ? { ...current, ...main } : current));
+  };
+
   const saveAndReindex = async () => {
     await saveConfig();
     call("start_indexing").catch(console.error);
     onClose();
-  };
-
-  const showRawList = async () => {
-    if (!isTauri()) return;
-    setLoadingRaw(true);
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("save_config", { config: form });
-      const entries = await invoke<string[]>("ftp_list_raw");
-      setRawList(entries);
-    } catch (error: unknown) {
-      setRawList([`Error: ${String(error)}`]);
-    } finally {
-      setLoadingRaw(false);
-    }
-  };
-
-  const loadRootDirs = async () => {
-    setLoadingDirs(true);
-    setRootDirsError("");
-    try {
-      const dirs = await call<string[]>("ftp_list_root_dirs_preview", {
-        host: form.ftp_host,
-        port: form.ftp_port,
-        user: form.ftp_user,
-        pass: form.ftp_pass,
-        root: form.ftp_root,
-        tls: Boolean(form.ftp_tls),
-        tlsAcceptInvalidCerts: Boolean(form.ftp_tls_accept_invalid_certs),
-      });
-      setRootDirs(dirs);
-      setForm((current) =>
-        current
-          ? {
-              ...current,
-              folder_types: mergeInferredFolderTypes(
-                current.folder_types,
-                dirs,
-              ),
-            }
-          : current,
-      );
-    } catch (error: unknown) {
-      // Keep the saved assignments on screen: a failed listing must not look
-      // like "no folders".
-      setRootDirsError(String(error));
-    } finally {
-      setLoadingDirs(false);
-    }
   };
 
   const exportBackup = async () => {
@@ -1768,15 +1689,6 @@ export default function Settings({
   };
 
   const strayDestinations = destinationsElsewhere(form);
-
-  const ftpStatusText =
-    ftpStatus === "ok"
-      ? t(language, "common.connected")
-      : ftpStatus === "error"
-        ? ftpError || t(language, "common.connectionFailed")
-        : t(language, "common.testing");
-
-  const folderDirs = rootDirs ?? Object.keys(folderTypes);
 
   return (
     <div
@@ -2049,219 +1961,16 @@ export default function Settings({
 
             <SectionCard
               group="connection"
-              keywords="ftp host puerto usuario contraseña tls ftps ruta raiz permisos server port user password"
+              anchor="peticiones"
+              keywords={`cuenta boxteam peticiones requests pedir votar bot telegram ftp cuentas accounts${isAdmin ? " varias multiples servidor amigo color host puerto usuario contraseña tls ftps ruta raiz permisos tipos carpeta peliculas series documentales server port user password folder types" : ""}`}
               icon={Server}
-              title={t(language, "settings.ftpTitle")}
-              description={t(language, "settings.ftpDescription")}
+              title={t(language, "accounts.title")}
+              description={t(language, isAdmin ? "accounts.description" : "accounts.mineDescription")}
             >
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: isMobile
-                    ? "1fr 80px"
-                    : "minmax(0, 1fr) 120px",
-                  gap: 12,
-                  marginBottom: 12,
-                }}
-              >
-                <div style={fieldStyle}>
-                  <label style={labelStyle} htmlFor="settings-field-2">
-                    {t(language, "settings.host")}
-                  </label>
-                  <input
-                    id="settings-field-2"
-                    style={inputStyle}
-                    value={form.ftp_host}
-                    onChange={set("ftp_host")}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label style={labelStyle} htmlFor="settings-field-3">
-                    {t(language, "settings.port")}
-                  </label>
-                  <input
-                    id="settings-field-3"
-                    style={inputStyle}
-                    type="number"
-                    value={form.ftp_port}
-                    onChange={set("ftp_port")}
-                  />
-                </div>
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: c2,
-                  gap: 12,
-                  marginBottom: 12,
-                }}
-              >
-                <div style={fieldStyle}>
-                  <label style={labelStyle} htmlFor="settings-field-4">
-                    {t(language, "settings.username")}
-                  </label>
-                  <input
-                    id="settings-field-4"
-                    style={inputStyle}
-                    value={form.ftp_user}
-                    onChange={set("ftp_user")}
-                  />
-                </div>
-                <div style={fieldStyle}>
-                  <label style={labelStyle} htmlFor="settings-field-5">
-                    {t(language, "settings.password")}
-                  </label>
-                  <input
-                    id="settings-field-5"
-                    style={inputStyle}
-                    type="password"
-                    value={form.ftp_pass}
-                    onChange={set("ftp_pass")}
-                  />
-                </div>
-              </div>
-
-              <div style={{ ...fieldStyle, marginBottom: 14 }}>
-                <label style={labelStyle} htmlFor="settings-field-6">
-                  {t(language, "settings.rootPath")}
-                </label>
-                <input
-                  id="settings-field-6"
-                  style={inputStyle}
-                  value={form.ftp_root}
-                  onChange={set("ftp_root")}
-                  placeholder="/"
-                />
-              </div>
-
-              <div style={{ marginBottom: 14 }}>
-                <FtpTlsFields
-                  language={language}
-                  value={{
-                    ftp_tls: Boolean(form.ftp_tls),
-                    ftp_tls_accept_invalid_certs: Boolean(
-                      form.ftp_tls_accept_invalid_certs,
-                    ),
-                  }}
-                  onChange={(next) => {
-                    setFtpStatus("idle");
-                    setForm((current) =>
-                      current ? { ...current, ...next } : current,
-                    );
-                  }}
-                />
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 10,
-                  alignItems: "center",
-                  marginBottom: rawList !== null ? 14 : 0,
-                }}
-              >
-                <button
-                  onClick={testFtp}
-                  disabled={ftpStatus === "testing"}
-                  style={ghostBtn}
-                >
-                  <AppIcon name="activity" size={15} />
-                  {ftpStatus === "testing"
-                    ? t(language, "common.testing")
-                    : t(language, "settings.testConnection")}
-                </button>
-                {isTauri() && (
-                  <button
-                    onClick={showRawList}
-                    disabled={loadingRaw}
-                    style={ghostBtn}
-                  >
-                    <AppIcon name="folder" size={15} />
-                    {loadingRaw
-                      ? t(language, "settings.listing")
-                      : t(language, "settings.browseRoot")}
-                  </button>
-                )}
-                <StatusPill state={ftpStatus} text={ftpStatusText} />
-              </div>
-
-              {canWrite && (
-                <FtpPermissionsPanel language={language} buttonStyle={ghostBtn} />
-              )}
-
-              {rawList !== null && (
-                <div
-                  style={{
-                    marginTop: 14,
-                    borderRadius: "var(--radius)",
-                    border:
-                      "1px solid color-mix(in srgb, var(--color-border) 74%, transparent)",
-                    background:
-                      "color-mix(in srgb, var(--color-bg) 70%, transparent)",
-                    overflow: "hidden",
-                  }}
-                >
-                  <div
-                    style={{
-                      padding: "0.75rem 0.9rem",
-                      borderBottom:
-                        "1px solid color-mix(in srgb, var(--color-border) 60%, transparent)",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 10,
-                    }}
-                  >
-                    <div
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 700,
-                        color: "var(--color-text-muted)",
-                      }}
-                    >
-                      {t(language, "settings.rootListing", {
-                        count: rawList.length,
-                      })}
-                    </div>
-                    <button
-                      onClick={() => setRawList(null)}
-                      style={{ ...ghostBtn, padding: "6px 10px", fontSize: 12 }}
-                    >
-                      {t(language, "settings.dismiss")}
-                    </button>
-                  </div>
-                  <div
-                    style={{
-                      maxHeight: 220,
-                      overflowY: "auto",
-                      padding: "0.85rem 0.9rem",
-                    }}
-                  >
-                    {rawList.length === 0 ? (
-                      <span style={subtextStyle}>
-                        {t(language, "settings.emptyDirectory")}
-                      </span>
-                    ) : (
-                      rawList.map((line, index) => (
-                        <div
-                          key={index}
-                          style={{
-                            color: "var(--color-success)",
-                            fontSize: 12,
-                            fontFamily: "monospace",
-                            whiteSpace: "pre-wrap",
-                            wordBreak: "break-word",
-                            lineHeight: 1.5,
-                          }}
-                        >
-                          {line}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
+              {isAdmin ? (
+                <AccountsSettings language={language} onMainSaved={reloadMainAccount} />
+              ) : (
+                <MyFtpAccounts language={language} />
               )}
             </SectionCard>
 
@@ -3095,138 +2804,18 @@ export default function Settings({
             {/* ─── end Folder Routing ───────────────────────────────────── */}
 
             <SectionCard
-              group="library"
-              keywords="tipos carpeta peliculas series documentales folder types"
-              icon={FolderCog}
-              title={t(language, "settings.folderTypesTitle")}
-              description={t(language, "settings.folderTypesDescription")}
-              defaultOpen={false}
+              group="connection"
+              anchor="plex"
+              keywords="plex lista watchlist seguimiento peticiones automatico preguntar"
+              icon={ListPlus}
+              title={language === "es" ? "Tu lista de Plex" : "Your Plex watchlist"}
+              description={
+                language === "es"
+                  ? "Lo que guardas para ver en Plex, síguelo o pídelo aquí. Es opcional y solo para ti."
+                  : "Follow or request here what you save to watch in Plex. Optional, and only for you."
+              }
             >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  alignItems: "center",
-                  marginBottom: 14,
-                  flexWrap: "wrap",
-                }}
-              >
-                <div style={subtextStyle}>
-                  {t(language, "settings.folderTypesHelp")}
-                </div>
-                <button
-                  onClick={loadRootDirs}
-                  disabled={loadingDirs}
-                  style={ghostBtn}
-                >
-                  <AppIcon name="refresh" size={15} />
-                  {loadingDirs
-                    ? t(language, "settings.loading")
-                    : t(language, "settings.loadRootFolders")}
-                </button>
-              </div>
-
-              {rootDirsError && (
-                <div
-                  role="alert"
-                  style={{
-                    ...subtextStyle,
-                    color: "var(--color-danger)",
-                    marginBottom: 10,
-                  }}
-                >
-                  {rootDirsError}
-                </div>
-              )}
-
-              {folderDirs.length > 0 ? (
-                <div style={{ display: "grid", gap: 8 }}>
-                  {folderDirs.map((dir) => (
-                    <div
-                      key={dir}
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: isMobile
-                          ? "1fr"
-                          : "minmax(0, 1fr) 220px",
-                        gap: isMobile ? 8 : 12,
-                        alignItems: "center",
-                        padding: "0.8rem 0.9rem",
-                        borderRadius: "var(--radius)",
-                        border:
-                          "1px solid color-mix(in srgb, var(--color-border) 70%, transparent)",
-                        background:
-                          "color-mix(in srgb, var(--color-surface-2) 70%, transparent)",
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 8,
-                            marginBottom: 4,
-                          }}
-                        >
-                          <AppIcon name="folder" size={15} />
-                          <span
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 700,
-                              color: "var(--color-text)",
-                              whiteSpace: "nowrap",
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                            }}
-                          >
-                            {dir}
-                          </span>
-                        </div>
-                        <div style={{ ...subtextStyle, fontSize: 11 }}>
-                          {t(language, "settings.folderRowHelp")}
-                        </div>
-                      </div>
-                      <select
-                        value={folderTypes[dir] ?? ""}
-                        onChange={(event) =>
-                          setFolderType(dir, event.target.value)
-                        }
-                        style={selectStyle}
-                      >
-                        <option value="">
-                          {t(language, "settings.ignore")}
-                        </option>
-                        <option value="movie">
-                          {t(language, "settings.movies")}
-                        </option>
-                        <option value="tv">
-                          {t(language, "settings.tvShows")}
-                        </option>
-                        <option value="documentary">
-                          {t(language, "settings.documentaries")}
-                        </option>
-                        <option value="mixed">
-                          {t(language, "settings.mixed")}
-                        </option>
-                      </select>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div
-                  style={{
-                    borderRadius: "var(--radius)",
-                    border:
-                      "1px dashed color-mix(in srgb, var(--color-border) 76%, transparent)",
-                    padding: "1rem",
-                    color: "var(--color-text-muted)",
-                    fontSize: 13,
-                  }}
-                >
-                  {t(language, "settings.noRootFolders")}
-                </div>
-              )}
+              <PlexAccount language={language} />
             </SectionCard>
 
             <SectionCard
@@ -3449,30 +3038,6 @@ export default function Settings({
                   </div>
                 </div>
               </div>
-            </SectionCard>
-            <SectionCard
-              group="connection"
-              anchor="peticiones"
-              keywords="peticiones requests pedir votar servidor bot telegram"
-              icon={Inbox}
-              title={language === "es" ? "Peticiones" : "Requests"}
-              description={
-                language === "es"
-                  ? "Conecta con el servidor de peticiones del grupo para pedir títulos y votar desde BoxTeam."
-                  : "Connect to the group's request server to ask for titles and vote from BoxTeam."
-              }
-              defaultOpen={focusSection === "peticiones"}
-            >
-              <PeticionesSettings
-                language={language}
-                url={form.peticiones_url ?? ""}
-                onUrlChange={(value) =>
-                  setForm((f) => (f ? { ...f, peticiones_url: value } : f))
-                }
-                savedUrl={savedForm?.peticiones_url ?? ""}
-                canWrite={canWrite}
-                canTest={canConfigureChannel}
-              />
             </SectionCard>
             {onUploadQueueModeChange && (
               <SectionCard
@@ -4084,7 +3649,7 @@ export default function Settings({
                   </div>
 
                   <div
-                    style={{ display: "flex", gap: 10, alignItems: "center" }}
+                    style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}
                   >
                     <button
                       style={webGuiSaved ? successBtn : primaryBtn}
@@ -4247,6 +3812,21 @@ export default function Settings({
             )}
 
             <SectionCard
+              group="notifications"
+              keywords="campana avisos en la app peticiones seguimiento descargas notices bell in-app"
+              icon={Bell}
+              anchor="notices"
+              title={language === "es" ? "Avisos en la app" : "In-app notices"}
+              description={
+                language === "es"
+                  ? "Elige qué te llega a la campana. Solo cambia para ti."
+                  : "Choose what reaches your bell. It only changes for you."
+              }
+            >
+              <NoticeSettings language={language} />
+            </SectionCard>
+
+            <SectionCard
                 group="notifications"
                 keywords="telegram bot token chat id canal grupo avisos anuncios notifications channel"
                 icon={Bell}
@@ -4294,7 +3874,7 @@ export default function Settings({
                           marginBottom: -1,
                         }}
                       >
-                        {tab === "bot" ? "Canal de anuncios" : "Mis avisos"}
+                        {tab === "bot" ? "Canal de anuncios" : "Mi propio bot"}
                       </button>
                     ))}
                   </div>

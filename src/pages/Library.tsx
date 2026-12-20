@@ -1,3 +1,8 @@
+import AccountFilter from "../features/accounts/AccountFilter";
+import { accountOf, accountsByTitle, compareVersions, fileKey, titleGroupKey } from "../features/accounts/accountItems";
+import { checkWritableAccounts, useFtpAccounts } from "../features/accounts/accountsStore";
+import { useAccountFilter } from "../features/accounts/useAccountFilter";
+import { MAIN_ACCOUNT } from "../features/accounts/types";
 import { matchesHdrFilter } from "../utils/techTags";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FTP_CONFIG_SAVED_EVENT } from "../components/FtpPermissionsPanel";
@@ -35,7 +40,6 @@ import CommandPalette, {
   type CommandItem,
 } from "../shell/CommandPalette";
 import { useCommandKey } from "../shell/usePlatform";
-import { invoke } from "@tauri-apps/api/core";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useIndexing, MediaItem } from "../hooks/useIndexing";
 import { useDownload } from "../hooks/useDownload";
@@ -74,14 +78,15 @@ import {
 const Settings = lazy(() => import("./Settings"));
 const WebUsers = lazy(() => import("./WebUsers"));
 const DiscoverTab = lazy(() => import("../features/discover/DiscoverTab"));
+const StatsTab = lazy(() => import("../features/stats/StatsTab"));
 import ActivityLog from "../components/ActivityLog";
 import DetailPage from "../components/DetailPage";
 import TVShowPage from "../components/TVShowPage";
 import { isShowItem } from "../utils/mediaKind";
-import { compareVersionQuality } from "../utils/versionQuality";
 import FixMatchModal from "../components/FixMatchModal";
 import DownloadsTab from "../components/DownloadsTab";
 import WatchlistTab from "../features/watchlist/WatchlistTab";
+import PlexInbox from "../features/plex/PlexInbox";
 import WatchlistAddModal from "../features/watchlist/WatchlistAddModal";
 import { useWatchlist } from "../features/watchlist/useWatchlist";
 import type {
@@ -89,9 +94,13 @@ import type {
   QualityProfile,
 } from "../features/watchlist/types";
 import UploadsTab from "../features/uploads/UploadsTab";
+import NoticesBell from "../features/notices/NoticesBell";
+import { useNotices } from "../features/notices/useNotices";
+import { noticeTarget, type Notice } from "../features/notices/types";
 import PeticionesTab from "../features/peticiones/PeticionesTab";
+import TelegramLinkPrompt from "../features/peticiones/TelegramLinkPrompt";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
-import { usePeticionesAccount } from "../features/peticiones/usePeticionesAccount";
+import { usePeticionesLinks } from "../features/peticiones/usePeticionesAccount";
 import { usePeticionesOpenCount } from "../features/peticiones/usePeticionesOpenCount";
 import { useUploads } from "../features/uploads/useUploads";
 import { useAuth } from "../lib/AuthContext";
@@ -389,27 +398,29 @@ const TITLE_COLLATOR = new Intl.Collator();
 
 /** The item a link to a TMDB id opens: a film's best version, a show's first
  *  episode found. */
-function findByTmdbId(items: MediaItem[], tmdbId: number): MediaItem | undefined {
+function findByTmdbId(
+  items: MediaItem[],
+  tmdbId: number,
+  defaultAccount: number,
+): MediaItem | undefined {
   const matches = items.filter((i) => i.tmdb_id === tmdbId);
   if (matches.length < 2 || isShowItem(matches[0])) return matches[0];
-  return [...matches].sort(compareVersionQuality)[0];
+  return [...matches].sort((a, b) => compareVersions(a, b, defaultAccount))[0];
 }
 
 /**
  * One entry per title for the grouped views. Films keep their best version
  * (resolution, then HDR / Dolby Vision, source…) so the poster badge and the
  * detail page's "Actual" row show the best quality on hand, not whatever was
- * uploaded last. Shows keep their newest episode.
+ * uploaded last; between equal ones, the default FTP account's. Shows keep
+ * their newest episode.
  */
-function deduplicateByTitle(entries: MediaItem[]): MediaItem[] {
+function deduplicateByTitle(entries: MediaItem[], defaultAccount: number): MediaItem[] {
   // The winner's timestamp is cached next to it so a 60-episode show parses
   // each `indexed_at` once instead of twice per collision.
   const seen = new Map<string, { item: MediaItem; addedAt: number }>();
   for (const entry of entries) {
-    const key =
-      entry.tmdb_id != null
-        ? `tmdb:${entry.tmdb_id}`
-        : `title:${entry.title ?? entry.filename}`;
+    const key = titleGroupKey(entry);
     const current = seen.get(key);
     const entryAddedAt = getAddedTimestamp(entry);
     if (!current) {
@@ -417,7 +428,7 @@ function deduplicateByTitle(entries: MediaItem[]): MediaItem[] {
       continue;
     }
     if (!isShowItem(entry) && !isShowItem(current.item)) {
-      const byQuality = compareVersionQuality(entry, current.item);
+      const byQuality = compareVersions(entry, current.item, defaultAccount);
       if (byQuality < 0) {
         seen.set(key, { item: entry, addedAt: entryAddedAt });
         continue;
@@ -516,8 +527,28 @@ export default function Library({
   const [ftpWriteState, setFtpWriteState] = useState<boolean | null>(null);
   const ftpWriteOk = ftpWriteState === true;
   const downloadMap = useMemo(
-    () => new Map(downloads.map((d) => [d.ftp_path, d])),
+    () => new Map(downloads.map((d) => [fileKey(d), d])),
     [downloads],
+  );
+  const accounts = useFtpAccounts();
+  const [accountFilter, setAccountFilter] = useAccountFilter(accounts);
+  const defaultAccount = accounts.find((a) => a.is_default)?.id ?? MAIN_ACCOUNT;
+  // Everything the tabs list and count comes from here, so narrowing to an
+  // account happens before titles are grouped: a film in two accounts shows
+  // the version the chosen one has. With a single account it is `items`.
+  const accountItems = useMemo(
+    () =>
+      accountFilter == null
+        ? items
+        : items.filter((item) => accountOf(item) === accountFilter),
+    [items, accountFilter],
+  );
+  const titleAccounts = useMemo(
+    () =>
+      accounts.length > 1
+        ? accountsByTitle(accountItems, accounts.map((a) => a.id))
+        : undefined,
+    [accountItems, accounts],
   );
   const prefs = usePrefs();
   // Capture a stable snapshot of prefs at mount so the initial state lookups
@@ -583,7 +614,7 @@ export default function Library({
     () => !isTauri() && typeof window !== "undefined" && window.location.pathname === "/ajustes",
   );
   // Section Settings should open on (e.g. the Uploads tab's Telegram guide).
-  const [settingsFocus, setSettingsFocus] = useState<"telegram" | "peticiones" | null>(null);
+  const [settingsFocus, setSettingsFocus] = useState<"telegram" | "peticiones" | "notices" | "plex" | null>(null);
   useEffect(() => {
     if (!showSettings) setSettingsFocus(null);
   }, [showSettings]);
@@ -783,7 +814,7 @@ export default function Library({
   useEffect(() => {
     if (!isTauri()) return;
     const check = () => {
-      invoke<boolean>("check_ftp_write_permission")
+      checkWritableAccounts()
         .then((ok) => setFtpWriteState(ok))
         .catch(() => setFtpWriteState(false));
     };
@@ -821,7 +852,7 @@ export default function Library({
       // selected/tvShow null when the URL is a list view.
       const detailId = detailIdFromPath();
       if (detailId != null) {
-        const match = findByTmdbId(items, detailId);
+        const match = findByTmdbId(items, detailId, defaultAccount);
         if (match) {
           const isTV = isShowItem(match);
           if (isTV) {
@@ -862,7 +893,7 @@ export default function Library({
     if (selected || tvShow) return;
     const detailId = detailIdFromPath();
     if (detailId == null) return;
-    const match = findByTmdbId(items, detailId);
+    const match = findByTmdbId(items, detailId, defaultAccount);
     if (!match) return;
     const isTV = isShowItem(match);
     if (isTV) {
@@ -1060,10 +1091,48 @@ export default function Library({
     if (found) handleCardSelect(found);
   };
 
+  /** Request the Peticiones tab has to open (from the bell). */
+  const [peticionToOpen, setPeticionToOpen] = useState<string | null>(null);
+  const clearPeticionToOpen = useCallback(() => setPeticionToOpen(null), []);
+
+  /** Bell → the request, the title's page or the downloads. */
+  const openNotice = (notice: Notice) => {
+    const target = noticeTarget(notice);
+    if (target?.to === "request") {
+      switchTab("peticiones");
+      setPeticionToOpen(target.key);
+    } else if (target?.to === "title") {
+      handleOpenFromDiscover(target.tmdbId, target.mediaType);
+    } else if (target?.to === "file") {
+      const found = items.find((i) => i.ftp_path === target.ftpPath && i.account_id === target.accountId);
+      if (found?.tmdb_id) handleOpenFromDiscover(found.tmdb_id, found.tmdb_type === "tv" ? "tv" : "movie");
+      else switchTab("downloads");
+    } else if (target?.to === "plex") {
+      switchTab("watchlist");
+    } else if (target?.to === "plex_settings") {
+      setSettingsFocus("plex");
+      setShowSettings(true);
+    } else if (target) {
+      switchTab("downloads");
+    }
+  };
+  const notices = useNotices(language, openNotice);
+  const bell = (
+    <NoticesBell
+      language={language}
+      notices={notices}
+      onOpen={openNotice}
+      onOpenSettings={() => {
+        setSettingsFocus("notices");
+        setShowSettings(true);
+      }}
+    />
+  );
+
   const handleNavigateFromWatchlist = (tmdbId: number, mediaType: string) => {
     const targetTab = mediaType === "movie" ? "movie" : "tv";
     setActiveTab(targetTab);
-    const found = findByTmdbId(items, tmdbId);
+    const found = findByTmdbId(items, tmdbId, defaultAccount);
     if (found) handleCardSelect(found);
   };
 
@@ -1084,7 +1153,7 @@ export default function Library({
     item: MediaItem,
     options?: DownloadOptions,
   ): Promise<number> => {
-    if (isDownloadPending(item.ftp_path)) return -1;
+    if (isDownloadPending(fileKey(item))) return -1;
     if (options?.replace) {
       setRedownloadItem(item);
       return -1;
@@ -1095,7 +1164,7 @@ export default function Library({
   };
 
   const copyOf = (ep: MediaItem) =>
-    localCopyOf(downloadMap.get(ep.ftp_path), badgeMap[ep.id], isDownloadPending(ep.ftp_path));
+    localCopyOf(downloadMap.get(fileKey(ep)), badgeMap[ep.id], isDownloadPending(fileKey(ep)));
 
   const handleDownloadSeason = async (seasonEpisodes: MediaItem[]) => {
     // Complete copies are skipped; broken ones (wrong size) are fetched again.
@@ -1171,14 +1240,14 @@ export default function Library({
             : (entry.title ?? entry.filename) ===
               (movie.title ?? movie.filename)),
       )
-      .sort(compareVersionQuality);
+      .sort((a, b) => compareVersions(a, b, defaultAccount));
 
   // Memoised so the memos that depend on it (sidebar, command palette)
   // don't rebuild on every Library render.
   // Peticiones only shows once a request server is set up in Settings.
-  const peticionesAccount = usePeticionesAccount();
-  const peticionesTabVisible = Boolean(peticionesAccount.status?.server_url);
-  const peticionesOpen = usePeticionesOpenCount(Boolean(peticionesAccount.status?.connected));
+  const peticiones = usePeticionesLinks();
+  const peticionesTabVisible = peticiones.links.length > 0;
+  const peticionesOpen = usePeticionesOpenCount(peticiones.connected);
   const visibleTabs = useMemo(
     () =>
       TABS.filter(
@@ -1189,11 +1258,11 @@ export default function Library({
     [uploadsTabVisible, peticionesTabVisible],
   );
   useEffect(() => {
-    if (activeTab === "peticiones" && !peticionesAccount.loading && !peticionesTabVisible) {
+    if (activeTab === "peticiones" && !peticiones.loading && !peticionesTabVisible) {
       switchTab("all");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, peticionesAccount.loading, peticionesTabVisible]);
+  }, [activeTab, peticiones.loading, peticionesTabVisible]);
   const mobileBottomTabs = visibleTabs.filter((tab) =>
     (["all", "movie", "tv", "watchlist", "downloads"] as TabId[]).includes(
       tab.id,
@@ -1210,7 +1279,7 @@ export default function Library({
       tv: [],
       documentary: [],
     };
-    for (const item of items) {
+    for (const item of accountItems) {
       for (const id of ["movie", "tv", "documentary"] as const) {
         if (tabFilter(item, id)) byTab[id].push(item);
       }
@@ -1218,12 +1287,12 @@ export default function Library({
     return {
       // Match the header count: grouped view counts titles, the files view
       // counts files.
-      all: allView === "grouped" ? deduplicateByTitle(items).length : items.length,
-      movie: deduplicateByTitle(byTab.movie).length,
-      tv: deduplicateByTitle(byTab.tv).length,
-      documentary: deduplicateByTitle(byTab.documentary).length,
+      all: allView === "grouped" ? deduplicateByTitle(accountItems, defaultAccount).length : accountItems.length,
+      movie: deduplicateByTitle(byTab.movie, defaultAccount).length,
+      tv: deduplicateByTitle(byTab.tv, defaultAccount).length,
+      documentary: deduplicateByTitle(byTab.documentary, defaultAccount).length,
     };
-  }, [items, allView]);
+  }, [accountItems, allView, defaultAccount]);
 
   const tabCounts = useMemo(
     () =>
@@ -1263,15 +1332,15 @@ export default function Library({
   );
 
   const tabItems = useMemo(
-    () => items.filter((item) => tabFilter(item, activeTab)),
-    [activeTab, items],
+    () => accountItems.filter((item) => tabFilter(item, activeTab)),
+    [activeTab, accountItems],
   );
 
   const tabItemsForDisplay = useMemo(() => {
-    if (isSeriesTab && !useEpisodeList) return deduplicateByTitle(tabItems);
-    if (useGroupedMovies) return deduplicateByTitle(tabItems);
+    if (isSeriesTab && !useEpisodeList) return deduplicateByTitle(tabItems, defaultAccount);
+    if (useGroupedMovies) return deduplicateByTitle(tabItems, defaultAccount);
     return tabItems;
-  }, [isSeriesTab, tabItems, useEpisodeList, useGroupedMovies]);
+  }, [isSeriesTab, tabItems, useEpisodeList, useGroupedMovies, defaultAccount]);
 
   const filterableItems = useMemo(
     () => (useGroupedMovies ? tabItems : tabItemsForDisplay),
@@ -1394,8 +1463,8 @@ export default function Library({
     });
     const sortedItems = keyed.map(({ item }) => item);
 
-    return useGroupedMovies ? deduplicateByTitle(sortedItems) : sortedItems;
-  }, [filterableItems, filters, language, parsedGenreMap, parsedPlatformMap, searchHaystacks, useGroupedMovies, ratingOrder]);
+    return useGroupedMovies ? deduplicateByTitle(sortedItems, defaultAccount) : sortedItems;
+  }, [filterableItems, filters, language, parsedGenreMap, parsedPlatformMap, searchHaystacks, useGroupedMovies, ratingOrder, defaultAccount]);
 
   // Empty-state copy: distinguish "your search/filters matched nothing" from
   // "this tab has no content at all" (only the latter points at folder types).
@@ -1448,7 +1517,7 @@ export default function Library({
           }))
         : null;
 
-  const viewResetKey = `${activeTab}:${filters.search}:${filters.releaseType}:${filters.resolution}:${filters.hdr}:${filters.codec}:${filters.genre}:${filters.platform}:${filters.sort}:${tvView}:${movieView}:${allView}`;
+  const viewResetKey = `${activeTab}:${filters.search}:${filters.releaseType}:${filters.resolution}:${filters.hdr}:${filters.codec}:${filters.genre}:${filters.platform}:${filters.sort}:${tvView}:${movieView}:${allView}:${accountFilter}`;
 
   const isAlphaSort =
     filters.sort === "title-asc" || filters.sort === "title-desc";
@@ -1459,6 +1528,7 @@ export default function Library({
     activeTab !== "uploads" &&
     activeTab !== "watchlist" &&
     activeTab !== "peticiones" &&
+    activeTab !== "stats" &&
     activeTab !== "discover";
   const alphaIndex = useMemo(
     () => (showAlphaRail ? buildAlphaIndex(filtered, language) : null),
@@ -1592,6 +1662,7 @@ export default function Library({
     watchlist: t(language, "nav.watchlist"),
     uploads: t(language, "nav.uploads" as never),
     peticiones: t(language, "nav.peticiones"),
+    stats: t(language, "nav.stats"),
     discover: t(language, "nav.discover"),
   };
 
@@ -1743,6 +1814,7 @@ export default function Library({
       activeTab === "downloads" ||
       activeTab === "watchlist" ||
       activeTab === "peticiones" ||
+      activeTab === "stats" ||
       activeTab === "discover"
     )
       return;
@@ -1775,6 +1847,7 @@ export default function Library({
       activeTab === "downloads" ||
       activeTab === "watchlist" ||
       activeTab === "peticiones" ||
+      activeTab === "stats" ||
       activeTab === "discover" ||
       badgePayload.length === 0
     )
@@ -1929,7 +2002,7 @@ export default function Library({
           actions: "Actions",
         };
   const sidebarSections: SidebarSection<TabId>[] = useMemo(() => {
-    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "discover", "watchlist", "peticiones"];
+    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "discover", "watchlist", "peticiones", "stats"];
     const transferIds: TabId[] = ["downloads", "uploads"];
     const toItem = (tab: (typeof TABS)[number]) => ({
       id: tab.id,
@@ -1942,6 +2015,7 @@ export default function Library({
       showZero:
         libraryIds.includes(tab.id) &&
         tab.id !== "discover" &&
+        tab.id !== "stats" &&
         (tab.id === "peticiones"
           ? peticionesOpen !== null
           : !(tab.id === "watchlist" ? watchlist.loading : initialLoading)),
@@ -2080,6 +2154,7 @@ export default function Library({
         language={language}
         badgeMap={badgeMap}
         downloadMap={downloadMap}
+        titleAccounts={titleAccounts}
         hideEpisodeBadge={
           (isSeriesTab && !useEpisodeList) ||
           (activeTab === "all" && allView === "grouped")
@@ -2175,6 +2250,7 @@ export default function Library({
       // the real mobile menu.
       footerSlot={isMobile ? undefined : sidebarFooter}
       collapsedFooterSlot={isMobile ? undefined : headerSlot}
+      headerSlot={isMobile ? undefined : bell}
     />
   );
 
@@ -2508,6 +2584,7 @@ export default function Library({
           {/* Theme lives in Settings → Apariencia on mobile; the header keeps
               only the account, more-sections and settings buttons. */}
           {isTauri() && !isMobile && <ThemeToggle />}
+          {isMobile && bell}
           {headerSlot}
           {/* Mobile burger — shows hidden tabs (Docu, Watchlist, Uploads) */}
           {isMobile && (
@@ -3062,7 +3139,7 @@ export default function Library({
             onUpdated={(id, patch) =>
               setSelected((s) => (s && s.id === id ? { ...s, ...patch } : s))
             }
-            downloadItem={downloadMap.get(selected.ftp_path)}
+            downloadItem={downloadMap.get(fileKey(selected))}
             downloadMap={downloadMap}
             downloadedBadgeMap={badgeMap}
             isDownloaded={!!badgeMap[selected.id]?.downloaded}
@@ -3133,6 +3210,7 @@ export default function Library({
                       {activeTab !== "downloads" &&
                         activeTab !== "uploads" &&
                         activeTab !== "peticiones" &&
+                        activeTab !== "stats" &&
                         activeTab !== "discover" && (
                         <span
                           style={{
@@ -3261,6 +3339,7 @@ export default function Library({
                 activeTab !== "downloads" &&
                 activeTab !== "watchlist" &&
                 activeTab !== "peticiones" &&
+                activeTab !== "stats" &&
                 activeTab !== "discover" && (
                   <button
                     onClick={() => setFilterDrawerOpen(true)}
@@ -3460,6 +3539,7 @@ export default function Library({
               ) : activeTab === "downloads" ||
                 activeTab === "uploads" ||
                 activeTab === "peticiones" ||
+                activeTab === "stats" ||
                 activeTab === "discover" ? null : selecting ? (
                 <>
                   {!isMobile && (
@@ -3603,6 +3683,7 @@ export default function Library({
           activeTab !== "uploads" &&
           activeTab !== "watchlist" &&
           activeTab !== "peticiones" &&
+          activeTab !== "stats" &&
           activeTab !== "discover" && (
             <div
               style={{
@@ -3610,8 +3691,17 @@ export default function Library({
                 borderBottom:
                   "1px solid color-mix(in srgb, var(--color-border) 50%, transparent)",
                 flexShrink: 0,
+                display: "grid",
+                gap: 10,
               }}
             >
+              <AccountFilter
+                accounts={accounts}
+                selected={accountFilter}
+                onSelect={setAccountFilter}
+                label={t(language, "accounts.filter")}
+                allLabel={t(language, "accounts.all")}
+              />
               <FilterChipRow
                 filters={filters}
                 items={filterableItems}
@@ -3623,6 +3713,26 @@ export default function Library({
             </div>
           )}
 
+        {isMobile &&
+          accounts.length > 1 &&
+          activeTab !== "downloads" &&
+          activeTab !== "uploads" &&
+          activeTab !== "watchlist" &&
+          activeTab !== "peticiones" &&
+          activeTab !== "stats" &&
+          activeTab !== "discover" && (
+            <div style={{ padding: "8px 0.875rem 0", flexShrink: 0 }}>
+              <AccountFilter
+                accounts={accounts}
+                selected={accountFilter}
+                onSelect={setAccountFilter}
+                label={t(language, "accounts.filter")}
+                allLabel={t(language, "accounts.all")}
+                mobile
+              />
+            </div>
+          )}
+
         {/* Mobile search — always visible above the grid so finding a
             title doesn't require opening the filter sheet. */}
         {isMobile &&
@@ -3630,6 +3740,7 @@ export default function Library({
           activeTab !== "uploads" &&
           activeTab !== "watchlist" &&
           activeTab !== "peticiones" &&
+          activeTab !== "stats" &&
           activeTab !== "discover" && (
             <div
               style={{
@@ -3790,7 +3901,7 @@ export default function Library({
                   language={language}
                   libraryKeys={discoverLibraryKeys}
                   watchlist={watchlist}
-                  peticionesConnected={Boolean(peticionesAccount.status?.connected)}
+                  peticionesAccounts={peticiones.connected}
                   onOpenInLibrary={(item) => handleOpenFromDiscover(item.id, item.media_type)}
                   onOpenPeticionesSettings={() => {
                     setSettingsFocus("peticiones");
@@ -3801,11 +3912,25 @@ export default function Library({
             ) : activeTab === "peticiones" ? (
               <PeticionesTab
                 language={language}
+                openKey={peticionToOpen}
+                onOpened={clearPeticionToOpen}
                 onOpenSettings={() => {
                   setSettingsFocus("peticiones");
                   setShowSettings(true);
                 }}
               />
+            ) : activeTab === "stats" ? (
+              <Suspense fallback={null}>
+                <StatsTab
+                  language={language}
+                  links={peticiones.links}
+                  accounts={peticiones.connected}
+                  onOpenSettings={() => {
+                    setSettingsFocus("peticiones");
+                    setShowSettings(true);
+                  }}
+                />
+              </Suspense>
             ) : activeTab === "downloads" ? (
               <DownloadsTab
                 language={language}
@@ -3827,6 +3952,18 @@ export default function Library({
                 onToggleCheck={toggleWatchlistCheck}
                 onOpenAdd={() => setWatchlistShowAdd(true)}
                 onVisibleIdsChange={handleWatchlistVisibleIds}
+                top={
+                  <PlexInbox
+                    language={language}
+                    watchlist={watchlist}
+                    accounts={peticiones.connected}
+                    onOpenAdd={() => setWatchlistShowAdd(true)}
+                    onOpenSettings={() => {
+                      setSettingsFocus("plex");
+                      setShowSettings(true);
+                    }}
+                  />
+                }
               />
             ) : (
               <>
@@ -3887,7 +4024,7 @@ export default function Library({
                           ? t(language, "library.noSearchResults", {
                               query: filters.search.trim(),
                             })
-                          : hasNonSearchFilters
+                          : hasNonSearchFilters || accountFilter != null
                             ? t(language, "library.noResultsFilters")
                             : activeTab !== "all"
                           ? t(language, "library.noCategory", {
@@ -3947,9 +4084,10 @@ export default function Library({
                       ) : (
                         <button
                           type="button"
-                          onClick={() =>
-                            setFilters(defaultFilters(activeTab, prefs))
-                          }
+                          onClick={() => {
+                            setFilters(defaultFilters(activeTab, prefs));
+                            setAccountFilter(null);
+                          }}
                           style={{
                             padding: "8px 16px",
                             borderRadius: 999,
@@ -4164,6 +4302,7 @@ export default function Library({
           </div>,
           document.body,
         )}
+      <TelegramLinkPrompt language={language} links={peticiones.links} />
     </AppShell>
   );
 }

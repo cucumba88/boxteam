@@ -338,11 +338,15 @@ pub(crate) async fn fetch_json_with_retry<T: DeserializeOwned>(url: &str, contex
                         }
                     }
                     Err(err) => {
+                // The URL carries the API key: keep it out of the logs.
+                let err = err.without_url();
                         last_error = format!("TMDB {context} body read error: {err}");
                     }
                 }
             }
             Err(err) => {
+                // The URL carries the API key: keep it out of the logs.
+                let err = err.without_url();
                 last_error = format!("TMDB {context} request error: {err}");
             }
         }
@@ -1116,6 +1120,42 @@ pub struct TmdbSeason {
     pub air_date: Option<String>,
     pub episode_count: usize,
     pub episodes: Vec<TmdbEpisode>,
+}
+
+/// The Spanish title and the poster path, with a single request.
+pub async fn fetch_title_and_poster(
+    api_key: &str,
+    tmdb_id: i64,
+    media_type: &str,
+) -> Result<(Option<String>, Option<String>), String> {
+    let endpoint = if media_type == "tv" { "tv" } else { "movie" };
+    let d = fetch_detail_lang(api_key, tmdb_id, endpoint, "es-ES").await?;
+    Ok((Some(d.title).filter(|t| !t.is_empty()), d.poster_path))
+}
+
+/// Numbers of the seasons already on air on `today` (YYYY-MM-DD), specials
+/// aside, in order.
+pub async fn fetch_aired_seasons(api_key: &str, tmdb_id: i64, today: &str) -> Result<Vec<i64>, String> {
+    #[derive(Deserialize)]
+    struct Season {
+        season_number: i64,
+        air_date: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Show {
+        #[serde(default)]
+        seasons: Vec<Season>,
+    }
+    let url = format!("https://api.themoviedb.org/3/tv/{tmdb_id}?api_key={api_key}&language=es-ES");
+    let show: Show = fetch_json_with_retry(&url, "tv show overview").await?;
+    let mut aired: Vec<i64> = show
+        .seasons
+        .into_iter()
+        .filter(|s| s.season_number > 0 && s.air_date.as_deref().is_some_and(|d| !d.is_empty() && d <= today))
+        .map(|s| s.season_number)
+        .collect();
+    aired.sort_unstable();
+    Ok(aired)
 }
 
 /// Fetch all seasons (excluding season 0 / specials) with their episodes for a

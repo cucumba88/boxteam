@@ -11,6 +11,7 @@ import StepPeticiones from "../components/wizard/StepPeticiones";
 import StepConfirm, {
   type ConfirmEditTarget,
 } from "../components/wizard/StepConfirm";
+import type { FtpAccount } from "../features/accounts/types";
 import type { WizardConfig } from "../components/wizard/types";
 import { isTauri } from "../lib/transport";
 import { t } from "../utils/i18n";
@@ -227,8 +228,11 @@ export default function Wizard({
     updater_pubkey: "",
     peticiones_url: "",
   });
-  /** Account linked in the Peticiones step ("" = skipped). */
-  const [peticionesUser, setPeticionesUser] = useState("");
+  /** FTP accounts besides the first one, saved at the end. */
+  const [extraAccounts, setExtraAccounts] = useState<FtpAccount[]>([]);
+  /** Everything is stored: only the optional last step is left. */
+  const [saved, setSaved] = useState(false);
+  const withPeticiones = Boolean(config.peticiones_url) || extraAccounts.some((a) => a.peticiones_url.trim());
 
   const steps = useMemo<StepDef[]>(
     () => [
@@ -250,12 +254,6 @@ export default function Wizard({
         description: t(language, "wizard.stepDownloadsDesc"),
         icon: "download",
       },
-      {
-        id: "peticiones",
-        label: t(language, "wizard.stepPeticiones"),
-        description: t(language, "wizard.stepPeticionesDesc"),
-        icon: "inbox",
-      },
       ...(isTauri()
         ? [
             {
@@ -272,8 +270,18 @@ export default function Wizard({
         description: t(language, "wizard.confirmDescription"),
         icon: "check",
       },
+      ...(withPeticiones
+        ? [
+            {
+              id: "peticiones" as const,
+              label: t(language, "wizard.stepPeticiones"),
+              description: t(language, "wizard.stepPeticionesDesc"),
+              icon: "inbox" as const,
+            },
+          ]
+        : []),
     ],
-    [language],
+    [language, withPeticiones],
   );
 
   const currentStep = step > 0 ? steps[step - 1] : null;
@@ -548,7 +556,7 @@ export default function Wizard({
                     <li key={item.id}>
                       <button
                         type="button"
-                        disabled={!isDone}
+                        disabled={!isDone || saved}
                         aria-current={isActive ? "step" : undefined}
                         onClick={() => setStep(index + 1)}
                         style={{
@@ -561,7 +569,7 @@ export default function Wizard({
                           border: "none",
                           textAlign: "left",
                           font: "inherit",
-                          cursor: isDone ? "pointer" : "default",
+                          cursor: isDone && !saved ? "pointer" : "default",
                           background: isActive
                             ? "color-mix(in srgb, var(--color-primary) 12%, transparent)"
                             : "transparent",
@@ -646,6 +654,8 @@ export default function Wizard({
                 {currentStep.id === "ftp" && (
                   <StepFTP
                     defaults={config}
+                    extraAccounts={extraAccounts}
+                    onExtraAccounts={setExtraAccounts}
                     language={language}
                     onNext={next}
                     onBack={back}
@@ -669,18 +679,7 @@ export default function Wizard({
                   />
                 )}
                 {currentStep.id === "peticiones" && (
-                  <StepPeticiones
-                    language={language}
-                    defaults={{
-                      peticiones_url: config.peticiones_url,
-                      peticiones_user: peticionesUser,
-                    }}
-                    onNext={({ peticiones_url, peticiones_user }) => {
-                      setPeticionesUser(peticiones_user);
-                      void next({ peticiones_url });
-                    }}
-                    onBack={back}
-                  />
+                  <StepPeticiones language={language} onFinish={() => onComplete({ startIndexing: true })} />
                 )}
                 {currentStep.id === "storage" && (
                   <StepDataDir
@@ -692,9 +691,13 @@ export default function Wizard({
                 {currentStep.id === "confirm" && (
                   <StepConfirm
                     config={config}
-                    peticionesUser={peticionesUser}
+                    extraAccounts={extraAccounts}
                     language={language}
-                    onComplete={onComplete}
+                    onComplete={(options) => {
+                      if (!withPeticiones) return onComplete(options);
+                      setSaved(true);
+                      goTo("peticiones");
+                    }}
                     onBack={back}
                     onEdit={(target: ConfirmEditTarget) => goTo(target)}
                   />

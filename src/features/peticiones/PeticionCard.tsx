@@ -13,6 +13,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import ConfirmDialog from "../../components/ConfirmDialog";
+import { AccountDot } from "../accounts/AccountTag";
+import type { FtpAccountSummary } from "../accounts/types";
 import { canAutodl } from "./autodl";
 import { isOpen, qualityBadges, type Peticion, type PeticionStatus } from "./types";
 
@@ -88,6 +90,8 @@ interface PeticionCardProps {
   /** 1-based position in the open list, or null. */
   rank: number | null;
   es: boolean;
+  /** Set when there are requests from more than one FTP. */
+  ftp?: FtpAccountSummary;
   busy: boolean;
   /** Marked to download by itself once it's on the FTP. */
   autodl: boolean;
@@ -101,7 +105,7 @@ const line: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOver
 
 /** Poster and three lines, always: every card is the same height. Notes,
  *  reasons and the staff's buttons are in the details, one click away. */
-export default function PeticionCard({ r, rank, es, busy, autodl, autodlBusy, onAutodl, onVote, onOpen }: PeticionCardProps) {
+export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBusy, onAutodl, onVote, onOpen }: PeticionCardProps) {
   const meta = STATUS_META[r.status];
   const StatusIcon = meta.icon;
   const open = isOpen(r.status);
@@ -114,6 +118,9 @@ export default function PeticionCard({ r, rank, es, busy, autodl, autodlBusy, on
   // that click asks first instead of making the card vanish.
   const lastVote = r.status === "pending" && r.voted_by_me && r.votes <= 1;
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgBroken, setImgBroken] = useState(false);
+  const poster = r.poster_path && !imgBroken ? `${TMDB_IMG}${r.poster_path}` : null;
   useEffect(() => {
     if (!lastVote) setConfirmWithdraw(false);
   }, [lastVote]);
@@ -145,7 +152,7 @@ export default function PeticionCard({ r, rank, es, busy, autodl, autodlBusy, on
         position: "relative",
         display: "flex",
         flexDirection: "column",
-        gap: 8,
+        gap: "0.4rem",
         minWidth: 0,
         opacity: busy ? 0.6 : 1,
         transition: "opacity 0.15s ease",
@@ -179,20 +186,23 @@ export default function PeticionCard({ r, rank, es, busy, autodl, autodlBusy, on
           transition: "border-color 0.18s ease, box-shadow 0.18s ease",
         }}
       >
-        {r.poster_path ? (
+        {poster ? (
           <img
-            className="media-card-img loaded"
+            className={`media-card-img ${imgLoaded ? "loaded" : ""}`}
             loading="lazy"
             decoding="async"
-            src={`${TMDB_IMG}${r.poster_path}`}
+            src={poster}
             alt={r.title}
+            onLoad={() => setImgLoaded(true)}
+            onError={() => setImgBroken(true)}
             style={{
               width: "100%",
               height: "100%",
               objectFit: "cover",
               display: "block",
               filter: r.status === "rejected" ? "grayscale(0.85)" : undefined,
-              transition: "transform 0.2s ease",
+              opacity: imgLoaded ? 1 : 0,
+              transition: "opacity 0.3s ease, transform 0.2s ease",
             }}
           />
         ) : (
@@ -228,6 +238,23 @@ export default function PeticionCard({ r, rank, es, busy, autodl, autodlBusy, on
           </span>
           {season && <span style={{ ...pill, background: "color-mix(in srgb, black 72%, transparent)" }}>{season}</span>}
         </div>
+        {ftp && (
+          <span
+            title={`FTP · ${ftp.name}`}
+            data-peticion-ftp={ftp.id}
+            style={{
+              ...pill,
+              position: "absolute",
+              top: 36,
+              left: 8,
+              maxWidth: "calc(100% - 16px)",
+              background: "color-mix(in srgb, black 72%, transparent)",
+            }}
+          >
+            <AccountDot color={ftp.color} size={7} onDark />
+            <span style={{ ...line, lineHeight: 1.3 }}>{ftp.name}</span>
+          </span>
+        )}
         <button
           type="button"
           onClick={clickVote}
@@ -300,8 +327,8 @@ export default function PeticionCard({ r, rank, es, busy, autodl, autodlBusy, on
         )}
       </div>
 
-      <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
-        <div title={r.title} style={{ ...line, fontSize: 13, fontWeight: 700, color: "var(--color-text)", lineHeight: 1.35 }}>
+      <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "0.15rem", padding: "0 0.1rem" }}>
+        <div title={r.title} style={{ ...line, fontSize: "0.78rem", fontWeight: 600, color: "var(--color-text)", lineHeight: 1.3 }}>
           {rank != null && rank > 0 && (
             <span
               title={es ? `Puesto ${rank}` : `Rank ${rank}`}
@@ -312,7 +339,7 @@ export default function PeticionCard({ r, rank, es, busy, autodl, autodlBusy, on
           )}
           {r.title}
         </div>
-        <div style={{ ...line, fontSize: 12, color: "var(--color-text-muted)" }}>
+        <div style={{ ...line, fontSize: "0.7rem", lineHeight: 1.4, color: "var(--color-text-muted)" }}>
           {r.year ? `${r.year} · ` : ""}
           {r.created_by} · {date}
         </div>

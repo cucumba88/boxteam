@@ -82,6 +82,7 @@ export interface TmdbMatch {
 
 export interface UploadItem {
   id: number;
+  account_id?: number;
   local_path: string;
   ftp_dest_path: string;
   filename: string;
