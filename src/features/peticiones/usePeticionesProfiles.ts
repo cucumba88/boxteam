@@ -6,8 +6,7 @@ import { PETICIONES_ACCOUNT_EVENT } from "./usePeticionesAccount";
 /** FTP account → the caller's account there, as its server sees it now. */
 export type PeticionesProfiles = ReadonlyMap<number, PeticionesProfile>;
 
-/** The linked accounts as the request servers see them now (Telegram,
- *  approval). One is missing until it answers; an error leaves its last answer. */
+/** The linked accounts as the request servers see them now. One is missing until it answers; an error leaves its last answer. */
 export function usePeticionesProfiles(accounts: number[]): PeticionesProfiles {
   const [profiles, setProfiles] = useState<PeticionesProfiles>(new Map());
 
@@ -25,7 +24,7 @@ export function usePeticionesProfiles(accounts: number[]): PeticionesProfiles {
     setProfiles((prev) => new Map([...prev].filter(([id]) => accounts.includes(id))));
     if (accounts.length === 0) return;
     refresh();
-    // Coming back from Telegram, or from the admin's OK.
+    // Coming back from Telegram.
     const onFocus = () => {
       if (document.visibilityState === "visible") refresh();
     };

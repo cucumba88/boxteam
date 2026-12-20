@@ -2877,6 +2877,7 @@ impl Db {
             config.ftp_tls = a.tls;
             config.ftp_tls_accept_invalid_certs = a.tls_accept_invalid_certs;
             config.folder_types = a.folder_types.clone();
+            config.peticiones_url = a.peticiones_url.clone();
             self.save_config(&config)?;
         }
 

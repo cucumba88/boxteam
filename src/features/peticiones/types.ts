@@ -53,10 +53,17 @@ export interface Peticion {
 
 /** How the caller can sign in on the request server. */
 export interface PeticionesLoginOptions {
-  /** The server takes FTP users. */
-  ftp: boolean;
-  /** FTP user this BoxTeam can sign in with by itself (desktop, same FTP). */
-  own_ftp_user: string | null;
+  /** «Conectar Telegram» works there. */
+  telegram: boolean;
+}
+
+/** How a Telegram sign-in is going. */
+export interface TelegramLogin {
+  state: "waiting" | "ok" | "refused" | "expired";
+  /** The bot is already asking them to confirm. */
+  seen: boolean;
+  error: string | null;
+  status: PeticionesStatus | null;
 }
 
 /** The account as the request server has it now. */
@@ -65,10 +72,6 @@ export interface PeticionesProfile {
   role: string;
   /** null: a server from before Telegram links doesn't say. */
   telegram_linked: boolean | null;
-  /** Asking and voting need Telegram linked first. */
-  telegram_required: boolean;
-  pending_approval: boolean;
-  signed_in_with: "ftp" | "password" | null;
 }
 
 export interface TelegramLink {
@@ -81,7 +84,7 @@ export interface TelegramLink {
   expires_in: number;
 }
 
-/** The caller's link to the request server (Settings → Cuenta BoxTeam). */
+/** The caller's link to the request server (Settings → Cuentas FTP). */
 export interface PeticionesStatus {
   /** FTP account it belongs to. */
   account_id: number;
@@ -137,9 +140,11 @@ export function mergeRequests(lists: Peticion[][], sort: PeticionesSort): Petici
   return lists.flat().sort((a, b) => closed(a) - closed(b) || by[sort](a, b));
 }
 
-/** Whether the account may ask and vote already. */
-export function canAsk(profile: PeticionesProfile | null | undefined): boolean {
-  return !profile?.pending_approval && !profile?.telegram_required;
+/** The FTP accounts to offer signing in on: each server once, and none the
+ *  caller is already in through another FTP account. */
+export function linksToOffer(links: PeticionesStatus[]): number[] {
+  const seen = new Set(links.filter((l) => l.connected).map((l) => l.server_url));
+  return links.filter((l) => !seen.has(l.server_url) && seen.add(l.server_url)).map((l) => l.account_id);
 }
 
 /** What people chose, as badges: "UHD" when they agree, "UHD 2" and "HD 1"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, RefreshCw, Send, X } from "lucide-react";
 import Button from "../../components/ui/Button";
@@ -8,71 +8,103 @@ import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { call } from "../../lib/transport";
 import type { AppLanguage } from "../../utils/mediaLanguage";
-import { errorMessage, type PeticionesProfile, type TelegramLink } from "./types";
+import {
+  errorMessage,
+  linksToOffer,
+  type PeticionesProfile,
+  type PeticionesStatus,
+  type TelegramLink,
+  type TelegramLogin,
+} from "./types";
 import { announcePeticionesAccountChange } from "./usePeticionesAccount";
-import { usePeticionesProfiles } from "./usePeticionesProfiles";
+import { useTelegramLogin } from "./useTelegramLogin";
 import AccountTag from "../accounts/AccountTag";
-import { onOpenTelegramLink, postpone, postponedFor, shouldPrompt } from "./telegramPrompt";
+import { forgetPostponed, isPostponed, onOpenTelegramLink, postpone } from "./telegramPrompt";
 
 /** How often the open dialog checks whether Telegram got linked. */
 const POLL_MS = 2500;
 
-/** Mounted once in the main screen. Opens by itself after signing in without
- *  Telegram, and whenever something asks for it (openTelegramLink). */
-export default function TelegramLinkPrompt({ language, accounts }: { language: AppLanguage; accounts: number[] }) {
-  const profiles = usePeticionesProfiles(accounts);
-  /** FTP account whose Telegram is being linked. */
+/** Mounted once in the main screen. Opens by itself, once, for a server the
+ *  caller isn't in yet, and whenever something asks for it (openTelegramLink). */
+export default function TelegramLinkPrompt({
+  language,
+  links,
+  auto = true,
+}: {
+  language: AppLanguage;
+  links: PeticionesStatus[];
+  /** false: only when asked, as in the setup wizard. */
+  auto?: boolean;
+}) {
+  /** FTP account whose Telegram is being connected. */
   const [open, setOpen] = useState<number | null>(null);
-
   useEffect(() => onOpenTelegramLink(setOpen), []);
-  // One at a time: closing it looks for the next one.
+
+  const offer = auto ? (linksToOffer(links).find((id) => !isPostponed(id)) ?? null) : null;
+  const available = useTelegramLogin(open == null ? offer : null);
   useEffect(() => {
-    if (open != null) return;
-    const next = accounts.find((id) => shouldPrompt(profiles.get(id) ?? null, postponedFor(id)));
-    if (next != null) setOpen(next);
-  }, [accounts, profiles, open]);
+    if (open == null && offer != null && available) setOpen(offer);
+  }, [open, offer, available]);
 
-  const close = useCallback(() => {
-    const profile = open != null ? profiles.get(open) : undefined;
-    if (open != null && profile) postpone(open, profile.username);
-    setOpen(null);
-  }, [open, profiles]);
-
-  if (open == null || !accounts.includes(open)) return null;
+  const link = links.find((l) => l.account_id === open);
+  if (open == null || !link) return null;
   return (
-    <TelegramLinkDialog key={open} language={language} accountId={open} showFtp={accounts.length > 1} onClose={close} />
+    <TelegramDialog
+      key={open}
+      language={language}
+      accountId={open}
+      linking={link.connected}
+      showFtp={links.length > 1}
+      onDone={() => setOpen(null)}
+      onClose={() => {
+        postpone(open);
+        setOpen(null);
+      }}
+    />
   );
 }
 
-function TelegramLinkDialog({
+/** Opens the bot and waits for the person to confirm there. */
+function TelegramDialog({
   language,
   accountId,
-  showFtp,
+  linking = false,
+  showFtp = false,
+  onDone,
   onClose,
 }: {
   language: AppLanguage;
   accountId: number;
-  showFtp: boolean;
+  /** Adds Telegram to the account already in use, instead of signing in. */
+  linking?: boolean;
+  showFtp?: boolean;
+  onDone: () => void;
   onClose: () => void;
 }) {
   const es = language === "es";
   const isMobile = useIsMobile();
   const [link, setLink] = useState<TelegramLink | null>(null);
+  const [seen, setSeen] = useState(false);
   const [expired, setExpired] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const [pending, setPending] = useState(false);
+  // An answer comes once: a new render must not drop one on its way.
+  const done = useRef(onDone);
+  useEffect(() => {
+    done.current = onDone;
+  }, [onDone]);
 
   const newCode = useCallback(async () => {
     setError("");
     setLink(null);
+    setSeen(false);
     setExpired(false);
     try {
-      setLink(await call<TelegramLink>("link_peticiones_telegram", { accountId }));
+      setLink(await call<TelegramLink>(linking ? "link_peticiones_telegram" : "start_peticiones_telegram", { accountId }));
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, [accountId]);
+  }, [accountId, linking]);
 
   // Each code cancels the one before, so only ask once: StrictMode mounts
   // twice, and the first answer could arrive last.
@@ -87,25 +119,36 @@ function TelegramLinkDialog({
     return () => window.clearTimeout(timer);
   }, [link]);
 
-  // Linking happens in Telegram: notice it here without a button.
+  // Confirming happens in Telegram: notice it here without a button.
   useEffect(() => {
+    if (!link || expired || error) return;
     let alive = true;
     let checking = false;
+    const finish = (username: string) => {
+      alive = false;
+      forgetPostponed(accountId);
+      pushToast({ kind: "success", title: es ? "Telegram conectado" : "Telegram connected", subject: username });
+      announcePeticionesAccountChange();
+      done.current();
+    };
+    const check = async () => {
+      if (linking) {
+        const me = await call<PeticionesProfile>("get_peticiones_profile", { accountId });
+        if (alive && me.telegram_linked) finish(me.username);
+        return;
+      }
+      const login = await call<TelegramLogin>("poll_peticiones_telegram", { accountId });
+      if (!alive) return;
+      if (login.state === "ok") finish(login.status?.username ?? "");
+      else if (login.state === "refused") setError(login.error ?? (es ? "No se ha podido entrar." : "Could not sign in."));
+      else if (login.state === "expired") setExpired(true);
+      else setSeen(login.seen);
+    };
     const timer = window.setInterval(() => {
       if (checking) return;
       checking = true;
-      call<PeticionesProfile>("get_peticiones_profile", { accountId })
-        .then((me) => {
-          if (!alive) return;
-          if (me.pending_approval) {
-            setPending(true);
-          } else if (me.telegram_linked) {
-            alive = false;
-            pushToast({ kind: "success", title: es ? "Telegram vinculado" : "Telegram linked", subject: me.username });
-            announcePeticionesAccountChange();
-            onClose();
-          }
-        })
+      // Without network for a moment: the next try may get through.
+      check()
         .catch(() => undefined)
         .finally(() => {
           checking = false;
@@ -115,12 +158,7 @@ function TelegramLinkDialog({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [es, accountId, onClose]);
-
-  // The reminders change too while the account waits for the OK.
-  useEffect(() => {
-    if (pending) announcePeticionesAccountChange();
-  }, [pending]);
+  }, [es, accountId, linking, link, expired, error]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -141,7 +179,7 @@ function TelegramLinkDialog({
     }
   };
 
-  const heading = es ? "Vincula tu Telegram" : "Link your Telegram";
+  const heading = es ? "Conecta tu Telegram" : "Connect your Telegram";
 
   return createPortal(
     <div
@@ -189,85 +227,72 @@ function TelegramLinkDialog({
           <IconButton size="sm" variant="ghost" icon={X} label={es ? "Cerrar" : "Close"} onClick={onClose} />
         </div>
         <div style={{ padding: 18, display: "flex", flexDirection: "column", gap: 16 }}>
-          {pending ? (
-            <>
-              <p style={text}>
-                {es
-                  ? "Tu Telegram ya está vinculado. Falta que un admin apruebe tu cuenta: el bot te avisará y podrás pedir y votar."
-                  : "Your Telegram is linked. An admin still has to approve your account: the bot will tell you, and then you can ask and vote."}
-              </p>
-              <div style={{ display: "flex", justifyContent: "flex-end" }}>
-                <Button variant="primary" onClick={onClose}>
-                  {es ? "Entendido" : "Got it"}
-                </Button>
-              </div>
-            </>
+          <p style={text}>
+            {es
+              ? "Con tu Telegram pides títulos y votas, y el bot te avisa cuando llegan. No necesitas otra cuenta ni otra contraseña."
+              : "With your Telegram you ask for titles and vote, and the bot tells you when they arrive. No other account or password needed."}
+          </p>
+          {error ? (
+            <div role="alert" style={{ ...text, color: "var(--color-danger)" }}>
+              {error}
+            </div>
+          ) : expired ? (
+            <p style={text}>{es ? "El código ha caducado." : "The code has expired."}</p>
+          ) : seen ? (
+            <p role="status" style={text}>
+              {es ? "Ya casi está: pulsa «Sí, entrar» en el chat con el bot." : "Almost there: press «Sí, entrar» in the chat with the bot."}
+            </p>
           ) : (
             <>
-              <p style={text}>
-                {es
-                  ? "Para pedir títulos y votar necesitas vincular tu Telegram. Así el bot te avisa cuando llegue lo que pides."
-                  : "To ask for titles and vote you need to link your Telegram. The bot then tells you when your request arrives."}
-              </p>
-              {error ? (
-                <div role="alert" style={{ ...text, color: "var(--color-danger)" }}>
-                  {error}
+              <Button
+                variant="primary"
+                icon={Send}
+                disabled={!link}
+                onClick={() => link && openExternal(link.link)}
+                style={{ justifyContent: "center" }}
+              >
+                {es ? "Abrir Telegram" : "Open Telegram"}
+              </Button>
+              <div style={{ display: "grid", gap: 8 }}>
+                <span style={sub}>
+                  {es ? "¿Telegram está en otro dispositivo? Envíale esto por privado a " : "Telegram on another device? Send this in a private chat to "}
+                  <strong style={{ color: "var(--color-text)" }}>{link ? `@${link.bot.replace(/^@/, "")}` : "…"}</strong>
+                </span>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "8px 8px 8px 12px",
+                    borderRadius: "var(--radius)",
+                    background: "var(--color-surface-2)",
+                  }}
+                >
+                  <code style={{ flex: 1, minWidth: 0, fontSize: 14, color: "var(--color-text)", overflowWrap: "anywhere", userSelect: "all" }}>
+                    {link?.command ?? "…"}
+                  </code>
+                  <Button size="sm" variant="ghost" icon={copied ? Check : Copy} disabled={!link} onClick={() => void copy()}>
+                    {copied ? (es ? "Copiado" : "Copied") : es ? "Copiar" : "Copy"}
+                  </Button>
                 </div>
-              ) : expired ? (
-                <p style={text}>{es ? "El código ha caducado." : "The code has expired."}</p>
-              ) : (
-                <>
-                  <Button
-                    variant="primary"
-                    icon={Send}
-                    disabled={!link}
-                    onClick={() => link && openExternal(link.link)}
-                    style={{ justifyContent: "center" }}
-                  >
-                    {es ? "Abrir Telegram" : "Open Telegram"}
-                  </Button>
-                  <div style={{ display: "grid", gap: 8 }}>
-                    <span style={sub}>
-                      {es ? "¿Telegram está en otro dispositivo? Envíale esto por privado a " : "Telegram on another device? Send this in a private chat to "}
-                      <strong style={{ color: "var(--color-text)" }}>{link ? `@${link.bot.replace(/^@/, "")}` : "…"}</strong>
-                    </span>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        padding: "8px 8px 8px 12px",
-                        borderRadius: "var(--radius)",
-                        background: "var(--color-surface-2)",
-                      }}
-                    >
-                      <code style={{ flex: 1, minWidth: 0, fontSize: 14, color: "var(--color-text)", overflowWrap: "anywhere", userSelect: "all" }}>
-                        {link?.command ?? "…"}
-                      </code>
-                      <Button size="sm" variant="ghost" icon={copied ? Check : Copy} disabled={!link} onClick={() => void copy()}>
-                        {copied ? (es ? "Copiado" : "Copied") : es ? "Copiar" : "Copy"}
-                      </Button>
-                    </div>
-                    <span style={sub}>
-                      {es
-                        ? "El código dura 10 minutos. Esta ventana se cierra sola en cuanto quede vinculado."
-                        : "The code lasts 10 minutes. This window closes by itself once it's linked."}
-                    </span>
-                  </div>
-                </>
-              )}
-              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                {(error || expired) && (
-                  <Button icon={RefreshCw} onClick={() => void newCode()}>
-                    {es ? "Pedir otro código" : "Get a new code"}
-                  </Button>
-                )}
-                <Button variant="ghost" onClick={onClose}>
-                  {es ? "Más tarde" : "Later"}
-                </Button>
+                <span style={sub}>
+                  {es
+                    ? "El código dura 10 minutos. Esta ventana se cierra sola en cuanto confirmes en Telegram."
+                    : "The code lasts 10 minutes. This window closes by itself once you confirm in Telegram."}
+                </span>
               </div>
             </>
           )}
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            {(error || expired) && (
+              <Button icon={RefreshCw} onClick={() => void newCode()}>
+                {es ? "Pedir otro código" : "Get a new code"}
+              </Button>
+            )}
+            <Button variant="ghost" onClick={onClose}>
+              {es ? "Más tarde" : "Later"}
+            </Button>
+          </div>
         </div>
       </div>
     </div>,

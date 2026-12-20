@@ -4220,7 +4220,7 @@ export default function Library({
           </div>,
           document.body,
         )}
-      <TelegramLinkPrompt language={language} accounts={peticiones.connected} />
+      <TelegramLinkPrompt language={language} links={peticiones.links} />
     </AppShell>
   );
 }

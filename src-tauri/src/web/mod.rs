@@ -215,6 +215,8 @@ fn build_router(state: AppState) -> Router {
         .route("/peticiones/accounts",                  get(handlers::list_peticiones_accounts_handler))
         .route("/peticiones/account",                   get(handlers::get_peticiones_account_handler).post(handlers::connect_peticiones_handler).delete(handlers::disconnect_peticiones_handler))
         .route("/peticiones/login",                     get(handlers::peticiones_login_options_handler))
+        .route("/peticiones/login/telegram",            post(handlers::start_peticiones_telegram_handler))
+        .route("/peticiones/login/telegram/poll",       post(handlers::poll_peticiones_telegram_handler))
         .route("/peticiones/profile",                   get(handlers::peticiones_profile_handler))
         .route("/peticiones/telegram",                  post(handlers::peticiones_telegram_handler))
         .route("/peticiones/test",                      post(handlers::test_peticiones_handler))

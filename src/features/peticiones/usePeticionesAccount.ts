@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { call } from "../../lib/transport";
 import { FTP_CONFIG_SAVED_EVENT } from "../../components/FtpPermissionsPanel";
-import { forgetPostponed } from "./telegramPrompt";
+import { forgetPostponed, postpone } from "./telegramPrompt";
 import { connectedLinks, errorMessage, type PeticionesStatus } from "./types";
 
 export const PETICIONES_ACCOUNT_EVENT = "boxteam:peticiones-account";
@@ -18,11 +18,7 @@ export interface UsePeticionesAccountReturn {
   error: string;
   refresh: () => Promise<void>;
   connect: (username: string, password: string) => Promise<boolean>;
-  /** Signs in with the FTP this BoxTeam uses (desktop only). */
-  connectFtp: () => Promise<boolean>;
   disconnect: () => Promise<void>;
-  /** Checks that there is a request server at `url` (not saved yet). */
-  testServer: (url: string) => Promise<string>;
 }
 
 /** The caller's request-server account on one FTP account. The token never reaches the
@@ -46,8 +42,11 @@ export function usePeticionesAccount(accountId: number): UsePeticionesAccountRet
   useEffect(() => {
     void refresh();
     const onChange = () => void refresh();
-    window.addEventListener(PETICIONES_ACCOUNT_EVENT, onChange);
-    return () => window.removeEventListener(PETICIONES_ACCOUNT_EVENT, onChange);
+    const events = [PETICIONES_ACCOUNT_EVENT, FTP_CONFIG_SAVED_EVENT];
+    for (const name of events) window.addEventListener(name, onChange);
+    return () => {
+      for (const name of events) window.removeEventListener(name, onChange);
+    };
   }, [refresh]);
 
   const signIn = useCallback(async (login: () => Promise<PeticionesStatus>) => {
@@ -71,16 +70,12 @@ export function usePeticionesAccount(accountId: number): UsePeticionesAccountRet
       signIn(() => call<PeticionesStatus>("connect_peticiones", { accountId, username, password })),
     [signIn, accountId],
   );
-  const connectFtp = useCallback(
-    () => signIn(() => call<PeticionesStatus>("connect_peticiones_ftp", { accountId })),
-    [signIn, accountId],
-  );
-
   const disconnect = useCallback(async () => {
     setBusy(true);
     setError("");
     try {
       await call("disconnect_peticiones", { accountId });
+      postpone(accountId);
       announce();
     } catch (e) {
       setError(errorMessage(e));
@@ -89,12 +84,7 @@ export function usePeticionesAccount(accountId: number): UsePeticionesAccountRet
     }
   }, [accountId]);
 
-  const testServer = useCallback(
-    (url: string) => call<string>("test_peticiones_server", { url }),
-    [],
-  );
-
-  return { status, loading, busy, error, refresh, connect, connectFtp, disconnect, testServer };
+  return { status, loading, busy, error, refresh, connect, disconnect };
 }
 
 export interface UsePeticionesLinksReturn {

@@ -5,8 +5,6 @@ import { PROVIDER_BY_ID } from "../../utils/providers";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import PeticionAskModal from "../peticiones/PeticionAskModal";
 import { usePeticiones } from "../peticiones/usePeticiones";
-import { usePeticionesProfiles } from "../peticiones/usePeticionesProfiles";
-import { useWhenLinked } from "../peticiones/useWhenLinked";
 import type { UseWatchlistReturn } from "../watchlist/useWatchlist";
 import type { QuickAction } from "./DiscoverCard";
 import DiscoverDetailSheet from "./DiscoverDetailSheet";
@@ -79,7 +77,6 @@ export default function DiscoverTab({
   const today = useMemo(() => todayIso(), []);
   const peticionesConnected = peticionesAccounts.length > 0;
   const peticiones = usePeticiones(peticionesAccounts);
-  const { whenLinked, ready } = useWhenLinked(peticionesAccounts, usePeticionesProfiles(peticionesAccounts), es);
   const recent = useDiscoverRow({ kind: "recent", mediaType: media, provider: platform }, true);
   const tmdbProviders = useDiscoverProviders();
 
@@ -131,7 +128,7 @@ export default function DiscoverTab({
   const quickAction = useCallback(
     (item: DiscoverItem, action: QuickAction) => {
       if (action === "library") onOpenInLibrary(item);
-      else if (action === "request") whenLinked(() => setAsking(item));
+      else if (action === "request") setAsking(item);
       else if (action === "following") setOpenItem(item);
       else {
         follow(item)
@@ -143,7 +140,7 @@ export default function DiscoverTab({
           );
       }
     },
-    [es, follow, onOpenInLibrary, whenLinked],
+    [es, follow, onOpenInLibrary],
   );
 
   const segment = (value: DiscoverMediaFilter, label: string) => {
@@ -346,7 +343,7 @@ export default function DiscoverTab({
           }}
           onRequest={(item) => {
             setOpenItem(null);
-            whenLinked(() => setAsking(item));
+            setAsking(item);
           }}
           onOpenPeticionesSettings={() => {
             setOpenItem(null);
@@ -362,7 +359,7 @@ export default function DiscoverTab({
           language={language}
           search={peticiones.search}
           seasons={peticiones.seasons}
-          accounts={ready}
+          accounts={peticionesAccounts}
           onAsk={peticiones.ask}
           initial={{
             id: asking.id,

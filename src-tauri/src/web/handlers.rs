@@ -1960,13 +1960,6 @@ pub async fn connect_peticiones_handler(
     headers: HeaderMap,
     Json(body): Json<PeticionesLoginRequest>,
 ) -> ApiResult<Json<crate::peticiones::PeticionesStatus>> {
-    let url = body.url.as_deref().map(str::trim).filter(|u| !u.is_empty());
-    if url.is_some() && user.role != "admin" {
-        return Err(ApiError {
-            status: StatusCode::FORBIDDEN,
-            message: "Solo un administrador puede elegir el servidor de peticiones.".to_string(),
-        });
-    }
     let ip = client_ip(&headers, peer.ip());
     let subject = format!("peticiones:{}", body.username.trim().to_lowercase());
     if let Err(retry_after) = rate_limit::check_login_allowed(&subject, ip) {
@@ -1975,7 +1968,7 @@ pub async fn connect_peticiones_handler(
             message: format!("Demasiados intentos. Prueba otra vez en {} minutos.", retry_after.as_secs() / 60 + 1),
         });
     }
-    match crate::peticiones::connect(&state.db, Who::new(user.id, on.account_id), url, &body.username, &body.password).await {
+    match crate::peticiones::connect(&state.db, Who::new(user.id, on.account_id), &body.username, &body.password).await {
         Ok(status) => {
             rate_limit::clear(&subject, ip);
             Ok(Json(status))
@@ -1989,14 +1982,31 @@ pub async fn connect_peticiones_handler(
     }
 }
 
-/// GET /peticiones/login — how the caller can sign in. Never with the stored
-/// FTP: its password is redacted on the web, so people type their own.
+/// POST /peticiones/login/telegram — a link and a code to sign in with Telegram.
+pub async fn start_peticiones_telegram_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<crate::peticiones::TelegramLink>> {
+    crate::peticiones::start_telegram(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
+/// POST /peticiones/login/telegram/poll — whether they confirmed in the bot.
+pub async fn poll_peticiones_telegram_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<crate::peticiones::TelegramLogin>> {
+    crate::peticiones::poll_telegram(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
+/// GET /peticiones/login — how the caller can sign in.
 pub async fn peticiones_login_options_handler(
     AuthUser(user): AuthUser,
     State(state): State<AppState>,
     Query(on): Query<FtpAccountQuery>,
 ) -> ApiResult<Json<crate::peticiones::LoginOptions>> {
-    crate::peticiones::login_options(&state.db, Who::new(user.id, on.account_id), false).await.map(Json).map_err(pet_error)
+    crate::peticiones::login_options(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
 }
 
 /// GET /peticiones/profile — the caller's account as the server has it now.

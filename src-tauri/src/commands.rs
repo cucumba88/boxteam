@@ -6165,30 +6165,25 @@ pub async fn connect_peticiones(
     account_id: Option<i64>,
     username: String,
     password: String,
-    url: Option<String>,
 ) -> Result<crate::peticiones::PeticionesStatus, String> {
-    crate::peticiones::connect(&state, Who::new(0, account_id), url.as_deref(), &username, &password).await.map_err(String::from)
+    crate::peticiones::connect(&state, Who::new(0, account_id), &username, &password).await.map_err(String::from)
 }
 
-/// Signs in with the FTP this BoxTeam uses. The first-run wizard passes the
-/// address and the FTP it is about to save.
+/// «Conectar Telegram»: a link and a code for the bot.
 #[tauri::command]
-pub async fn connect_peticiones_ftp(
+pub async fn start_peticiones_telegram(
     state: tauri::State<'_, crate::db::Db>,
     account_id: Option<i64>,
-    url: Option<String>,
-    host: Option<String>,
-    port: Option<u16>,
-    username: Option<String>,
-    password: Option<String>,
-) -> Result<crate::peticiones::PeticionesStatus, String> {
-    let wizard = match (&url, host, port, username, password) {
-        (Some(url), Some(host), Some(port), Some(username), Some(password)) => {
-            Some((url.as_str(), crate::peticiones::FtpLogin { host, port, username, password }))
-        }
-        _ => None,
-    };
-    crate::peticiones::connect_ftp(&state, Who::new(0, account_id), wizard).await.map_err(String::from)
+) -> Result<crate::peticiones::TelegramLink, String> {
+    crate::peticiones::start_telegram(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+#[tauri::command]
+pub async fn poll_peticiones_telegram(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: Option<i64>,
+) -> Result<crate::peticiones::TelegramLogin, String> {
+    crate::peticiones::poll_telegram(&state, Who::new(0, account_id)).await.map_err(String::from)
 }
 
 #[tauri::command]
@@ -6196,7 +6191,7 @@ pub async fn get_peticiones_login_options(
     state: tauri::State<'_, crate::db::Db>,
     account_id: Option<i64>,
 ) -> Result<crate::peticiones::LoginOptions, String> {
-    crate::peticiones::login_options(&state, Who::new(0, account_id), true).await.map_err(String::from)
+    crate::peticiones::login_options(&state, Who::new(0, account_id)).await.map_err(String::from)
 }
 
 #[tauri::command]

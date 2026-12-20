@@ -11,6 +11,8 @@ import type { AppLanguage } from "../../utils/mediaLanguage";
 import type { FolderTypeValue } from "../../utils/folderTypes";
 import { t } from "../../utils/i18n";
 import TelegramSetupWizard from "../notifications/TelegramSetupWizard";
+import { errorMessage } from "../peticiones/types";
+import BoxteamUrlField from "./BoxteamUrlField";
 import { readFolderTypes, withInferredTypes } from "./folderTypes";
 import { ACCOUNT_COLORS, MAIN_ACCOUNT, type AccountColor, type FtpAccount } from "./types";
 import { FtpConnectError, listRootFolders } from "./useAccountsAdmin";
@@ -59,7 +61,7 @@ function Field({ text, children }: { text: string; children: (id: string) => Rea
 function errorText(language: AppLanguage, e: unknown): string {
   return e instanceof FtpConnectError
     ? `${friendlyFtpError(language, e.message)} (${e.message})`
-    : String(e);
+    : errorMessage(e);
 }
 
 /** Add or edit one account: connection, folder types, uses and permissions. */
@@ -265,19 +267,8 @@ export default function AccountEditor({
             </div>
           ))}
 
+          <BoxteamUrlField language={language} value={form.peticiones_url} onChange={(peticiones_url) => patch({ peticiones_url })} />
           {!draft && isMain && <span style={hint}>{t(language, "accounts.mainElsewhere")}</span>}
-          {!draft && !isMain && (
-            <Field text={t(language, "accounts.boxteamUrl")}>
-              {(id) => (
-                <>
-                  <input id={id} inputMode="url" autoComplete="off" autoCapitalize="none" spellCheck={false}
-                    placeholder="https://peticiones.example.com" style={formInputStandard}
-                    value={form.peticiones_url} onChange={(e) => patch({ peticiones_url: e.target.value })} />
-                  <span style={hint}>{t(language, "accounts.boxteamUrlHint")}</span>
-                </>
-              )}
-            </Field>
-          )}
           {!draft && !isMain && form.notify_telegram && (
             <div style={{ display: "grid", gap: 10 }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>

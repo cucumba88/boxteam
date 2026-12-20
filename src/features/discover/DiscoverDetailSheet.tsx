@@ -14,7 +14,7 @@ interface DiscoverDetailSheetProps {
   item: DiscoverItem;
   status: DiscoverStatus;
   es: boolean;
-  /** A request server is linked (Ajustes → Cuenta BoxTeam). */
+  /** A request server is linked (Ajustes → Cuentas FTP). */
   canRequest: boolean;
   onClose: () => void;
   onOpenInLibrary: (item: DiscoverItem) => void;
@@ -292,11 +292,11 @@ export default function DiscoverDetailSheet({
             >
               <span style={{ flex: 1, minWidth: 200 }}>
                 {es
-                  ? "No está en el FTP. Entra con tu Cuenta BoxTeam para pedirla."
-                  : "It isn't on the FTP. Sign in with your BoxTeam account to ask for it."}
+                  ? "No está en el FTP. Conecta tu Telegram en Ajustes para pedirla."
+                  : "It isn't on the FTP. Connect your Telegram in Settings to ask for it."}
               </span>
               <Button size="sm" variant="ghost" icon={Settings2} onClick={onOpenPeticionesSettings}>
-                {es ? "Ir a Cuenta BoxTeam" : "BoxTeam account"}
+                {es ? "Ir a Ajustes" : "Open Settings"}
               </Button>
             </div>
           )}

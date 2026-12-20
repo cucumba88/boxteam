@@ -4,6 +4,8 @@ import AppIcon from "../AppIcon";
 import FtpTlsFields from "../FtpTlsFields";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { t } from "../../utils/i18n";
+import BoxteamUrlField, { checkBoxteamUrl } from "../../features/accounts/BoxteamUrlField";
+import { errorMessage } from "../../features/peticiones/types";
 import WizardAccounts from "../../features/accounts/WizardAccounts";
 import type { FtpAccount } from "../../features/accounts/types";
 import type { WizardConfig } from "./types";
@@ -100,13 +102,32 @@ export default function StepFTP({
     }
   };
 
+  const [petUrl, setPetUrl] = useState(defaults.peticiones_url);
+  const [petError, setPetError] = useState("");
+  const [checking, setChecking] = useState(false);
+
+  const goOn = async () => {
+    setChecking(true);
+    setPetError("");
+    try {
+      await checkBoxteamUrl(petUrl, defaults.peticiones_url);
+    } catch (e: unknown) {
+      setPetError(errorMessage(e));
+      return;
+    } finally {
+      setChecking(false);
+    }
+    onNext({ ...form, ftp_host: form.ftp_host.trim(), peticiones_url: petUrl.trim() });
+  };
+
   const canTest = form.ftp_host.trim() !== "" && form.ftp_user.trim() !== "";
 
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (status === "ok") onNext({ ...form, ftp_host: form.ftp_host.trim() });
+        if (checking) return;
+        if (status === "ok") void goOn();
         else if (canTest && status !== "testing") void test();
       }}
       style={{ display: "grid", gap: 16 }}
@@ -205,6 +226,20 @@ export default function StepFTP({
             onChange={(next) => update(next)}
           />
 
+          <BoxteamUrlField
+            language={language}
+            value={petUrl}
+            onChange={(url) => {
+              setPetUrl(url);
+              setPetError("");
+            }}
+          />
+          {petError && (
+            <div role="alert" style={{ ...wizardSubtext, color: "var(--color-danger)" }}>
+              {petError}
+            </div>
+          )}
+
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <button
               type="button"
@@ -269,8 +304,8 @@ export default function StepFTP({
         onBack={onBack}
         nextType="submit"
         nextDisabled={status !== "ok"}
-        nextBusy={transitioning}
-        nextLabel={transitioning ? t(language, "common.loading") : undefined}
+        nextBusy={transitioning || checking}
+        nextLabel={transitioning || checking ? t(language, "common.loading") : undefined}
       />
     </form>
   );

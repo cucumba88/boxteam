@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  canAsk,
   connectedLinks,
   errorMessage,
   filterRequests,
   isOpen,
   isStaffRole,
+  linksToOffer,
   mergeRequests,
   qualityBadges,
   requestKey,
@@ -120,11 +120,16 @@ describe("peticiones auto-download profile", () => {
     expect(connectedLinks(links).map((x) => x.account_id)).toEqual([2, 4]);
   });
 
-  it("only holds back accounts that still miss Telegram or the OK", () => {
-    const profile = { username: "a", role: "user" as const, telegram_linked: true, telegram_required: false, pending_approval: false, signed_in_with: "ftp" as const };
-    expect(canAsk(undefined)).toBe(true);
-    expect(canAsk(profile)).toBe(true);
-    expect(canAsk({ ...profile, telegram_required: true })).toBe(false);
-    expect(canAsk({ ...profile, pending_approval: true })).toBe(false);
+  it("offers each server once, and not the ones already in use", () => {
+    const l = (account_id: number, server_url: string, connected: boolean) => ({
+      account_id,
+      server_url,
+      connected,
+      username: null,
+      role: null,
+    });
+    const links = [l(1, "https://a", false), l(2, "https://a", true), l(3, "https://b", false), l(4, "https://b", false)];
+    expect(linksToOffer(links)).toEqual([3]);
+    expect(linksToOffer([])).toEqual([]);
   });
 });

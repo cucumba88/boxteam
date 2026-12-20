@@ -9,10 +9,12 @@
 //! whole install (`FtpAccount::peticiones_url`; the main account's is
 //! `AppConfig::peticiones_url`, set in Settings). Each BoxTeam user links
 //! their own request-server account ("Cuenta BoxTeam") per FTP; the link keeps
-//! the session token, never the password. Where the server allows it, the
-//! account is the person's own FTP user.
+//! the session token, never the password. Members get in from Telegram:
+//! the bot asks them to confirm, so there is no password to type at all.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
@@ -24,7 +26,7 @@ use crate::db::{Db, PeticionesAccount};
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Whose link a call uses: a BoxTeam user (0 = desktop) on one FTP account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Who {
     pub user_id: i64,
     pub account_id: i64,
@@ -100,18 +102,28 @@ pub struct PeticionesStatus {
     pub role: Option<String>,
 }
 
-/// How this user can sign in on the server set up in Settings.
+/// How this user can sign in on a request server.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct LoginOptions {
-    /// The server takes FTP users.
-    pub ftp: bool,
-    /// The FTP user BoxTeam itself can sign in with (desktop only, and only
-    /// when the server uses the same FTP).
-    pub own_ftp_user: Option<String>,
+    /// «Conectar Telegram» works there.
+    pub telegram: bool,
 }
 
-/// The account as the server sees it now. Servers before FTP accounts only
-/// send the name and the role.
+/// How a Telegram sign-in is going.
+#[derive(Debug, Clone, Serialize)]
+pub struct TelegramLogin {
+    /// "waiting", "ok", "refused" or "expired".
+    pub state: String,
+    /// The bot is already asking them to confirm.
+    pub seen: bool,
+    /// Why, when refused.
+    pub error: Option<String>,
+    /// The new link, when ok.
+    pub status: Option<PeticionesStatus>,
+}
+
+/// The account as the server sees it now. Servers before Telegram sign-in
+/// only send the name and the role.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Profile {
     pub username: String,
@@ -119,18 +131,9 @@ pub struct Profile {
     /// `None`: the server doesn't say.
     #[serde(default)]
     pub telegram_linked: Option<bool>,
-    /// Asking and voting need Telegram linked first.
-    #[serde(default)]
-    pub telegram_required: bool,
-    /// The account still needs an admin's OK.
-    #[serde(default)]
-    pub pending_approval: bool,
-    /// "ftp" or "password".
-    #[serde(default)]
-    pub signed_in_with: Option<String>,
 }
 
-/// A one-time code to link Telegram: open `link`, or send `command` to `bot`.
+/// A one-time code for the bot: open `link`, or send `command` to `bot`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TelegramLink {
     pub bot: String,
@@ -138,26 +141,6 @@ pub struct TelegramLink {
     pub command: String,
     pub link: String,
     pub expires_in: i64,
-}
-
-/// FTP credentials to sign in with.
-pub struct FtpLogin {
-    pub host: String,
-    pub port: u16,
-    pub username: String,
-    pub password: String,
-}
-
-impl FtpLogin {
-    /// The connection of one FTP account.
-    fn stored(db: &Db, account_id: i64) -> Result<Self, PetError> {
-        let c = db.load_config_for(account_id).map_err(PetError::Upstream)?;
-        Ok(Self { host: c.ftp_host, port: c.ftp_port, username: c.ftp_user, password: c.ftp_pass })
-    }
-
-    fn usable(&self) -> bool {
-        !self.host.trim().is_empty() && !self.username.trim().is_empty() && !self.password.is_empty()
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -199,9 +182,8 @@ impl From<PetError> for String {
 
 const NO_SERVER: &str = "Aún no hay servidor de peticiones. Añade su dirección en Ajustes → Cuenta BoxTeam.";
 const NO_ACCOUNT: &str = "Conecta tu cuenta en Ajustes → Cuenta BoxTeam.";
-const NO_FTP_LOGIN: &str = "Este servidor todavía no admite entrar con el FTP. Entra con tu usuario y tu contraseña.";
-const OTHER_FTP: &str =
-    "Esta BoxTeam usa un FTP distinto al del servidor, así que no le he enviado tu contraseña. Entra con tu usuario y tu contraseña.";
+const NO_TELEGRAM_LOGIN: &str =
+    "Este servidor todavía no admite entrar con Telegram. Entra con tu usuario y tu contraseña.";
 const EXPIRED: &str =
     "Tu sesión ha caducado. Vuelve a entrar en Ajustes → Cuenta BoxTeam.";
 
@@ -300,10 +282,17 @@ fn required<T>(value: Option<T>) -> Result<T, PetError> {
 struct Health {
     service: Option<String>,
     version: Option<String>,
+    /// Servers before Telegram sign-in don't send it.
+    #[serde(default)]
+    telegram_login: bool,
 }
 
 /// Settings' "Probar" button: is there a request server at that URL?
 pub async fn test_server(raw_url: &str) -> Result<String, PetError> {
+    Ok(health(raw_url).await?.version.map(|v| format!("v{v}")).unwrap_or_default())
+}
+
+async fn health(raw_url: &str) -> Result<Health, PetError> {
     let base = normalize_url(raw_url).map_err(PetError::Invalid)?;
     if base.is_empty() {
         return Err(PetError::Invalid(NO_SERVER.to_string()));
@@ -318,7 +307,7 @@ pub async fn test_server(raw_url: &str) -> Result<String, PetError> {
             "En esa dirección hay un servidor, pero no es uno de peticiones de BoxTeam.".to_string(),
         ));
     }
-    Ok(health.version.map(|v| format!("v{v}")).unwrap_or_default())
+    Ok(health)
 }
 
 #[derive(Deserialize)]
@@ -403,13 +392,10 @@ pub async fn statuses(db: &Db, user_id: i64) -> Result<Vec<PeticionesStatus>, Pe
     Ok(out)
 }
 
-/// Logs in and keeps the session. `url` is the server set up in Settings,
-/// unless the first-run wizard passes the one it is about to save: the link
-/// then belongs to that URL and starts counting once the config has it.
+/// Logs in and keeps the session.
 pub async fn connect(
     db: &Db,
     who: Who,
-    url: Option<&str>,
     username: &str,
     password: &str,
 ) -> Result<PeticionesStatus, PetError> {
@@ -420,110 +406,120 @@ pub async fn connect(
     if username.len() > 64 || password.len() > 256 {
         return Err(PetError::Invalid("Usuario o contraseña demasiado largos.".to_string()));
     }
-    let explicit = url.map(str::trim).filter(|u| !u.is_empty());
-    let url = match explicit {
-        Some(raw) => {
-            // Same checks as "Probar": a clear message when the address is
-            // not a request server, before sending it a password.
-            test_server(raw).await?;
-            normalize_url(raw).map_err(PetError::Invalid)?
-        }
-        None => server_url(db, who)?,
-    };
-    sign_in(db, who, url, explicit.is_some(), "/api/auth/login", username, password).await
+    sign_in(db, who, server_url(db, who)?, username, password).await
 }
 
-/// Signs in with an FTP user. Before the password leaves this computer the
-/// server is asked whether it uses that same FTP; it only gets the password
-/// if it does. Desktop only: on the web the stored password is redacted, and
-/// sending it to a server whose address can be edited there would undo that.
-///
-/// `url` and `ftp` come together, from the first-run wizard, where nothing is
-/// saved yet. Without them both are the ones in Settings.
-pub async fn connect_ftp(
-    db: &Db,
-    who: Who,
-    wizard: Option<(&str, FtpLogin)>,
-) -> Result<PeticionesStatus, PetError> {
-    let explicit = wizard.is_some();
-    let (url, ftp) = match wizard {
-        Some((raw, ftp)) => {
-            test_server(raw).await?;
-            (normalize_url(raw).map_err(PetError::Invalid)?, ftp)
-        }
-        None => (server_url(db, who)?, FtpLogin::stored(db, who.account_id)?),
-    };
-    if !ftp.usable() {
-        return Err(PetError::Invalid("Configura antes tu FTP en BoxTeam.".to_string()));
-    }
-    match ftp_match(&url, &ftp.host, ftp.port).await? {
-        FtpMatch { enabled: false, .. } => return Err(PetError::Invalid(NO_FTP_LOGIN.to_string())),
-        FtpMatch { same: false, .. } => return Err(PetError::Invalid(OTHER_FTP.to_string())),
-        _ => {}
-    }
-    sign_in(db, who, url, explicit, "/api/auth/ftp", ftp.username.trim(), &ftp.password).await
+/// Telegram sign-ins under way → the server's ticket and when it ends. The
+/// ticket turns into a session, so like the token it stays in the backend.
+/// In memory: after a restart people just press the button again.
+static LOGINS: LazyLock<Mutex<HashMap<(Who, String), (String, Instant)>>> = LazyLock::new(Mutex::default);
+
+fn logins() -> std::sync::MutexGuard<'static, HashMap<(Who, String), (String, Instant)>> {
+    let mut map = LOGINS.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    map.retain(|_, (_, until)| now < *until);
+    map
 }
 
-#[derive(Default, Deserialize)]
-struct FtpMatch {
-    enabled: bool,
-    #[serde(rename = "match")]
-    same: bool,
+pub async fn login_options(db: &Db, who: Who) -> Result<LoginOptions, PetError> {
+    Ok(LoginOptions { telegram: health(&server_url(db, who)?).await?.telegram_login })
 }
 
-async fn ftp_match(url: &str, host: &str, port: u16) -> Result<FtpMatch, PetError> {
-    let body = serde_json::json!({ "host": host.trim(), "port": port });
-    match send(Method::POST, endpoint(url, "/api/auth/ftp/match")?, None, Some(body)).await {
-        Ok(m) => required(m),
-        // A server from before FTP accounts doesn't know the route.
-        Err(CallError::Unauthorized(_) | CallError::Other(PetError::Invalid(_))) => Ok(FtpMatch::default()),
-        Err(CallError::Other(e)) => Err(e),
-    }
+#[derive(Deserialize)]
+struct LoginTicket {
+    ticket: String,
+    #[serde(flatten)]
+    link: TelegramLink,
 }
 
-/// `own`: BoxTeam may sign in with the FTP password it has (desktop).
-pub async fn login_options(db: &Db, who: Who, own: bool) -> Result<LoginOptions, PetError> {
+/// Opens a Telegram sign-in: a link and a code for the bot. The caller then
+/// polls until the person has confirmed there. A new one replaces the last.
+pub async fn start_telegram(db: &Db, who: Who) -> Result<TelegramLink, PetError> {
     let url = server_url(db, who)?;
-    let ftp = FtpLogin::stored(db, who.account_id)?;
-    let found = ftp_match(&url, &ftp.host, ftp.port).await?;
-    Ok(LoginOptions {
-        ftp: found.enabled,
-        own_ftp_user: (own && found.enabled && found.same && ftp.usable()).then(|| ftp.username.trim().to_string()),
-    })
+    if !health(&url).await?.telegram_login {
+        return Err(PetError::Invalid(NO_TELEGRAM_LOGIN.to_string()));
+    }
+    let login: LoginTicket = match send(Method::POST, endpoint(&url, "/api/auth/telegram")?, None, None).await {
+        Ok(r) => required(r)?,
+        Err(CallError::Unauthorized(m)) => return Err(PetError::Upstream(m)),
+        Err(CallError::Other(e)) => return Err(e),
+    };
+    let link = only_telegram(login.link)?;
+    let until = Instant::now() + Duration::from_secs(link.expires_in.clamp(1, 3600) as u64);
+    logins().insert((who, url), (login.ticket, until));
+    Ok(link)
+}
+
+#[derive(Deserialize)]
+struct Polled {
+    status: String,
+    #[serde(default)]
+    seen: bool,
+    error: Option<String>,
+    token: Option<String>,
+    user: Option<RemoteUser>,
+}
+
+/// Whether the person has confirmed in Telegram yet; keeps the session if so.
+pub async fn poll_telegram(db: &Db, who: Who) -> Result<TelegramLogin, PetError> {
+    let url = server_url(db, who)?;
+    let key = (who, url.clone());
+    let mut out = TelegramLogin { state: "expired".into(), seen: false, error: None, status: None };
+    let Some(ticket) = logins().get(&key).map(|(t, _)| t.clone()) else { return Ok(out) };
+    let body = serde_json::json!({ "ticket": ticket });
+    let polled: Polled = match send(Method::POST, endpoint(&url, "/api/auth/telegram/poll")?, None, Some(body)).await {
+        Ok(r) => required(r)?,
+        Err(CallError::Unauthorized(m)) => return Err(PetError::Upstream(m)),
+        Err(CallError::Other(e)) => return Err(e),
+    };
+    if polled.status != "waiting" {
+        // Unless a newer one took its place meanwhile.
+        let mut map = logins();
+        if map.get(&key).is_some_and(|(t, _)| *t == ticket) {
+            map.remove(&key);
+        }
+    }
+    match (polled.status.as_str(), polled.token, polled.user) {
+        ("ok", Some(token), Some(user)) => {
+            out.status = Some(keep_session(db, who, url, LoginResponse { token, user }).await?);
+        }
+        ("waiting" | "refused" | "expired", ..) => {}
+        _ => return Err(PetError::Upstream("El servidor de peticiones ha respondido algo inesperado.".to_string())),
+    }
+    out.state = polled.status;
+    out.seen = polled.seen;
+    out.error = polled.error;
+    Ok(out)
 }
 
 async fn sign_in(
     db: &Db,
     who: Who,
     url: String,
-    explicit: bool,
-    path: &str,
     username: &str,
     password: &str,
 ) -> Result<PeticionesStatus, PetError> {
     let body = serde_json::json!({ "username": username, "password": password });
-    let login: LoginResponse = match send(Method::POST, endpoint(&url, path)?, None, Some(body)).await {
+    let login: LoginResponse = match send(Method::POST, endpoint(&url, "/api/auth/login")?, None, Some(body)).await {
         Ok(r) => required(r)?,
         Err(CallError::Unauthorized(m)) => return Err(PetError::Invalid(m)),
         Err(CallError::Other(e)) => return Err(e),
     };
+    keep_session(db, who, url, login).await
+}
+
+async fn keep_session(
+    db: &Db,
+    who: Who,
+    url: String,
+    login: LoginResponse,
+) -> Result<PeticionesStatus, PetError> {
     // A new login replaces the old link; end the old session on the server.
     if let Some(old) = db.get_peticiones_account(who.user_id, who.account_id).map_err(PetError::Upstream)? {
         end_session(&old).await;
     }
     db.upsert_peticiones_account(who.user_id, who.account_id, &url, &login.user.username, &login.user.role, &login.token)
         .map_err(PetError::Upstream)?;
-    if explicit {
-        // First-run wizard: there may be no config yet (status() would fail),
-        // and it doesn't hold this URL until the wizard saves it.
-        return Ok(PeticionesStatus {
-            account_id: who.account_id,
-            server_url: url,
-            connected: true,
-            username: Some(login.user.username),
-            role: Some(login.user.role),
-        });
-    }
     status(db, who).await
 }
 
@@ -584,10 +580,14 @@ pub async fn profile(db: &Db, who: Who) -> Result<Profile, PetError> {
     Ok(me)
 }
 
-/// A new code to link Telegram; the one before stops working.
+/// A new code to link Telegram to the account already in use; the one before stops working.
 pub async fn telegram_link(db: &Db, who: Who) -> Result<TelegramLink, PetError> {
     let link: TelegramLink = required(with_session(db, who, Method::POST, "/api/me/telegram", None).await?)?;
-    // The app opens it: nothing but Telegram.
+    only_telegram(link)
+}
+
+/// The app opens the link: nothing but Telegram.
+fn only_telegram(link: TelegramLink) -> Result<TelegramLink, PetError> {
     if !link.link.starts_with("https://t.me/") {
         return Err(PetError::Upstream("El servidor ha devuelto un enlace de Telegram no válido.".to_string()));
     }
@@ -934,9 +934,6 @@ mod tests {
     use serde_json::{json, Value};
     use std::sync::{Arc, Mutex};
 
-    /// What reached the fake server: (path, body).
-    type Seen = Arc<Mutex<Vec<(String, Value)>>>;
-
     async fn serve(app: Router) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
@@ -946,65 +943,71 @@ mod tests {
         format!("http://{addr}")
     }
 
-    /// A request server whose FTP is ftp.example:21, user "lucia".
-    async fn ftp_server(seen: Seen) -> String {
-        async fn same(State(seen): State<Seen>, Json(b): Json<Value>) -> Json<Value> {
-            let same = b["host"] == "ftp.example" && b["port"] == 21;
-            seen.lock().expect("seen").push(("match".into(), b));
-            Json(json!({ "enabled": true, "match": same }))
-        }
-        async fn login(State(seen): State<Seen>, Json(b): Json<Value>) -> (Http, Json<Value>) {
-            let ok = b["username"] == "lucia" && b["password"] == "clave";
-            seen.lock().expect("seen").push(("ftp".into(), b));
-            if ok {
-                (Http::OK, Json(json!({ "token": "t1", "user": { "username": "lucia", "role": "user" } })))
-            } else {
-                (Http::UNAUTHORIZED, Json(json!({ "error": "Usuario o contraseña incorrectos." })))
+    /// A request server with Telegram sign-in. Whoever confirms in the bot
+    /// is "lucia"; until `said` has an answer, it waits.
+    async fn telegram_server(said: Arc<Mutex<Value>>) -> String {
+        async fn poll(State(said): State<Arc<Mutex<Value>>>, Json(b): Json<Value>) -> Json<Value> {
+            if b["ticket"] != "ticket1" {
+                return Json(json!({ "status": "expired" }));
             }
+            Json(said.lock().expect("said").clone())
         }
         async fn me(h: HeaderMap) -> (Http, Json<Value>) {
             if h.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer t1") {
                 return (Http::UNAUTHORIZED, Json(json!({ "error": "no" })));
             }
-            (Http::OK, Json(json!({ "username": "Lucía", "role": "admin", "telegram_linked": true,
-                "telegram_required": false, "pending_approval": false, "signed_in_with": "ftp" })))
+            (Http::OK, Json(json!({ "username": "Lucía", "role": "admin", "telegram_linked": true })))
         }
-        async fn code() -> Json<Value> {
-            Json(json!({ "bot": "bot", "code": "A", "command": "/vincular A", "link": "https://malo.example/x", "expires_in": 600 }))
+        fn code(link: &str) -> Value {
+            json!({ "ticket": "ticket1", "bot": "bot", "code": "A", "command": "/vincular A", "link": link, "expires_in": 600 })
         }
         serve(
             Router::new()
-                .route("/api/health", get(|| async { Json(json!({ "service": "boxteam-peticiones", "version": "1" })) }))
-                .route("/api/auth/ftp/match", post(same))
-                .route("/api/auth/ftp", post(login))
+                .route("/api/health", get(|| async { Json(json!({ "service": "boxteam-peticiones", "version": "1", "telegram_login": true })) }))
+                .route("/api/auth/telegram", post(|| async { Json(code("https://t.me/bot?start=link_x")) }))
+                .route("/api/auth/telegram/poll", post(poll))
                 .route("/api/me", get(me))
-                .route("/api/me/telegram", post(code))
-                .with_state(seen),
+                .route("/api/me/telegram", post(|| async { Json(code("https://malo.example/x")) }))
+                .with_state(said),
         )
         .await
     }
 
-    fn db_with(url: &str, host: &str, pass: &str) -> Db {
+    fn waiting() -> Arc<Mutex<Value>> {
+        Arc::new(Mutex::new(json!({ "status": "waiting", "seen": true })))
+    }
+
+    fn yes() -> Value {
+        json!({ "status": "ok", "token": "t1", "user": { "username": "lucia", "role": "user" } })
+    }
+
+    fn db_with(url: &str) -> Db {
         let db = Db::in_memory_for_tests();
-        for (k, v) in [("peticiones_url", url), ("ftp_host", host), ("ftp_port", "21"), ("ftp_user", "lucia"), ("ftp_pass", pass), ("tmdb_api_key", "")] {
+        for (k, v) in [("peticiones_url", url), ("ftp_host", "ftp.example"), ("ftp_port", "21"), ("ftp_user", "lucia"), ("ftp_pass", "clave"), ("tmdb_api_key", "")] {
             db.set_config_for_tests(k, v);
         }
         db
     }
 
     #[tokio::test]
-    async fn ftp_sign_in_uses_the_stored_ftp_and_follows_the_profile() {
-        let url = ftp_server(Seen::default()).await;
-        let db = db_with(&url, "ftp.example", "clave");
-        let own = login_options(&db, ME, true).await.expect("options");
-        assert_eq!(own, LoginOptions { ftp: true, own_ftp_user: Some("lucia".into()) });
-        // The web never offers the stored FTP.
-        assert_eq!(login_options(&db, ME, false).await.expect("options").own_ftp_user, None);
+    async fn telegram_sign_in_waits_for_the_yes_and_follows_the_profile() {
+        let said = waiting();
+        let url = telegram_server(said.clone()).await;
+        let db = db_with(&url);
+        assert!(login_options(&db, ME).await.expect("options").telegram);
+        assert_eq!(poll_telegram(&db, ME).await.expect("poll").state, "expired", "not started");
 
-        let st = connect_ftp(&db, ME, None).await.expect("sign in");
-        assert!(st.connected && st.username.as_deref() == Some("lucia"));
-        let me = profile(&db, ME).await.expect("profile");
-        assert_eq!(me.telegram_linked, Some(true));
+        let link = start_telegram(&db, ME).await.expect("start");
+        assert!(!serde_json::to_string(&link).expect("json").contains("ticket1"), "the ticket stays here");
+        let p = poll_telegram(&db, ME).await.expect("poll");
+        assert!(p.state == "waiting" && p.seen && !status(&db, ME).await.expect("status").connected);
+
+        *said.lock().expect("said") = yes();
+        let p = poll_telegram(&db, ME).await.expect("poll");
+        assert_eq!((p.state.as_str(), p.status.expect("status").username.as_deref()), ("ok", Some("lucia")));
+        assert_eq!(poll_telegram(&db, ME).await.expect("poll").state, "expired", "once");
+
+        assert_eq!(profile(&db, ME).await.expect("profile").telegram_linked, Some(true));
         let st = status(&db, ME).await.expect("status");
         assert_eq!((st.username.as_deref(), st.role.as_deref()), (Some("Lucía"), Some("admin")));
         // Only Telegram links are handed to the app.
@@ -1012,73 +1015,62 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ftp_password_stays_home_when_the_server_uses_another_ftp() {
-        let seen = Seen::default();
-        let url = ftp_server(seen.clone()).await;
-        let db = db_with(&url, "otro.example", "clave");
-        assert_eq!(login_options(&db, ME, true).await.expect("options"), LoginOptions { ftp: true, own_ftp_user: None });
-        assert_eq!(connect_ftp(&db, ME, None).await.unwrap_err(), PetError::Invalid(OTHER_FTP.into()));
-        let seen = seen.lock().expect("seen");
-        assert!(seen.iter().all(|(path, body)| path == "match" && !body.to_string().contains("clave")));
+    async fn a_refused_sign_in_says_why_and_leaves_the_account_alone() {
+        let said = waiting();
+        let url = telegram_server(said.clone()).await;
+        let db = db_with(&url);
+        db.upsert_peticiones_account(0, MAIN_ACCOUNT, &url, "laura", "user", "t").expect("account");
+        start_telegram(&db, ME).await.expect("start");
+        *said.lock().expect("said") = json!({ "status": "refused", "error": "No estás en el grupo." });
+        let p = poll_telegram(&db, ME).await.expect("poll");
+        assert_eq!((p.state.as_str(), p.error.as_deref()), ("refused", Some("No estás en el grupo.")));
+        assert_eq!(status(&db, ME).await.expect("status").username.as_deref(), Some("laura"));
     }
 
     #[tokio::test]
-    async fn wrong_ftp_password_is_not_an_ended_session() {
-        let url = ftp_server(Seen::default()).await;
-        let db = db_with(&url, "ftp.example", "mala");
-        assert!(matches!(connect_ftp(&db, ME, None).await, Err(PetError::Invalid(_))));
-        assert!(!status(&db, ME).await.expect("status").connected);
-    }
-
-    #[tokio::test]
-    async fn the_wizard_signs_in_before_anything_is_saved() {
-        let url = ftp_server(Seen::default()).await;
-        let db = Db::in_memory_for_tests();
-        let ftp = FtpLogin { host: "ftp.example".into(), port: 21, username: "lucia".into(), password: "clave".into() };
-        let st = connect_ftp(&db, ME, Some((&url, ftp))).await.expect("sign in");
-        assert!(st.connected && st.server_url == url);
-    }
-
-    #[tokio::test]
-    async fn servers_without_ftp_accounts_keep_the_password_form() {
+    async fn servers_without_telegram_sign_in_keep_the_password_form() {
         let url = serve(
-            Router::new().route("/api/me", get(|| async { Json(json!({ "username": "laura", "role": "user" })) })),
+            Router::new()
+                .route("/api/health", get(|| async { Json(json!({ "service": "boxteam-peticiones", "version": "1" })) }))
+                .route("/api/me", get(|| async { Json(json!({ "username": "laura", "role": "user" })) })),
         )
         .await;
-        let db = db_with(&url, "ftp.example", "clave");
-        assert_eq!(login_options(&db, ME, true).await.expect("options"), LoginOptions::default());
-        assert_eq!(connect_ftp(&db, ME, None).await.unwrap_err(), PetError::Invalid(NO_FTP_LOGIN.into()));
+        let db = db_with(&url);
+        assert_eq!(login_options(&db, ME).await.expect("options"), LoginOptions::default());
+        assert_eq!(start_telegram(&db, ME).await.unwrap_err(), PetError::Invalid(NO_TELEGRAM_LOGIN.into()));
         db.upsert_peticiones_account(0, MAIN_ACCOUNT, &url, "laura", "user", "t").expect("account");
-        let me = profile(&db, ME).await.expect("profile");
-        assert!(me.telegram_linked.is_none() && !me.telegram_required && !me.pending_approval);
+        assert!(profile(&db, ME).await.expect("profile").telegram_linked.is_none());
     }
 
     #[tokio::test]
     async fn each_ftp_signs_in_on_its_own_server() {
-        let url = ftp_server(Seen::default()).await;
-        let seen = Seen::default();
-        let main = ftp_server(seen.clone()).await;
-        // The main FTP isn't this server's; the second one is.
-        let db = db_with(&main, "otro.example", "clave");
+        let url = telegram_server(Arc::new(Mutex::new(yes()))).await;
+        let main = telegram_server(waiting()).await;
+        let db = db_with(&main);
         let other = db
             .save_ftp_account(
-                serde_json::from_value(json!({ "name": "Amigo", "host": "ftp.example", "port": 21, "user": "lucia",
+                serde_json::from_value(json!({ "name": "Amigo", "host": "otro.example", "port": 21, "user": "lucia",
                     "pass": "clave", "peticiones_url": url }))
                 .expect("account"),
             )
             .expect("save");
         let amigo = Who { user_id: 0, account_id: other };
-        assert_eq!(login_options(&db, amigo, true).await.expect("options").own_ftp_user.as_deref(), Some("lucia"));
-        assert!(connect_ftp(&db, amigo, None).await.expect("sign in").connected);
+        start_telegram(&db, amigo).await.expect("start");
+        assert_eq!(poll_telegram(&db, ME).await.expect("poll").state, "expired", "not the main one's");
+        assert_eq!(poll_telegram(&db, amigo).await.expect("poll").state, "ok");
 
         let all = statuses(&db, 0).await.expect("statuses");
         assert_eq!(
             all.iter().map(|s| (s.account_id, s.server_url.as_str(), s.connected)).collect::<Vec<_>>(),
             [(MAIN_ACCOUNT, main.as_str(), false), (other, url.as_str(), true)]
         );
-        // Nothing went to the main one's server, and its link is untouched.
-        assert!(seen.lock().expect("seen").is_empty());
         assert!(matches!(profile(&db, ME).await, Err(PetError::NotConnected(_))));
+
+        // The main account's address is edited in its card too.
+        let mut first = db.ftp_accounts().expect("accounts").remove(0);
+        first.peticiones_url = format!(" {url}/ ");
+        db.save_ftp_account(first).expect("save main");
+        assert_eq!(status(&db, ME).await.expect("status").server_url, url);
         disconnect(&db, amigo).await.expect("disconnect");
         assert!(!status(&db, amigo).await.expect("status").connected);
     }

@@ -1,27 +1,31 @@
-import { describe, expect, it } from "vitest";
-import { shouldPrompt } from "./telegramPrompt";
-import type { PeticionesProfile } from "./types";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetPostponed, isPostponed, postpone } from "./telegramPrompt";
 
-const profile = (p: Partial<PeticionesProfile>): PeticionesProfile => ({
-  username: "lucia",
-  role: "user",
-  telegram_linked: false,
-  telegram_required: true,
-  pending_approval: false,
-  signed_in_with: "ftp",
-  ...p,
-});
-
-describe("shouldPrompt", () => {
-  it("asks whoever still has to link Telegram", () => {
-    expect(shouldPrompt(profile({}), null)).toBe(true);
-    expect(shouldPrompt(profile({}), "otra")).toBe(true);
+describe("postponing the Telegram prompt", () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
   });
 
-  it("stays quiet after «Más tarde», while waiting for approval and when nothing is needed", () => {
-    expect(shouldPrompt(profile({}), "lucia")).toBe(false);
-    expect(shouldPrompt(profile({ pending_approval: true }), null)).toBe(false);
-    expect(shouldPrompt(profile({ telegram_required: false }), null)).toBe(false);
-    expect(shouldPrompt(null, null)).toBe(false);
+  it("is kept per FTP account until they sign in", () => {
+    expect(isPostponed(1)).toBe(false);
+    postpone(1);
+    expect(isPostponed(1)).toBe(true);
+    expect(isPostponed(2)).toBe(false);
+    forgetPostponed(1);
+    expect(isPostponed(1)).toBe(false);
+  });
+
+  it("never opens by itself when nothing can be remembered", () => {
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("off");
+      },
+    });
+    expect(isPostponed(1)).toBe(true);
   });
 });

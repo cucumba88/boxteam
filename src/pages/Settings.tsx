@@ -11,7 +11,6 @@ import {
   Gauge,
   Globe,
   HardDrive,
-  Inbox,
   Languages,
   ListOrdered,
   MonitorPlay,
@@ -73,8 +72,7 @@ import AppUpdatesSection from "../features/updates/AppUpdatesSection";
 import { TelegramBotGuide } from "../features/uploads/TelegramBotGuide";
 import TelegramSetupWizard from "../features/notifications/TelegramSetupWizard";
 import WebBackupControls from "../features/backups/WebBackupControls";
-import PeticionesSettings from "../features/peticiones/PeticionesSettings";
-import { announcePeticionesAccountChange } from "../features/peticiones/usePeticionesAccount";
+import MyFtpAccounts from "../features/peticiones/MyFtpAccounts";
 import {
   SETTINGS_GROUPS,
   SettingsNavContext,
@@ -1504,8 +1502,6 @@ export default function Settings({
     setSaving(true);
     try {
       await call("save_config", { config: form });
-      // The Peticiones tab shows or hides with the server URL.
-      announcePeticionesAccountChange();
       await call("set_max_concurrent", {
         max: form.max_concurrent_downloads ?? 2,
       });
@@ -1540,6 +1536,7 @@ export default function Settings({
       ftp_tls: fresh.ftp_tls,
       ftp_tls_accept_invalid_certs: fresh.ftp_tls_accept_invalid_certs,
       folder_types: fresh.folder_types,
+      peticiones_url: fresh.peticiones_url,
     };
     setForm((current) => (current ? { ...current, ...main } : current));
     setSavedForm((current) => (current ? { ...current, ...main } : current));
@@ -1959,17 +1956,20 @@ export default function Settings({
             {/* ── Quality Profiles ──────────────────────────────────────────── */}
             <QualityProfilesSection language={language} />
 
-            {isAdmin && (
-              <SectionCard
-                group="connection"
-                keywords="ftp cuentas varias multiples servidor amigo color host puerto usuario contraseña tls ftps ruta raiz permisos tipos carpeta peliculas series documentales account accounts server port user password folder types"
-                icon={Server}
-                title={t(language, "accounts.title")}
-                description={t(language, "accounts.description")}
-              >
+            <SectionCard
+              group="connection"
+              anchor="peticiones"
+              keywords={`cuenta boxteam peticiones requests pedir votar bot telegram ftp cuentas accounts${isAdmin ? " varias multiples servidor amigo color host puerto usuario contraseña tls ftps ruta raiz permisos tipos carpeta peliculas series documentales server port user password folder types" : ""}`}
+              icon={Server}
+              title={t(language, "accounts.title")}
+              description={t(language, isAdmin ? "accounts.description" : "accounts.mineDescription")}
+            >
+              {isAdmin ? (
                 <AccountsSettings language={language} onMainSaved={reloadMainAccount} />
-              </SectionCard>
-            )}
+              ) : (
+                <MyFtpAccounts language={language} />
+              )}
+            </SectionCard>
 
             <div style={{ display: "contents" }}>
               <SectionCard
@@ -3020,30 +3020,6 @@ export default function Settings({
                   </div>
                 </div>
               </div>
-            </SectionCard>
-            <SectionCard
-              group="connection"
-              anchor="peticiones"
-              keywords="cuenta boxteam account peticiones requests pedir votar servidor bot telegram ftp"
-              icon={Inbox}
-              title={language === "es" ? "Cuenta BoxTeam" : "BoxTeam account"}
-              description={
-                language === "es"
-                  ? "Tu cuenta en el grupo: con ella pides títulos y votas desde BoxTeam."
-                  : "Your account in the group: ask for titles and vote from BoxTeam."
-              }
-              defaultOpen={focusSection === "peticiones"}
-            >
-              <PeticionesSettings
-                language={language}
-                url={form.peticiones_url ?? ""}
-                onUrlChange={(value) =>
-                  setForm((f) => (f ? { ...f, peticiones_url: value } : f))
-                }
-                savedUrl={savedForm?.peticiones_url ?? ""}
-                canWrite={canWrite}
-                canTest={canConfigureChannel}
-              />
             </SectionCard>
             {onUploadQueueModeChange && (
               <SectionCard

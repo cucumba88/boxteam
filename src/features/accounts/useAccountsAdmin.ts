@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { call } from "../../lib/transport";
 import { FTP_CONFIG_SAVED_EVENT } from "../../components/FtpPermissionsPanel";
 import { ACCOUNT_REMOVED_EVENT, refreshFtpAccounts } from "./accountsStore";
+import { checkBoxteamUrl } from "./BoxteamUrlField";
 import { withInferredTypes } from "./folderTypes";
 import { ACCOUNT_COLORS, MAIN_ACCOUNT, type AccountColor, type FtpAccount } from "./types";
 
@@ -87,6 +88,7 @@ export function useAccountsAdmin(onMainSaved: () => Promise<void>) {
   const save = async (account: FtpAccount) => {
     const previous = accounts?.find((a) => a.id === account.id);
     let next = account;
+    await checkBoxteamUrl(account.peticiones_url, previous?.peticiones_url);
     const reconnect =
       !previous || CONNECTION.some((key) => previous[key] !== account[key]);
     if (reconnect) next = await connectAccount(account);
