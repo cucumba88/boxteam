@@ -72,6 +72,7 @@ import AppUpdatesSection from "../features/updates/AppUpdatesSection";
 import { TelegramBotGuide } from "../features/uploads/TelegramBotGuide";
 import TelegramSetupWizard from "../features/notifications/TelegramSetupWizard";
 import WebBackupControls from "../features/backups/WebBackupControls";
+import NoticeSettings from "../features/notices/NoticeSettings";
 import MyFtpAccounts from "../features/peticiones/MyFtpAccounts";
 import {
   SETTINGS_GROUPS,
@@ -978,7 +979,7 @@ export default function Settings({
   /** FTP write probe passed: shows the Telegram bot setup guide. */
   canUpload?: boolean;
   /** Section to open and scroll to on mount. */
-  focusSection?: "telegram" | "peticiones" | null;
+  focusSection?: "telegram" | "peticiones" | "notices" | null;
   /** Library wiped from the danger zone: clear the grid and re-index. */
   onLibraryReset?: () => void;
 }) {
@@ -1016,7 +1017,7 @@ export default function Settings({
   // set, shows matching sections from every block instead).
   const [activeGroup, setActiveGroupState] = useState<SettingsGroupId>(
     () =>
-      (focusSection === "telegram"
+      (focusSection === "telegram" || focusSection === "notices"
         ? "notifications"
         : focusSection === "peticiones"
           ? "connection"
@@ -3792,6 +3793,21 @@ export default function Settings({
                 </div>
               </SectionCard>
             )}
+
+            <SectionCard
+              group="notifications"
+              keywords="campana avisos en la app peticiones seguimiento descargas notices bell in-app"
+              icon={Bell}
+              anchor="notices"
+              title={language === "es" ? "Avisos en la app" : "In-app notices"}
+              description={
+                language === "es"
+                  ? "Elige qué te llega a la campana. Solo cambia para ti."
+                  : "Choose what reaches your bell. It only changes for you."
+              }
+            >
+              <NoticeSettings language={language} />
+            </SectionCard>
 
             <SectionCard
                 group="notifications"

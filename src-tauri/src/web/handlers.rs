@@ -1504,6 +1504,8 @@ pub async fn add_watchlist_handler(
         auto_download,
         body.profile_id.unwrap_or(1),
     ).map_err(ApiError::from)?;
+    // What it already has is not news.
+    crate::notices::followed(&state.db);
 
     // If auto-download is on, check already-indexed files for matches immediately.
     if auto_download {
@@ -2058,6 +2060,34 @@ pub async fn set_peticion_note_handler(
     Json(body): Json<PeticionNoteRequest>,
 ) -> ApiResult<Json<crate::peticiones::Peticion>> {
     crate::peticiones::set_note(&state.db, Who::new(user.id, on.account_id), id, &body.note).await.map(Json).map_err(pet_error)
+}
+
+/// GET /notices — the caller's own bell.
+pub async fn list_notices_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::notices::NoticeList>> {
+    crate::notices::list(&state.db, user.id).map(Json).map_err(ApiError::from)
+}
+
+/// POST /notices/read — one of the caller's notices, or all without `id`.
+pub async fn read_notices_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<ReadNoticesRequest>,
+) -> ApiResult<StatusCode> {
+    crate::notices::mark_read(&state.db, user.id, body.id).map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// PUT /notices/topics — switches one type of notice on or off for the caller.
+pub async fn set_notice_topic_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<NoticeTopicRequest>,
+) -> ApiResult<StatusCode> {
+    crate::notices::set_topic(&state.db, user.id, &body.topic, body.enabled).map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// GET /peticiones/autodl — ids of the requests that download by themselves.

@@ -92,6 +92,9 @@ import type {
   QualityProfile,
 } from "../features/watchlist/types";
 import UploadsTab from "../features/uploads/UploadsTab";
+import NoticesBell from "../features/notices/NoticesBell";
+import { useNotices } from "../features/notices/useNotices";
+import { noticeTarget, type Notice } from "../features/notices/types";
 import PeticionesTab from "../features/peticiones/PeticionesTab";
 import TelegramLinkPrompt from "../features/peticiones/TelegramLinkPrompt";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
@@ -609,7 +612,7 @@ export default function Library({
     () => !isTauri() && typeof window !== "undefined" && window.location.pathname === "/ajustes",
   );
   // Section Settings should open on (e.g. the Uploads tab's Telegram guide).
-  const [settingsFocus, setSettingsFocus] = useState<"telegram" | "peticiones" | null>(null);
+  const [settingsFocus, setSettingsFocus] = useState<"telegram" | "peticiones" | "notices" | null>(null);
   useEffect(() => {
     if (!showSettings) setSettingsFocus(null);
   }, [showSettings]);
@@ -1085,6 +1088,39 @@ export default function Library({
     switchTab(targetTab);
     if (found) handleCardSelect(found);
   };
+
+  /** Request the Peticiones tab has to open (from the bell). */
+  const [peticionToOpen, setPeticionToOpen] = useState<string | null>(null);
+  const clearPeticionToOpen = useCallback(() => setPeticionToOpen(null), []);
+
+  /** Bell → the request, the title's page or the downloads. */
+  const openNotice = (notice: Notice) => {
+    const target = noticeTarget(notice);
+    if (target?.to === "request") {
+      switchTab("peticiones");
+      setPeticionToOpen(target.key);
+    } else if (target?.to === "title") {
+      handleOpenFromDiscover(target.tmdbId, target.mediaType);
+    } else if (target?.to === "file") {
+      const found = items.find((i) => i.ftp_path === target.ftpPath && i.account_id === target.accountId);
+      if (found?.tmdb_id) handleOpenFromDiscover(found.tmdb_id, found.tmdb_type === "tv" ? "tv" : "movie");
+      else switchTab("downloads");
+    } else if (target) {
+      switchTab("downloads");
+    }
+  };
+  const notices = useNotices(language, openNotice);
+  const bell = (
+    <NoticesBell
+      language={language}
+      notices={notices}
+      onOpen={openNotice}
+      onOpenSettings={() => {
+        setSettingsFocus("notices");
+        setShowSettings(true);
+      }}
+    />
+  );
 
   const handleNavigateFromWatchlist = (tmdbId: number, mediaType: string) => {
     const targetTab = mediaType === "movie" ? "movie" : "tv";
@@ -2202,6 +2238,7 @@ export default function Library({
       // the real mobile menu.
       footerSlot={isMobile ? undefined : sidebarFooter}
       collapsedFooterSlot={isMobile ? undefined : headerSlot}
+      headerSlot={isMobile ? undefined : bell}
     />
   );
 
@@ -2535,6 +2572,7 @@ export default function Library({
           {/* Theme lives in Settings → Apariencia on mobile; the header keeps
               only the account, more-sections and settings buttons. */}
           {isTauri() && !isMobile && <ThemeToggle />}
+          {isMobile && bell}
           {headerSlot}
           {/* Mobile burger — shows hidden tabs (Docu, Watchlist, Uploads) */}
           {isMobile && (
@@ -3856,6 +3894,8 @@ export default function Library({
             ) : activeTab === "peticiones" ? (
               <PeticionesTab
                 language={language}
+                openKey={peticionToOpen}
+                onOpened={clearPeticionToOpen}
                 onOpenSettings={() => {
                   setSettingsFocus("peticiones");
                   setShowSettings(true);

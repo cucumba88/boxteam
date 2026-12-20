@@ -137,7 +137,17 @@
 
 .shell-sidebar.collapsed .shell-sidebar-header {
   padding: 14px 0 16px;
+  flex-direction: column;
   justify-content: center;
+}
+
+.shell-sidebar-header-slot {
+  display: inline-flex;
+  margin-left: auto;
+}
+
+.shell-sidebar-header-slot + .shell-sidebar-collapse {
+  margin-left: 0;
 }
 
 .shell-sidebar-wordmark {

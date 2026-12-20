@@ -366,3 +366,15 @@ pub struct TrailerQuery {
     pub tmdb_id: i64,
     pub language: String,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct ReadNoticesRequest {
+    #[serde(default)]
+    pub id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NoticeTopicRequest {
+    pub topic: String,
+    pub enabled: bool,
+}

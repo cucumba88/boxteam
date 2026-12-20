@@ -313,6 +313,7 @@ pub(crate) fn spawn_download_job_pub(
                 };
                 persist_download_state(&db, &queue_state);
                 if let Some(item) = finished {
+                    crate::notices::download_ended(&db, &item);
                     notify_download_done(&db, &item).await;
                 }
                 if let Some(ref w) = window {
@@ -325,8 +326,15 @@ pub(crate) fn spawn_download_job_pub(
                 }
             }
             Err(e) => {
-                { queue_state.lock().unwrap().mark_error(id, e.clone()); }
+                let failed = {
+                    let mut q = queue_state.lock().unwrap();
+                    q.mark_error(id, e.clone());
+                    q.items.iter().find(|i| i.id == id).cloned()
+                };
                 persist_download_state(&db, &queue_state);
+                if let Some(item) = failed {
+                    crate::notices::download_ended(&db, &item);
+                }
                 if let Some(ref w) = window {
                     w.emit("download:update", serde_json::json!({
                         "id": id,
@@ -2463,6 +2471,8 @@ async fn run_index_passes(
 
     db.save_last_indexed_at(&chrono::Utc::now().to_rfc3339()).ok();
 
+    crate::notices::followed(&db);
+
     // Trigger watchlist auto-downloads now that tmdb_ids are fully written.
     if let Some(q) = queue {
         trigger_watchlist_auto_downloads(db, q, window).await;
@@ -4002,6 +4012,8 @@ pub async fn add_to_watchlist(
         auto_download,
         resolved_profile_id,
     )?;
+    // What it already has is not news.
+    crate::notices::followed(&state);
 
     // If auto-download is enabled, immediately check whether any already-indexed
     // files match this new watchlist entry and queue them.

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Inbox,
   Plus,
@@ -64,9 +64,13 @@ interface PeticionesTabProps {
   language: AppLanguage;
   /** Opens Settings on the Cuentas FTP section. */
   onOpenSettings: () => void;
+  /** `requestKey` of a request to show (from the bell). */
+  openKey?: string | null;
+  /** It has been taken: the same one can be asked for again. */
+  onOpened?: () => void;
 }
 
-export default function PeticionesTab({ language, onOpenSettings }: PeticionesTabProps) {
+export default function PeticionesTab({ language, onOpenSettings, openKey = null, onOpened }: PeticionesTabProps) {
   const es = language === "es";
   const isMobile = useIsMobile();
   const { links, connected, loading: linksLoading } = usePeticionesLinks();
@@ -115,6 +119,11 @@ export default function PeticionesTab({ language, onOpenSettings }: PeticionesTa
   const [asking, setAsking] = useState(false);
   const [detailKey, setDetailKey] = useState<string | null>(null);
   const detail = detailKey != null ? pet.requests.find((r) => requestKey(r) === detailKey) ?? null : null;
+  useEffect(() => {
+    if (openKey == null) return;
+    setDetailKey(openKey);
+    onOpened?.();
+  }, [openKey, onOpened]);
   const [votingKey, setVotingKey] = useState<string | null>(null);
   const votingOn = votingKey != null ? pet.requests.find((r) => requestKey(r) === votingKey) ?? null : null;
   const [query, setQuery] = useState("");

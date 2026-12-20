@@ -6,6 +6,7 @@ mod discover;
 mod downloads;
 mod env_compat;
 mod ftp;
+mod notices;
 mod omdb;
 mod parser;
 #[cfg(test)]
@@ -276,6 +277,9 @@ pub fn run() {
             commands::set_peticion_autodl,
             commands::set_peticion_status,
             commands::set_peticion_note,
+            notices::get_notices,
+            notices::mark_notices_read,
+            notices::set_notice_topic,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -393,6 +397,7 @@ pub fn run() {
             }
             // Spawn WEBGUI HTTP server if enabled in config
             web::spawn_if_enabled(db.clone(), queue.clone(), app.handle().clone());
+            notices::start(app.handle().clone(), db.clone());
             let current_version = app.package_info().version.to_string();
 
             let handle = app.handle().clone();

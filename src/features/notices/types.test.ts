@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { arrivedSince, noticeAge, noticeTarget, noticeText, noticeTitle, type Notice, type NoticeData } from "./types";
+
+function notice(kind: string, data: NoticeData = {}, extra: Partial<Notice> = {}): Notice {
+  return { id: 1, kind, title: "The Bear", data, created_at: 0, read: false, ...extra };
+}
+
+describe("noticeText", () => {
+  const what = (kind: string, data?: NoticeData) => noticeText(notice(kind, data), "es").what;
+
+  it("says what a followed title got", () => {
+    const tv = { media_type: "tv" as const, season: 4 };
+    expect(what("followed", { ...tv, episodes: [3] })).toBe("Episodio nuevo · T4 E3");
+    expect(what("followed", { ...tv, episodes: [3, 4] })).toBe("2 episodios nuevos · Temporada 4");
+    expect(what("followed", { ...tv, episodes: [] })).toBe("Contenido nuevo · Temporada 4");
+    expect(what("followed", { ...tv, episodes: [3], version: true, resolutions: ["2160P"] })).toBe("Versión nueva en 2160p · T4 E3");
+    expect(what("followed", { media_type: "movie", season: null })).toBe("Ya está disponible");
+  });
+
+  it("counts downloads of one title", () => {
+    expect(what("download_done", { count: 1 })).toBe("Descarga terminada");
+    expect(what("download_done", { count: 8 })).toBe("8 descargas terminadas");
+    expect(noticeText(notice("download_failed", { error: "Sin espacio" }), "es").detail).toBe("Sin espacio");
+  });
+
+  it("shows something for kinds from a newer version", () => {
+    expect(what("otro")).toBe("Aviso");
+    expect(noticeTarget(notice("otro"))).toBeNull();
+  });
+});
+
+describe("notices", () => {
+  it("go where they belong", () => {
+    const request = notice("request_note", { account_id: 2, request_id: 7, season: 1 });
+    expect(noticeTarget(request)).toEqual({ to: "request", key: "2:7" });
+    expect(noticeTitle(request, "es")).toBe("The Bear · T1");
+    expect(noticeTarget(notice("followed", { tmdb_id: 5, media_type: "tv" }))).toEqual({ to: "title", tmdbId: 5, mediaType: "tv" });
+    expect(noticeTarget(notice("download_failed", { account_id: 1, ftp_path: "/a" }))).toEqual({ to: "downloads" });
+  });
+
+  it("only count as just arrived when unread and newer", () => {
+    const list = [notice("a", {}, { id: 9 }), notice("a", {}, { id: 8, read: true }), notice("a", {}, { id: 7 }), notice("a", {}, { id: 3 })];
+    expect(arrivedSince(list, 3).map((n) => n.id)).toEqual([7, 9]);
+  });
+
+  it("say how old they are", () => {
+    const at = (s: number) => noticeAge(1_000_000 - s, 1_000_000, "es");
+    expect([at(5), at(300), at(7200), at(90_000), at(3 * 86_400)]).toEqual(["ahora", "hace 5 min", "hace 2 h", "ayer", "hace 3 días"]);
+  });
+});

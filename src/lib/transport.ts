@@ -245,6 +245,10 @@ export const WEB_ROUTES: Record<
     { status: a.status, reason: a.reason },
   ],
   set_peticion_note: (a) => ["POST", `/peticiones/${a.id}/note${onFtp(a)}`, { note: a.note }],
+  // The bell
+  get_notices: ["GET", "/notices"],
+  mark_notices_read: (a) => ["POST", "/notices/read", { id: a.id ?? null }],
+  set_notice_topic: (a) => ["PUT", "/notices/topics", { topic: a.topic, enabled: a.enabled }],
   list_peticion_autodl: ["GET", "/peticiones/autodl"],
   set_peticion_autodl: (a) => [
     "PUT",
