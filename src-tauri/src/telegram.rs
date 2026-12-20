@@ -46,7 +46,7 @@ pub async fn send_message_replying(
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("Telegram request failed: {e}"))?;
+        .map_err(|e| format!("Telegram request failed: {}", e.without_url()))?;
 
     if !response.status().is_success() {
         let status = response.status();
@@ -154,7 +154,7 @@ pub async fn get_updates_first_chat_id(token: &str) -> Result<Option<String>, St
         .get(&url)
         .send()
         .await
-        .map_err(|e| format!("Error al contactar con Telegram: {e}"))?;
+        .map_err(|e| format!("Error al contactar con Telegram: {}", e.without_url()))?;
 
     if !response.status().is_success() {
         let status = response.status();
@@ -162,7 +162,7 @@ pub async fn get_updates_first_chat_id(token: &str) -> Result<Option<String>, St
         return Err(format!("Token de bot inválido (HTTP {status}): {body}"));
     }
 
-    let json: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    let json: serde_json::Value = response.json().await.map_err(|e| e.without_url().to_string())?;
     if !json["ok"].as_bool().unwrap_or(false) {
         let desc = json["description"].as_str().unwrap_or("error desconocido");
         return Err(format!("Token de bot inválido: {desc}"));
@@ -249,9 +249,9 @@ pub async fn detect_latest_chat(token: &str) -> Result<Option<DetectedChat>, Str
         .get(&url)
         .send()
         .await
-        .map_err(|e| format!("Error al contactar con Telegram: {e}"))?;
+        .map_err(|e| format!("Error al contactar con Telegram: {}", e.without_url()))?;
     let status = response.status();
-    let json: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    let json: serde_json::Value = response.json().await.map_err(|e| e.without_url().to_string())?;
     if !status.is_success() || !json["ok"].as_bool().unwrap_or(false) {
         let desc = json["description"].as_str().unwrap_or("error desconocido");
         return Err(if status.as_u16() == 401 || status.as_u16() == 404 {
@@ -315,7 +315,7 @@ async fn api_call(
         .json(&body)
         .send()
         .await
-        .map_err(|e| (0, format!("No se ha podido contactar con Telegram: {e}"), serde_json::Value::Null))?;
+        .map_err(|e| (0, format!("No se ha podido contactar con Telegram: {}", e.without_url()), serde_json::Value::Null))?;
     let status = response.status().as_u16();
     let json: serde_json::Value = response.json().await.unwrap_or(serde_json::Value::Null);
     if status == 200 && json["ok"].as_bool().unwrap_or(false) {
@@ -598,7 +598,7 @@ async fn upload_photo(
         .multipart(form)
         .send()
         .await
-        .map_err(|e| format!("Telegram photo request failed: {e}"))?;
+        .map_err(|e| format!("Telegram photo request failed: {}", e.without_url()))?;
 
     if !response.status().is_success() {
         let status = response.status();
