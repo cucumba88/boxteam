@@ -34,16 +34,6 @@ const ROWS: { key: keyof FtpPermissions; label: MessageKey; hint: MessageKey }[]
   { key: "can_delete", label: "ftp.perm.delete", hint: "ftp.perm.deleteHint" },
 ];
 
-const boxStyle: React.CSSProperties = {
-  borderRadius: "var(--radius)",
-  border: "1px solid color-mix(in srgb, var(--color-border) 74%, transparent)",
-  background: "color-mix(in srgb, var(--color-bg) 70%, transparent)",
-  padding: "0.75rem 0.9rem",
-  display: "flex",
-  flexDirection: "column",
-  gap: 10,
-};
-
 const mutedStyle: React.CSSProperties = {
   fontSize: 12,
   lineHeight: 1.5,
@@ -120,14 +110,9 @@ export default function FtpPermissionsPanel({
     : "";
 
   return (
-    <div style={boxStyle}>
+    <div style={{ display: "grid", gap: 10 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-        <div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: "var(--color-text)" }}>
-            {t(language, "ftp.perm.title")}
-          </div>
-          <div style={mutedStyle}>{t(language, "ftp.perm.subtitle")}</div>
-        </div>
+        <div style={{ ...mutedStyle, flex: "1 1 200px" }}>{t(language, "ftp.perm.subtitle")}</div>
         <Button size="sm" variant="secondary" icon={Activity} onClick={() => void probe()} disabled={checking}>
           {checking ? t(language, "common.testing") : t(language, "ftp.perm.recheck")}
         </Button>

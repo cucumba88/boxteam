@@ -71,7 +71,7 @@ const full = (id, name, color, more) => ({
   notify_telegram: id === 1, allow_uploads: true, is_default: id === 1,
   last_indexed_at: "2026-01-05T10:00:00Z", last_error: null, peticiones_url: "", telegram_chat_id: "", telegram_bot_token: "", ...more,
 });
-let accounts = [full(1, "Principal", "violet"), full(2, "Casa", "teal")];
+let accounts = [full(1, "Principal", "violet", { folder_types: JSON.stringify({ "Peliculas UHDRemux 2160p": "movie", "Series HD 1080p": "tv", "Peliculas y Series mas antiguas": "mixed" }) }), full(2, "Casa", "teal")];
 const saved = [];
 const queued = [];
 const probed = [];
@@ -227,12 +227,28 @@ await check("settings: the main account is edited in the same place as the rest"
   for (const gone of ["Servidor FTP", "Tipos de carpeta"]) assert.equal(await page.getByRole("button", { name: gone }).count(), 0, gone);
   await page.getByRole("button", { name: "Editar Principal" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByText("Permisos del usuario FTP").waitFor();
-  assert.equal(probed.at(-1), "1");
-  assert.equal(await dialog.getByLabel("Host").inputValue(), "ftp1.example.invalid");
+  const block = (name) => dialog.getByRole("button", { name: new RegExp(`^${name}`) });
+  // Closed blocks say what they have, and permissions aren't tried until asked.
+  await block("Conexión").getByText("usuario@ftp1.example.invalid:21 · cifrada").waitFor();
+  await block("Carpetas").getByText("3 carpetas con tipo").waitFor();
+  await block("Subidas").getByText("Permitidas · Por defecto · Avisa en Telegram").waitFor();
+  await block("Peticiones").getByText("Sin peticiones").waitFor();
+  assert.equal(await dialog.getByLabel("Host").count(), 0);
+  assert.equal(probed.length, 0);
   await shot("11-editar-principal");
-  await dialog.getByText("Permisos del usuario FTP").scrollIntoViewIfNeeded();
+  for (const name of ["Carpetas", "Subidas", "Peticiones"]) {
+    await block(name).click();
+    await shot(`12-${name.toLowerCase()}`);
+    await block(name).click();
+  }
+  await block("Permisos").click();
+  await dialog.getByText("Se crea y se borra una carpeta temporal", { exact: false }).waitFor();
+  assert.equal(probed.at(-1), "1");
   await shot("12-permisos");
+  await block("Permisos").click();
+  await block("Conexión").click();
+  assert.equal(await dialog.getByLabel("Host").inputValue(), "ftp1.example.invalid");
+  await shot("12-conexion");
   await dialog.getByLabel("Host").fill("nuevo.example.invalid");
   await dialog.getByRole("button", { name: "Guardar" }).click();
   await dialog.waitFor({ state: "detached" });
@@ -271,6 +287,17 @@ await check("phone: the chips stay on one line", async () => {
   const box = await page.getByRole("group", { name: "Cuenta" }).boundingBox();
   assert.ok(box.height < 50 && box.x + box.width <= 390, JSON.stringify(box));
   await shot("08-movil");
+});
+await check("phone: the account editor fits", async () => {
+  await open("/ajustes");
+  await page.getByRole("button", { name: /^Conexión/ }).first().click();
+  await page.getByRole("button", { name: "Editar Casa" }).click();
+  const dialog = page.getByRole("dialog");
+  await shot("13-movil-bloques");
+  await dialog.getByRole("button", { name: /^Conexión/ }).click();
+  await shot("14-movil-conexion");
+  const [inner, outer] = await dialog.evaluate((el) => [Math.max(...[...el.querySelectorAll("*")].map((x) => x.getBoundingClientRect().right)), innerWidth]);
+  assert.ok(inner <= outer, `${inner} > ${outer}`);
 });
 await check("desktop: uploads go to the picked account; read-only ones aren't offered", async () => {
   const desktop = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: shots ? 2 : 1 });
