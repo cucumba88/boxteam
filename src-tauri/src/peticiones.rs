@@ -180,12 +180,12 @@ impl From<PetError> for String {
     }
 }
 
-const NO_SERVER: &str = "Aún no hay servidor de peticiones. Añade su dirección en Ajustes → Cuenta BoxTeam.";
-const NO_ACCOUNT: &str = "Conecta tu cuenta en Ajustes → Cuenta BoxTeam.";
+const NO_SERVER: &str = "Aún no hay servidor de peticiones. Añade su dirección en Ajustes → Cuentas FTP.";
+const NO_ACCOUNT: &str = "Conecta tu cuenta en Ajustes → Cuentas FTP.";
 const NO_TELEGRAM_LOGIN: &str =
     "Este servidor todavía no admite entrar con Telegram. Entra con tu usuario y tu contraseña.";
 const EXPIRED: &str =
-    "Tu sesión ha caducado. Vuelve a entrar en Ajustes → Cuenta BoxTeam.";
+    "Tu sesión ha caducado. Vuelve a entrar en Ajustes → Cuentas FTP.";
 
 /// Checks and normalises the server URL typed in Settings: http(s) only, no
 /// user:password part, no query or fragment, no trailing slash.
