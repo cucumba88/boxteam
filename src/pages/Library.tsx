@@ -77,6 +77,7 @@ import {
 // Splitting them out shaves ~30 KB gzipped off the Library hot path.
 const Settings = lazy(() => import("./Settings"));
 const WebUsers = lazy(() => import("./WebUsers"));
+const ListsTab = lazy(() => import("../features/lists/ListsTab"));
 const DiscoverTab = lazy(() => import("../features/discover/DiscoverTab"));
 const StatsTab = lazy(() => import("../features/stats/StatsTab"));
 import ActivityLog from "../components/ActivityLog";
@@ -1254,7 +1255,7 @@ export default function Library({
 
   // Memoised so the memos that depend on it (sidebar, command palette)
   // don't rebuild on every Library render.
-  // Peticiones only shows once a request server is set up in Settings.
+  // Peticiones and Listas only show once a request server is set up in Settings.
   const peticionesTabVisible = peticiones.links.length > 0;
   const peticionesOpen = usePeticionesOpenCount(peticiones.connected);
   const visibleTabs = useMemo(
@@ -1262,12 +1263,12 @@ export default function Library({
       TABS.filter(
         (tab) =>
           (tab.id !== "uploads" || uploadsTabVisible) &&
-          (tab.id !== "peticiones" || peticionesTabVisible),
+          ((tab.id !== "peticiones" && tab.id !== "lists") || peticionesTabVisible),
       ),
     [uploadsTabVisible, peticionesTabVisible],
   );
   useEffect(() => {
-    if (activeTab === "peticiones" && !peticiones.loading && !peticionesTabVisible) {
+    if ((activeTab === "peticiones" || activeTab === "lists") && !peticiones.loading && !peticionesTabVisible) {
       switchTab("all");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1538,6 +1539,7 @@ export default function Library({
     activeTab !== "watchlist" &&
     activeTab !== "peticiones" &&
     activeTab !== "stats" &&
+    activeTab !== "lists" &&
     activeTab !== "discover";
   const alphaIndex = useMemo(
     () => (showAlphaRail ? buildAlphaIndex(filtered, language) : null),
@@ -1672,6 +1674,7 @@ export default function Library({
     uploads: t(language, "nav.uploads" as never),
     peticiones: t(language, "nav.peticiones"),
     stats: t(language, "nav.stats"),
+    lists: t(language, "nav.lists"),
     discover: t(language, "nav.discover"),
   };
 
@@ -1824,6 +1827,7 @@ export default function Library({
       activeTab === "watchlist" ||
       activeTab === "peticiones" ||
       activeTab === "stats" ||
+      activeTab === "lists" ||
       activeTab === "discover"
     )
       return;
@@ -1857,6 +1861,7 @@ export default function Library({
       activeTab === "watchlist" ||
       activeTab === "peticiones" ||
       activeTab === "stats" ||
+      activeTab === "lists" ||
       activeTab === "discover" ||
       badgePayload.length === 0
     )
@@ -2011,7 +2016,7 @@ export default function Library({
           actions: "Actions",
         };
   const sidebarSections: SidebarSection<TabId>[] = useMemo(() => {
-    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "discover", "watchlist", "peticiones", "stats"];
+    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "discover", "lists", "watchlist", "peticiones", "stats"];
     const transferIds: TabId[] = ["downloads", "uploads"];
     const toItem = (tab: (typeof TABS)[number]) => ({
       id: tab.id,
@@ -2025,6 +2030,7 @@ export default function Library({
         libraryIds.includes(tab.id) &&
         tab.id !== "discover" &&
         tab.id !== "stats" &&
+        tab.id !== "lists" &&
         (tab.id === "peticiones"
           ? peticionesOpen !== null
           : !(tab.id === "watchlist" ? watchlist.loading : initialLoading)),
@@ -3229,6 +3235,7 @@ export default function Library({
                         activeTab !== "uploads" &&
                         activeTab !== "peticiones" &&
                         activeTab !== "stats" &&
+                        activeTab !== "lists" &&
                         activeTab !== "discover" && (
                         <span
                           style={{
@@ -3358,6 +3365,7 @@ export default function Library({
                 activeTab !== "watchlist" &&
                 activeTab !== "peticiones" &&
                 activeTab !== "stats" &&
+                activeTab !== "lists" &&
                 activeTab !== "discover" && (
                   <button
                     onClick={() => setFilterDrawerOpen(true)}
@@ -3558,6 +3566,7 @@ export default function Library({
                 activeTab === "uploads" ||
                 activeTab === "peticiones" ||
                 activeTab === "stats" ||
+                activeTab === "lists" ||
                 activeTab === "discover" ? null : selecting ? (
                 <>
                   {!isMobile && (
@@ -3702,6 +3711,7 @@ export default function Library({
           activeTab !== "watchlist" &&
           activeTab !== "peticiones" &&
           activeTab !== "stats" &&
+          activeTab !== "lists" &&
           activeTab !== "discover" && (
             <div
               style={{
@@ -3738,6 +3748,7 @@ export default function Library({
           activeTab !== "watchlist" &&
           activeTab !== "peticiones" &&
           activeTab !== "stats" &&
+          activeTab !== "lists" &&
           activeTab !== "discover" && (
             <div style={{ padding: "8px 0.875rem 0", flexShrink: 0 }}>
               <AccountFilter
@@ -3759,6 +3770,7 @@ export default function Library({
           activeTab !== "watchlist" &&
           activeTab !== "peticiones" &&
           activeTab !== "stats" &&
+          activeTab !== "lists" &&
           activeTab !== "discover" && (
             <div
               style={{
@@ -3937,6 +3949,19 @@ export default function Library({
                   setShowSettings(true);
                 }}
               />
+            ) : activeTab === "lists" ? (
+              <Suspense fallback={null}>
+                <ListsTab
+                  language={language}
+                  accounts={peticiones.connected}
+                  libraryKeys={discoverLibraryKeys}
+                  onOpenTitle={handleOpenFromDiscover}
+                  onOpenSettings={() => {
+                    setSettingsFocus("peticiones");
+                    setShowSettings(true);
+                  }}
+                />
+              </Suspense>
             ) : activeTab === "stats" ? (
               <Suspense fallback={null}>
                 <StatsTab

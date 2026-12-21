@@ -337,7 +337,7 @@ async fn send<T: DeserializeOwned>(
     })
 }
 
-fn required<T>(value: Option<T>) -> Result<T, PetError> {
+pub(crate) fn required<T>(value: Option<T>) -> Result<T, PetError> {
     value.ok_or_else(|| PetError::Upstream("El servidor de peticiones no ha devuelto nada.".to_string()))
 }
 
@@ -354,6 +354,9 @@ struct Health {
     /// Servers before the group's download totals don't send it.
     #[serde(default)]
     download_stats: bool,
+    /// Servers before the shared lists don't send it.
+    #[serde(default)]
+    lists: bool,
 }
 
 /// Settings' "Probar" button: is there a request server at that URL?
@@ -617,7 +620,7 @@ pub async fn disconnect(db: &Db, who: Who) -> Result<(), PetError> {
 /// Runs one call with the user's session. A 401 means the session ended on
 /// the server (expired, password changed, user deactivated): the link is
 /// dropped so Settings shows "Conectar" again.
-async fn with_session<T: DeserializeOwned>(
+pub(crate) async fn with_session<T: DeserializeOwned>(
     db: &Db,
     who: Who,
     method: Method,
@@ -726,6 +729,11 @@ pub async fn stats(db: &Db, who: Who) -> Result<Option<MemberStats>, PetError> {
 /// Whether that server adds up what the group downloads.
 pub async fn adds_downloads(db: &Db, who: Who) -> Result<bool, PetError> {
     Ok(health(&server_url(db, who)?).await?.download_stats)
+}
+
+/// Whether that server has shared lists.
+pub async fn has_lists(db: &Db, who: Who) -> Result<bool, PetError> {
+    Ok(health(&server_url(db, who)?).await?.lists)
 }
 
 pub async fn send_downloads(db: &Db, who: Who, body: serde_json::Value) -> Result<(), PetError> {
@@ -1164,6 +1172,29 @@ mod tests {
         db.upsert_peticiones_account(0, MAIN_ACCOUNT, &new, "laura", "user", "t").expect("account");
         let s = stats(&db, ME).await.expect("stats").expect("some");
         assert_eq!((s.named, s.group.movies), (None, 1));
+    }
+
+    #[tokio::test]
+    async fn lists_need_a_server_that_has_them() {
+        let health = |lists: bool| get(move || async move { Json(json!({ "service": "boxteam-peticiones", "lists": lists })) });
+        let old = serve(Router::new().route("/api/health", health(false))).await;
+        let db = db_with(&old);
+        db.upsert_peticiones_account(0, MAIN_ACCOUNT, &old, "laura", "user", "t").expect("account");
+        assert!(crate::lists::index(&db, ME).await.expect("old server").is_none());
+
+        let list = json!({ "id": 7, "name": "Navidad", "until": null, "closed": false, "created_by": "laura", "created_at": 1, "items": [] });
+        let new = serve(
+            Router::new()
+                .route("/api/health", health(true))
+                .route("/api/lists", get(|| async { Json(json!({ "lists": [], "telegram": true })) }))
+                .route("/api/lists/{id}/items/{item}/vote", post(move || async move { Json(list) })),
+        )
+        .await;
+        let db = db_with(&new);
+        db.upsert_peticiones_account(0, MAIN_ACCOUNT, &new, "laura", "user", "t").expect("account");
+        assert!(crate::lists::index(&db, ME).await.expect("lists").expect("some").telegram);
+        assert_eq!(crate::lists::vote(&db, ME, 7, 1, true).await.expect("vote").name, "Navidad");
+        assert!(matches!(crate::lists::vote(&db, ME, 7, 1, false).await, Err(PetError::Invalid(_))));
     }
 
     #[tokio::test]
