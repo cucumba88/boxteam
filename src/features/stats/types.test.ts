@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { axisTop, busiest, lastTitles, myPeriod, namedGenres, periodName, periodsOf, tmdbOf, formatSize, formatWait, hasMine, monthsOf, myYear, yearsWith, type Downloaded, type MyMonth } from "./types";
+import { averageWait, peopleCount, uploadedIn, axisTop, busiest, lastTitles, myPeriod, namedGenres, periodName, periodsOf, tmdbOf, formatSize, formatWait, hasMine, monthsOf, myYear, yearsWith, type Downloaded, type MyMonth } from "./types";
 
 const down = (month: string, key: string, media_type: string, gb: number, genres: number[] = []): Downloaded => ({
   month,
@@ -84,6 +84,22 @@ describe("periods", () => {
     expect(periodsOf(2026, new Date(2026, 1, 3))).toEqual(["2026-02", "2026-01"]);
     expect(busiest(myPeriod("2026", downloads).slots, true)).toBe("viernes de 21 a 24 h");
     expect(busiest([], true)).toBeNull();
+  });
+});
+
+describe("uploads", () => {
+  const at = (iso: string) => Date.parse(iso) / 1000;
+  const up = (title: string, asked: string, done: string) => ({
+    media_type: "movie" as const, tmdb_id: 1, season: null, title, poster_path: null, created_at: at(asked), uploaded_at: at(done),
+  });
+  const list = [up("B", "2026-12-01T10:00", "2026-12-03T10:00"), up("A", "2026-11-20T10:00", "2026-11-21T10:00")];
+
+  it("picks a month or the year, and its wait", () => {
+    expect(uploadedIn("2026-12", list).map((u) => u.title)).toEqual(["B"]);
+    expect(uploadedIn("2026", list)).toHaveLength(2);
+    expect(averageWait(uploadedIn("2026", list))).toBe(1.5 * 86400);
+    expect(averageWait([])).toBeNull();
+    expect([peopleCount(1, true), peopleCount(3, true), peopleCount(1, false)]).toEqual(["1 persona", "3 personas", "1 person"]);
   });
 });
 
