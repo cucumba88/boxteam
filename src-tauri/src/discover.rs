@@ -66,6 +66,14 @@ fn or_list(ids: impl IntoIterator<Item = i64>) -> String {
     ids.into_iter().map(|id| id.to_string()).collect::<Vec<_>>().join("%7C")
 }
 
+/// Whether a title with these providers is on the platform, by any of its ids.
+pub fn on_platform(providers: &[i64], id: i64) -> bool {
+    match platform(id) {
+        Some(p) => p.ids.iter().any(|i| providers.contains(i)),
+        None => providers.contains(&id),
+    }
+}
+
 /// The provider filter, with the platform's other ids (ad tiers, rebrands).
 fn provider_param(provider: i64) -> String {
     or_list(platform(provider).map(|p| p.ids.to_vec()).unwrap_or_else(|| vec![provider]))

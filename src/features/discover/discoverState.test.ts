@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildIndex, cardDate, episodeLabel, libraryKeys, mediaKey, relativeDay, releaseChip, shortDate, statusOf, yearOf } from "./discoverState";
+import { extraSeeds, recommendationHint, recommendationTitle } from "./recommendations";
 import type { Peticion } from "../peticiones/types";
 import type { WatchlistItem } from "../watchlist/types";
 import type { DiscoverItem } from "./types";
@@ -87,5 +88,27 @@ describe("discover status", () => {
     const ep = { ...item(2, "tv"), season: 3, episode: 4, event_date: "2026-12-08" } as DiscoverItem;
     expect(releaseChip(ep, today, true)).toBe("Nuevo episodio hace 3 días");
     expect(releaseChip({ ...film, event_date: "2020-01-01" }, today, true)).toBeNull();
+  });
+});
+
+describe("recommendations", () => {
+  const row = (genres: number[], downloaded: boolean, title = "X") => ({
+    seed: { key: "movie:1", title, downloaded },
+    genres,
+    items: [],
+  });
+  it("uses what they asked for before what they follow, once each", () => {
+    const seeds = extraSeeds(
+      [{ ...request(1, "movie", "pending"), voted_by_me: true }, request(2, "movie", "pending")],
+      [follow(1, 1, "movie"), follow(2, 3, "tv")],
+    );
+    expect([...seeds].map(([k, s]) => [k, s.why])).toEqual([["movie:1", "asked"], ["tv:3", "followed"]]);
+  });
+  it("says why, and what they have in common", () => {
+    const seeds = extraSeeds([{ ...request(1, "movie", "pending"), title: "Y", voted_by_me: true }], []);
+    expect(recommendationTitle(row([], true), seeds, true)).toBe("Porque descargaste X");
+    expect(recommendationTitle(row([], false, ""), seeds, true)).toBe("Porque pediste Y");
+    expect(recommendationHint(row([28, 36], true), "es")).toBe("Acción e historia, ya en el FTP");
+    expect(recommendationHint(row([], true), "es")).toMatch(/parecidos/);
   });
 });

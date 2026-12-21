@@ -95,6 +95,7 @@ function list(kind, media, provider) {
 const media = [
   { id: 1, tmdb_id: 100, title: TITLE(100) },
   { id: 2, tmdb_id: 201, title: TITLE(201) },
+  { id: 3, tmdb_id: 910, title: TITLE(910) },
 ].map((m) => ({
   ...m,
   ftp_path: `/media/${m.title}.mkv`,
@@ -113,6 +114,21 @@ let watchlist = [
   { id: 1, user_id: 0, tmdb_id: 103, tmdb_type: "movie", title: TITLE(103), scope: "all", auto_download: 0, profile_id: 1, added_at: "2026-01-01", library_count: 0, library_status: "pending" },
 ];
 let nextWatch = 2;
+
+// What the FTP has that looks like something downloaded / asked for.
+const GENRES = [[28, 80], [28, 53], [80, 18], [36, 28]];
+const onFtp = (base) =>
+  Array.from({ length: 10 }, (_, i) => ({
+    ...single("top_rated", "movie", null)[i],
+    id: base + i,
+    title: TITLE(base + i),
+    poster_path: `/poster-${base + i}.jpg`,
+    genres: GENRES[i % 4],
+  }));
+const recommendations = [
+  { seed: { key: "movie:901", title: TITLE(901), poster_path: "/poster-901.jpg", downloaded: true }, genres: [28, 80], items: onFtp(910) },
+  { seed: { key: "movie:103", title: "", poster_path: null, downloaded: false }, genres: [18, 36], items: onFtp(930) },
+];
 
 // Placeholder art: a gradient with the id, never a real image.
 function placeholder(path) {
@@ -170,9 +186,14 @@ async function openPage() {
     const path = url.pathname;
     const method = req.method();
     const json = (body, status = 200) => route.fulfill({ status, body: JSON.stringify(body), contentType: "application/json" });
-    if (method !== "GET" || path === "/api/discover") calls.push({ method, path: path + url.search, body: req.postDataJSON?.() ?? null });
+    if (method !== "GET" || path === "/api/discover" || path === "/api/discover/recommendations") calls.push({ method, path: path + url.search, body: req.postDataJSON?.() ?? null });
     if (path === "/api/auth/me") return json({ id: 1, email: "e2e@example.invalid", role: "admin", disabled: false });
     if (path === "/api/media") return json(media);
+    if (path === "/api/discover/recommendations") {
+      const mt = url.searchParams.get("media_type");
+      if (url.searchParams.get("provider") || mt === "tv") return json([]);
+      return json(recommendations);
+    }
     if (path === "/api/discover/providers") {
       // Logos are placeholders too; names match the app's list.
       return json([[8, "Netflix"], [119, "Amazon Prime Video"], [337, "Disney Plus"], [63, "Filmin"]].map(([id, name]) => ({ provider_id: id, provider_name: name, logo_path: `/logo-${id}.jpg` })));
@@ -231,7 +252,7 @@ page = opened.page;
 const shot = async (name, opts = {}) => {
   if (shots) await page.screenshot({ path: join(shots, `${name}${suffix}.png`), ...opts });
 };
-const discoverCalls = () => calls.filter((c) => c.path.startsWith("/api/discover")).map((c) => c.path);
+const discoverCalls = () => calls.filter((c) => c.path.startsWith("/api/discover?")).map((c) => c.path);
 const card = (type, id) => page.locator(`[data-discover-card="${type}:${id}"]`).first();
 const sheet = () => page.getByRole("dialog").last();
 const quick = (type, id) => card(type, id).locator("xpath=following-sibling::button[@data-quick-action]");
@@ -256,6 +277,20 @@ try {
     discoverDelay = 0;
     await page.waitForTimeout(500);
     await shot("02-discover");
+  });
+
+  await check("«Porque descargaste X» comes first, with what's on the FTP", async () => {
+    const downloaded = page.getByRole("heading", { name: `Porque descargaste ${TITLE(901)}` });
+    await downloaded.waitFor();
+    await page.getByRole("heading", { name: `Porque sigues ${TITLE(103)}` }).waitFor();
+    await page.getByText("Acción y crimen, ya en el FTP").waitFor();
+    await page.getByText("Drama e historia, ya en el FTP").waitFor();
+    const [row, hero] = await Promise.all([downloaded.boundingBox(), page.getByTestId("discover-hero").boundingBox()]);
+    assert.ok(row.y < hero.y, "above the hero");
+    assert.ok(calls.some((c) => c.path.startsWith("/api/discover/recommendations") && c.path.includes("extra=movie%3A103")));
+    assert.equal(await quick("movie", 910).getAttribute("aria-label"), `Descargar ${TITLE(910)}`);
+    assert.match(await card("movie", 910).textContent(), /Acción, Crimen/);
+    assert.equal(await card("movie", 910).locator("[data-card-state]").count(), 0);
   });
 
   await check("the page scrolls with the mouse wheel / finger", async () => {
@@ -380,6 +415,15 @@ try {
     await page.waitForURL(/\/peliculas/);
   });
 
+  await check("a recommendation opens in the library, to choose the version", async () => {
+    await page.goto(`http://localhost:${port}/descubrir`);
+    await quick("movie", 910).click();
+    await page.waitForURL(/\/peliculas/);
+    await page.getByText(TITLE(910)).first().waitFor();
+    await page.waitForTimeout(600);
+    await shot("08-recommendation-open");
+  });
+
   await check("no page errors", async () => {
     assert.deepEqual(opened.errors, []);
   });
@@ -397,6 +441,7 @@ if (!mobile) {
       const qs = (o) => Object.entries(o).filter(([, v]) => v != null).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
       const routes = {
         get_discover: (a) => ["GET", `/api/discover?${qs({ kind: a.kind, media_type: a.mediaType, provider: a.provider })}`],
+        get_recommendations: (a) => ["GET", `/api/discover/recommendations?${qs({ media_type: a.mediaType, provider: a.provider, extra: a.extra })}`],
         get_discover_providers: () => ["GET", "/api/discover/providers"],
         get_watchlist: () => ["GET", "/api/watchlist"],
         get_peticiones_status: () => ["GET", "/api/peticiones/account"],
