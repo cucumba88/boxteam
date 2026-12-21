@@ -1805,6 +1805,18 @@ pub async fn discover_handler(
     Ok(Json(items))
 }
 
+/// GET /discover/recommendations — what the library has that looks like what
+/// the caller downloaded.
+pub async fn recommendations_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(q): Query<RecommendationsQuery>,
+) -> ApiResult<Json<Vec<crate::recommend::Row>>> {
+    let (media, provider, extra) =
+        crate::recommend::parse(&q.media_type, q.provider, &q.extra).map_err(ApiError::bad_request)?;
+    crate::recommend::recommend(&state.db, user.id, media, provider, extra).await.map(Json).map_err(ApiError::from)
+}
+
 /// GET /discover/providers — platforms of the watch region with TMDB logos.
 pub async fn discover_providers_handler(
     AuthUser(_u): AuthUser,

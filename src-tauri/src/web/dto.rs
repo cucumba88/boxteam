@@ -361,6 +361,15 @@ pub struct DiscoverQuery {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct RecommendationsQuery {
+    pub media_type: String,
+    pub provider: Option<i64>,
+    /// Titles they asked for or follow: "movie:603,tv:1399".
+    #[serde(default)]
+    pub extra: String,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct TrailerQuery {
     pub media_type: String,
     pub tmdb_id: i64,

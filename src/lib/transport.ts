@@ -161,6 +161,10 @@ export const WEB_ROUTES: Record<
   get_watchlist_coverage: (a) => ["GET", `/watchlist/${a.tmdbId}/coverage`],
   get_tv_seasons: (a) => ["GET", `/watchlist/${a.tmdbId}/seasons`],
   get_discover_providers: ["GET", "/discover/providers"],
+  get_recommendations: (a) => [
+    "GET",
+    `/discover/recommendations?media_type=${encodeURIComponent(String(a.mediaType))}&extra=${encodeURIComponent(String(a.extra))}${a.provider != null ? `&provider=${encodeURIComponent(String(a.provider))}` : ""}`,
+  ],
   get_discover: (a) => [
     "GET",
     `/discover?kind=${encodeURIComponent(String(a.kind))}&media_type=${encodeURIComponent(String(a.mediaType))}${a.provider != null ? `&provider=${encodeURIComponent(String(a.provider))}` : ""}`,

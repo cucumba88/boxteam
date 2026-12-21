@@ -10,6 +10,8 @@ interface DiscoverRowProps {
   title: ReactNode;
   /** Muted hint at the right of the title ("Últimas semanas"). */
   hint?: ReactNode;
+  /** Poster of the title the row is about; the hint then goes under the title. */
+  cover?: string | null;
   query: DiscoverQuery;
   /** Already fetched by the page (the hero's row): no second request. */
   preloaded?: DiscoverRowState;
@@ -29,6 +31,7 @@ const SKELETONS = 8;
 export default function DiscoverRow({
   title,
   hint,
+  cover,
   query,
   preloaded,
   index,
@@ -95,20 +98,39 @@ export default function DiscoverRow({
           marginBottom: 10,
         }}
       >
-        <h2
-          style={{
-            margin: 0,
-            fontSize: isMobile ? 16 : 18,
-            fontWeight: 700,
-            color: "var(--color-text)",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          {title}
-        </h2>
-        {hint && (
+        <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+          {cover && (
+            <img
+              src={cover}
+              alt=""
+              style={{
+                width: isMobile ? 32 : 36,
+                aspectRatio: "2 / 3",
+                objectFit: "cover",
+                flexShrink: 0,
+                borderRadius: 6,
+                border: "1px solid var(--color-border)",
+              }}
+            />
+          )}
+          <div style={{ minWidth: 0 }}>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: isMobile ? 16 : 18,
+                fontWeight: 700,
+                color: "var(--color-text)",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {title}
+            </h2>
+            {hint && cover !== undefined && (
+              <div style={{ marginTop: 2, fontSize: 12.5, color: "var(--color-text-muted)" }}>{hint}</div>
+            )}
+          </div>
+        </div>
+        {hint && cover === undefined && (
           <span style={{ fontSize: 12.5, color: "var(--color-text-muted)", whiteSpace: "nowrap" }}>{hint}</span>
         )}
       </div>

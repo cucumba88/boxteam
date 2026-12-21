@@ -1234,6 +1234,7 @@ impl Db {
         crate::plex::migrate(conn);
         conn.execute_batch(crate::stats::TABLES_SQL)?;
         crate::stats::migrate(conn)?;
+        conn.execute_batch(crate::recommend::TABLES_SQL)?;
         Self::migrate_peticiones_to_accounts(conn)?;
 
         // One-time backfill: seed grab-history from already-completed downloads

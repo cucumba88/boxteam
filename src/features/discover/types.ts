@@ -24,9 +24,28 @@ export interface DiscoverItem {
   episode?: number | null;
   /** Series premiering (S01E01) in the upcoming row. */
   new_series?: boolean;
+  /** Only in the rows of what's on the FTP. */
+  genres?: number[];
 }
 
-export type DiscoverKind = "recent" | "trending" | "upcoming" | "top_rated";
+/** `library`: the «Porque descargaste X» rows, which `get_recommendations`
+ *  fills instead of `get_discover`. */
+export type DiscoverKind = "recent" | "trending" | "upcoming" | "top_rated" | "library";
+
+/** One «Porque descargaste X» row, as `get_recommendations` returns it. */
+export interface Recommendation {
+  seed: {
+    /** `mediaKey()` of the title the row is about. */
+    key: string;
+    /** Empty for a title only the interface knows (asked for or followed). */
+    title: string;
+    poster_path?: string | null;
+    downloaded: boolean;
+  };
+  /** Genres most of the row shares with it. */
+  genres: number[];
+  items: DiscoverItem[];
+}
 
 /** What one row asks the backend for. */
 export interface DiscoverQuery {

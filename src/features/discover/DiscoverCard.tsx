@@ -1,8 +1,9 @@
 import { memo, useState } from "react";
-import { Bookmark, Check, Film, Inbox, Star } from "lucide-react";
+import { Bookmark, Check, Download, Film, Inbox, Star } from "lucide-react";
 import type { DiscoverItem, DiscoverKind, DiscoverProvider, DiscoverStatus } from "./types";
 import { DISCOVER_PLATFORMS, TMDB_POSTER } from "./types";
 import { cardDate, episodeLabel } from "./discoverState";
+import { genreNames } from "./recommendations";
 import PlatformBadge, { visibleProviders } from "./PlatformBadge";
 
 /** What the round button on a poster does. */
@@ -11,7 +12,7 @@ export type QuickAction = "library" | "request" | "follow" | "following";
 /** The poster's one-tap action: open what's already there, ask for it, or
  *  follow it (upcoming titles, or when no request server is linked). */
 export function quickActionOf(status: DiscoverStatus, kind: DiscoverKind, canRequest: boolean): QuickAction {
-  if (status.inLibrary) return "library";
+  if (status.inLibrary || kind === "library") return "library";
   if (status.following) return "following";
   if (kind !== "upcoming" && canRequest && !status.requested) return "request";
   return "follow";
@@ -35,13 +36,17 @@ interface DiscoverCardProps {
 function DiscoverCard({ item, status, kind, today, width, es, canRequest, providers, onOpen, onQuickAction }: DiscoverCardProps) {
   const [hovered, setHovered] = useState(false);
   const [broken, setBroken] = useState(false);
-  const when = cardDate(item, kind, today, es);
+  // Everything in these rows is on the FTP: say what it is instead.
+  const onFtp = kind === "library";
+  const when = onFtp ? genreNames(item.genres, es ? "es" : "en").join(", ") : cardDate(item, kind, today, es);
   const episode = episodeLabel(item, es);
   const platforms = visibleProviders(item.providers, providers, DISCOVER_PLATFORMS).slice(0, 3);
   const poster = item.poster_path && !broken ? `${TMDB_POSTER}${item.poster_path}` : null;
   const action = quickActionOf(status, kind, canRequest);
 
-  const state = status.inLibrary
+  const state = onFtp
+    ? null
+    : status.inLibrary
     ? { label: es ? "En biblioteca" : "In library", color: "var(--color-success)" }
     : status.requested
       ? { label: es ? "Pedida" : "Requested", color: "var(--color-primary)" }
@@ -52,7 +57,9 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
           : null;
 
   const actionMeta = {
-    library: { icon: Check, label: es ? "Ver en la biblioteca" : "Open in library", bg: "var(--color-success)", fill: false },
+    library: onFtp
+      ? { icon: Download, label: es ? `Descargar ${item.title}` : `Download ${item.title}`, bg: "var(--color-primary)", fill: false }
+      : { icon: Check, label: es ? "Ver en la biblioteca" : "Open in library", bg: "var(--color-success)", fill: false },
     request: { icon: Inbox, label: es ? `Pedir ${item.title}` : `Request ${item.title}`, bg: "var(--color-primary)", fill: false },
     follow: { icon: Bookmark, label: es ? `Seguir ${item.title}` : `Follow ${item.title}`, bg: "var(--color-primary)", fill: false },
     following: { icon: Bookmark, label: es ? `Siguiendo ${item.title}` : `Following ${item.title}`, bg: "rgba(0,0,0,0.65)", fill: true },
@@ -162,7 +169,7 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
             </span>
           )}
 
-          {item.vote_average != null && kind === "top_rated" && (
+          {item.vote_average != null && (kind === "top_rated" || onFtp) && (
             <span
               aria-hidden="true"
               style={{

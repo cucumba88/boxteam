@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { PROVIDER_BY_ID } from "../../utils/providers";
@@ -12,11 +12,16 @@ import DiscoverHero from "./DiscoverHero";
 import DiscoverRow from "./DiscoverRow";
 import PlatformBadge from "./PlatformBadge";
 import { buildIndex, statusOf, todayIso, yearOf } from "./discoverState";
-import { DISCOVER_PLATFORMS, type DiscoverItem, type DiscoverKind, type DiscoverMediaFilter } from "./types";
+import { DISCOVER_PLATFORMS, TMDB_POSTER, type DiscoverItem, type DiscoverKind, type DiscoverMediaFilter } from "./types";
+import { extraSeeds, recommendationHint, recommendationTitle } from "./recommendations";
 import { useDiscoverProviders, useDiscoverRow } from "./useDiscoverRow";
+import { useRecommendations } from "./useRecommendations";
 
 const MEDIA_PREF_KEY = "boxteam.discover.media";
 const PLATFORM_PREF_KEY = "boxteam.discover.platform";
+/** Last time there were recommendations: their place is kept while they load. */
+const RECS_SEEN_KEY = "boxteam.discover.recs";
+const noRetry = () => {};
 
 function readPref(key: string): string | null {
   try {
@@ -84,6 +89,17 @@ export default function DiscoverTab({
     () => buildIndex(libraryKeys, peticionesConnected ? peticiones.requests : [], watchlist.items),
     [libraryKeys, peticionesConnected, peticiones.requests, watchlist.items],
   );
+
+  const extra = useMemo(
+    () => extraSeeds(peticionesConnected ? peticiones.requests : [], watchlist.items),
+    [peticionesConnected, peticiones.requests, watchlist.items],
+  );
+  const extraReady = !watchlist.loading && (!peticionesConnected || !peticiones.loading);
+  const recs = useRecommendations(media, platform, extraReady ? [...extra.keys()].join(",") : null);
+  const [recsSeen] = useState(() => readPref(RECS_SEEN_KEY) != null);
+  useEffect(() => {
+    if (!recs.loading && media === "all" && platform == null) writePref(RECS_SEEN_KEY, recs.rows.length > 0 ? "1" : null);
+  }, [recs, media, platform]);
 
   const pickMedia = (next: DiscoverMediaFilter) => {
     setMedia(next);
@@ -224,6 +240,17 @@ export default function DiscoverTab({
     },
   ];
 
+  const rowProps = {
+    index,
+    today,
+    es,
+    isMobile,
+    canRequest: peticionesConnected,
+    providers: tmdbProviders,
+    onOpen: setOpenItem,
+    onQuickAction: quickAction,
+  };
+
   const openStatus = openItem ? statusOf(openItem, index) : null;
 
   return (
@@ -252,7 +279,7 @@ export default function DiscoverTab({
         }}
       >
         <p style={{ margin: 0, fontSize: 14, color: "var(--color-text-muted)" }}>
-          {es ? "Lo nuevo y lo que llega a tus plataformas" : "What's new and what's coming to your platforms"}
+          {es ? "Primero lo tuyo, después lo nuevo y lo que llega" : "Yours first, then what's new and what's coming"}
         </p>
         <div
           role="tablist"
@@ -293,6 +320,29 @@ export default function DiscoverTab({
         })}
       </div>
 
+      {recs.loading && recsSeen && (
+        <DiscoverRow
+          title={es ? "Para ti" : "For you"}
+          query={{ kind: "library", mediaType: media, provider: platform }}
+          preloaded={{ items: [], loading: true, error: "", retry: noRetry }}
+          {...rowProps}
+        />
+      )}
+      {recs.rows.map((row) => {
+        const poster = row.seed.poster_path || extra.get(row.seed.key)?.poster;
+        return (
+          <DiscoverRow
+            key={row.seed.key}
+            title={recommendationTitle(row, extra, es)}
+            hint={recommendationHint(row, language)}
+            cover={poster ? (poster.startsWith("/") ? `${TMDB_POSTER}${poster}` : poster) : null}
+            query={{ kind: "library", mediaType: media, provider: platform }}
+            preloaded={{ items: row.items, loading: false, error: "", retry: noRetry }}
+            {...rowProps}
+          />
+        );
+      })}
+
       <DiscoverHero
         item={heroItem}
         status={heroItem ? statusOf(heroItem, index) : null}
@@ -313,14 +363,7 @@ export default function DiscoverTab({
           hint={isMobile ? undefined : row.hint}
           query={{ kind: row.kind, mediaType: media, provider: platform }}
           preloaded={row.kind === "recent" ? recent : undefined}
-          index={index}
-          today={today}
-          es={es}
-          isMobile={isMobile}
-          canRequest={peticionesConnected}
-          providers={tmdbProviders}
-          onOpen={setOpenItem}
-          onQuickAction={quickAction}
+          {...rowProps}
         />
       ))}
 

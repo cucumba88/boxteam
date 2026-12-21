@@ -15,6 +15,7 @@ mod peticiones;
 mod plex;
 mod finale_card;
 mod poster_badge;
+mod recommend;
 mod season_folder;
 mod stats;
 mod telegram;
@@ -221,6 +222,7 @@ pub fn run() {
             commands::get_tv_seasons,
             commands::get_discover,
             commands::get_discover_providers,
+            recommend::get_recommendations,
             commands::get_trailer,
             commands::get_trailer_player_url,
             commands::get_quality_profiles,

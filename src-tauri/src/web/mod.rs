@@ -200,6 +200,7 @@ fn build_router(state: AppState) -> Router {
         .route("/watchlist/{tmdb_id}/coverage", get(handlers::watchlist_coverage_handler))
         .route("/watchlist/{tmdb_id}/seasons",  get(handlers::watchlist_seasons_handler))
         .route("/discover",                get(handlers::discover_handler))
+        .route("/discover/recommendations", get(handlers::recommendations_handler))
         .route("/discover/providers",      get(handlers::discover_providers_handler))
         .route("/trailer",                 get(handlers::trailer_handler))
         .route("/quality-profiles",             get(handlers::get_profiles_handler).post(handlers::create_profile_handler))
