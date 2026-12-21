@@ -43,6 +43,7 @@ const VALID_TABS: TabId[] = [
   "watchlist",
   "peticiones",
   "stats",
+  "lists",
   "uploads",
 ];
 

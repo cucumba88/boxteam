@@ -7,6 +7,7 @@ import {
   FileText,
   Inbox,
   LayoutGrid,
+  List,
   Tv2,
   Upload,
   type LucideIcon,
@@ -22,6 +23,7 @@ export type TabId =
   | "watchlist"
   | "peticiones"
   | "stats"
+  | "lists"
   | "uploads";
 
 export type SortableTab = "all" | "movie" | "tv" | "documentary" | "watchlist";
@@ -46,6 +48,7 @@ export const TABS: TabDef[] = [
   { id: "tv", labelKey: "nav.tv", icon: Tv2 },
   { id: "documentary", labelKey: "nav.docs", icon: FileText },
   { id: "discover", labelKey: "nav.discover", icon: Compass },
+  { id: "lists", labelKey: "nav.lists", icon: List },
   { id: "watchlist", labelKey: "nav.watchlist", icon: Bookmark },
   { id: "peticiones", labelKey: "nav.peticiones", icon: Inbox },
   { id: "stats", labelKey: "nav.stats", icon: BarChart3 },
@@ -65,6 +68,7 @@ export const TAB_SLUGS: Record<TabId, string> = {
   watchlist: "/watchlist",
   peticiones: "/peticiones",
   stats: "/estadisticas",
+  lists: "/listas",
   uploads: "/subidas",
 };
 

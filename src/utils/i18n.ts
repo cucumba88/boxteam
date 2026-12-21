@@ -9,6 +9,7 @@ const messages = {
   "nav.discover": { es: "Descubrir", en: "Discover" },
   "nav.watchlist": { es: "Seguimiento", en: "Watchlist" },
   "nav.peticiones": { es: "Peticiones", en: "Requests" },
+  "nav.lists": { es: "Listas", en: "Lists" },
   "nav.stats": { es: "Estadísticas", en: "Statistics" },
   "nav.uploads": { es: "Subidas", en: "Uploads" },
 

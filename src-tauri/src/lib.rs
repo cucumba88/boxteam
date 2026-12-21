@@ -17,6 +17,7 @@ mod finale_card;
 mod poster_badge;
 mod recommend;
 mod season_folder;
+mod lists;
 mod stats;
 mod telegram;
 mod upload_notify;
@@ -292,6 +293,15 @@ pub fn run() {
             plex::list_plex_titles,
             plex::answer_plex_title,
             plex::plex_missing_season,
+            lists::get_lists,
+            lists::get_list,
+            lists::create_list,
+            lists::edit_list,
+            lists::delete_list,
+            lists::add_to_list,
+            lists::remove_from_list,
+            lists::vote_in_list,
+            lists::share_list,
             stats::get_download_stats,
             stats::get_group_stats,
             stats::set_stats_named,

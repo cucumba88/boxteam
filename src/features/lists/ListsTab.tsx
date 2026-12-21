@@ -1,0 +1,194 @@
+import { useEffect, useState } from "react";
+import { List as ListIcon, Plus, Settings as SettingsIcon } from "lucide-react";
+import Button from "../../components/ui/Button";
+import { formSelectCompact } from "../../lib/formStyles";
+import { call } from "../../lib/transport";
+import type { AppLanguage } from "../../utils/mediaLanguage";
+import { useFtpAccounts } from "../accounts/accountsStore";
+import PeticionAskModal from "../peticiones/PeticionAskModal";
+import { usePeticiones } from "../peticiones/usePeticiones";
+import type { Downloaded } from "../stats/types";
+import { TransferEmpty } from "../transfers/TransferUI";
+import { ListForm } from "./ListDialogs";
+import ListPage from "./ListPage";
+import { People } from "./People";
+import { describeList, type ListItem, type SharedList } from "./types";
+import { useListIndex } from "./useLists";
+import "./lists.css";
+
+interface Open {
+  accountId: number;
+  id: number;
+}
+
+/** The list last open, to come back to it after opening one of its titles. */
+let lastOpen: Open | null = null;
+
+/** «Listas»: what the group wants to watch, made and voted together. */
+export default function ListsTab({
+  language,
+  accounts,
+  libraryKeys,
+  onOpenTitle,
+  onOpenSettings,
+}: {
+  language: AppLanguage;
+  /** FTP accounts signed in on their request server. */
+  accounts: number[];
+  /** "movie:603" of every title on the FTP. */
+  libraryKeys: Set<string>;
+  onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
+  onOpenSettings: () => void;
+}) {
+  const es = language === "es";
+  const ftpAccounts = useFtpAccounts();
+  const [open, setOpenState] = useState(lastOpen);
+  const [chosen, setChosen] = useState<number | null>(open?.accountId ?? null);
+  const [creating, setCreating] = useState(false);
+  const [asking, setAsking] = useState<ListItem | null>(null);
+  const [downloaded, setDownloaded] = useState<Set<string>>(new Set());
+  const account = chosen != null && accounts.includes(chosen) ? chosen : (accounts[0] ?? null);
+  const { value: index, error, refresh } = useListIndex(account);
+  const peticiones = usePeticiones(accounts);
+
+  const setOpen = (next: Open | null) => {
+    lastOpen = next;
+    setOpenState(next);
+  };
+
+  useEffect(() => {
+    let alive = true;
+    call<Downloaded[]>("get_download_stats")
+      .then((all) => alive && setDownloaded(new Set(all.map((d) => d.key))))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (account == null) {
+    return (
+      <div className="lists-tab">
+        <TransferEmpty
+          icon={ListIcon}
+          title={es ? "Conecta tu cuenta para ver las listas" : "Connect your account to see the lists"}
+          body={es ? "Son listas que hace el grupo entre todos: se añaden títulos y se votan." : "The group makes them together: add titles and vote."}
+          action={
+            <Button variant="primary" icon={SettingsIcon} onClick={onOpenSettings}>
+              {es ? "Ir a Ajustes" : "Open Settings"}
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  const create = async (name: string, until: string | null) => {
+    const list = await call<SharedList>("create_list", { accountId: account, name, until });
+    setOpen({ accountId: account, id: list.id });
+  };
+
+  return (
+    <div className="lists-tab">
+      {open && open.accountId === account ? (
+        <ListPage
+          key={open.id}
+          language={language}
+          accountId={account}
+          id={open.id}
+          telegram={index?.telegram ?? false}
+          library={libraryKeys}
+          downloaded={downloaded}
+          requests={peticiones.requests}
+          onBack={() => {
+            setOpen(null);
+            void refresh();
+          }}
+          onOpenTitle={onOpenTitle}
+          onAsk={setAsking}
+        />
+      ) : (
+        <>
+          <header className="lists-head">
+            <p>
+              {es ? "Hechas entre todos. Cualquiera puede crear una, añadir títulos y votar." : "Made together. Anyone can create one, add titles and vote."}
+            </p>
+            <div className="lists-actions">
+              {accounts.length > 1 && (
+                <select value={account} onChange={(e) => setChosen(Number(e.target.value))} aria-label="FTP" style={{ ...formSelectCompact, width: "auto" }}>
+                  {accounts.map((id) => (
+                    <option key={id} value={id}>
+                      {ftpAccounts.find((a) => a.id === id)?.name ?? "FTP"}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {index && (
+                <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+                  {es ? "Nueva lista" : "New list"}
+                </Button>
+              )}
+            </div>
+          </header>
+          {error && (
+            <p role="alert" className="lists-note">
+              {error}
+            </p>
+          )}
+          {index === null && (
+            <TransferEmpty
+              icon={ListIcon}
+              title={es ? "Este grupo todavía no tiene listas" : "This group has no lists yet"}
+              body={es ? "Saldrán solas cuando se actualice su servidor de peticiones." : "They'll show up once its request server is updated."}
+            />
+          )}
+          {index?.lists.length === 0 && (
+            <TransferEmpty
+              icon={ListIcon}
+              title={es ? "Aún no hay ninguna lista" : "No lists yet"}
+              body={es ? "Crea la primera: para una noche de cine, las vacaciones, los peques…" : "Create the first one: a film night, the holidays, the kids…"}
+            />
+          )}
+          <ul className="lists-cards">
+            {index?.lists.map((l) => (
+              <li key={l.id}>
+                <button type="button" data-closed={l.closed || undefined} onClick={() => setOpen({ accountId: account, id: l.id })}>
+                  <span className="lists-collage" aria-hidden="true">
+                    {Array.from({ length: 4 }, (_, i) =>
+                      l.posters[i] ? <img key={i} src={`https://image.tmdb.org/t/p/w342${l.posters[i]}`} alt="" loading="lazy" /> : <span key={i} />,
+                    )}
+                  </span>
+                  <span className="lists-card-text">
+                    <strong>{l.name}</strong>
+                    <small>{describeList(l, es)}</small>
+                    <People names={l.people} label={es ? "Participan" : "Taking part"} />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {creating && <ListForm es={es} onSave={create} onClose={() => setCreating(false)} />}
+      {asking && (
+        <PeticionAskModal
+          language={language}
+          accounts={accounts}
+          search={peticiones.search}
+          seasons={peticiones.seasons}
+          onAsk={peticiones.ask}
+          onDone={() => undefined}
+          onClose={() => setAsking(null)}
+          initial={{
+            id: asking.tmdb_id,
+            title: asking.title,
+            media_type: asking.media_type,
+            poster_path: asking.poster_path ?? undefined,
+            release_date: asking.year ? String(asking.year) : undefined,
+          }}
+        />
+      )}
+    </div>
+  );
+}

@@ -2102,6 +2102,107 @@ pub async fn set_notice_topic_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// GET /lists — the group's shared lists; null when its server has none.
+pub async fn lists_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+) -> ApiResult<Json<Option<crate::lists::Index>>> {
+    crate::lists::index(&state.db, Who::new(user.id, on.account_id)).await.map(Json).map_err(pet_error)
+}
+
+/// POST /lists
+pub async fn create_list_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Json(body): Json<crate::lists::Head>,
+) -> ApiResult<Json<crate::lists::List>> {
+    crate::lists::create(&state.db, Who::new(user.id, on.account_id), body).await.map(Json).map_err(pet_error)
+}
+
+/// GET /lists/{id}
+pub async fn list_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<crate::lists::List>> {
+    crate::lists::get(&state.db, Who::new(user.id, on.account_id), id).await.map(Json).map_err(pet_error)
+}
+
+/// PUT /lists/{id} — name and last day. The request server checks who may.
+pub async fn edit_list_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Path(id): Path<i64>,
+    Json(body): Json<crate::lists::Head>,
+) -> ApiResult<Json<crate::lists::List>> {
+    crate::lists::edit(&state.db, Who::new(user.id, on.account_id), id, body).await.map(Json).map_err(pet_error)
+}
+
+/// DELETE /lists/{id}
+pub async fn delete_list_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    crate::lists::delete(&state.db, Who::new(user.id, on.account_id), id).await.map(|()| StatusCode::NO_CONTENT).map_err(pet_error)
+}
+
+/// POST /lists/{id}/items
+pub async fn add_to_list_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Path(id): Path<i64>,
+    Json(body): Json<crate::lists::Title>,
+) -> ApiResult<Json<crate::lists::List>> {
+    crate::lists::add(&state.db, Who::new(user.id, on.account_id), id, body).await.map(Json).map_err(pet_error)
+}
+
+/// DELETE /lists/{id}/items/{item}
+pub async fn remove_from_list_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Path((id, item)): Path<(i64, i64)>,
+) -> ApiResult<Json<crate::lists::List>> {
+    crate::lists::remove(&state.db, Who::new(user.id, on.account_id), id, item).await.map(Json).map_err(pet_error)
+}
+
+/// POST /lists/{id}/items/{item}/vote
+pub async fn vote_in_list_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Path((id, item)): Path<(i64, i64)>,
+) -> ApiResult<Json<crate::lists::List>> {
+    crate::lists::vote(&state.db, Who::new(user.id, on.account_id), id, item, true).await.map(Json).map_err(pet_error)
+}
+
+/// DELETE /lists/{id}/items/{item}/vote
+pub async fn unvote_in_list_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Path((id, item)): Path<(i64, i64)>,
+) -> ApiResult<Json<crate::lists::List>> {
+    crate::lists::vote(&state.db, Who::new(user.id, on.account_id), id, item, false).await.map(Json).map_err(pet_error)
+}
+
+/// POST /lists/{id}/share — posts it in the group's Telegram.
+pub async fn share_list_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Query(on): Query<FtpAccountQuery>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<crate::lists::List>> {
+    crate::lists::share(&state.db, Who::new(user.id, on.account_id), id).await.map(Json).map_err(pet_error)
+}
+
 /// GET /stats/downloads — what the caller downloaded.
 pub async fn download_stats_handler(
     AuthUser(user): AuthUser,
