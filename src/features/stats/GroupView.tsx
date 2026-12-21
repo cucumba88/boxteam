@@ -6,8 +6,8 @@ import Button from "../../components/ui/Button";
 import { errorMessage } from "../peticiones/types";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { MonthChart } from "./Charts";
-import { downloadFigures, Figures, Habits, Hero, Rail, type CoverTitle } from "./Cover";
-import { formatWait, monthsOf, periodName, type MemberStats, type StatsTitle } from "./types";
+import { downloadFigures, Figures, Habits, Hero, Poster, Rail, type CoverTitle } from "./Cover";
+import { averageWait, formatWait, monthsOf, peopleCount, periodName, uploadedIn, type MemberStats, type StatsTitle, type UploadedTitle } from "./types";
 import { useStatsShare } from "./useStats";
 
 type SaveNamed = (named: boolean) => Promise<void>;
@@ -75,8 +75,13 @@ export default function GroupView({
   const months = monthsOf(year).map((m) => byMonth.get(m));
   const inPeriod = group.months.filter((m) => m.month.startsWith(period));
   const asked = inPeriod.reduce((n, m) => n + m.requested, 0);
-  const uploaded = inPeriod.reduce((n, m) => n + m.uploaded, 0);
   const now = Date.now() / 1000;
+  const ups = group.uploaded ? uploadedIn(period, group.uploaded) : null;
+  // The list is in this computer's time, the months in UTC: the same count as the posters.
+  const uploaded = ups ? ups.length : inPeriod.reduce((n, m) => n + m.uploaded, 0);
+  // Older servers: only the wait of all time.
+  const wait = ups ? averageWait(ups) : group.avg_wait;
+  const open = (t: { tmdb_id: number; media_type: string }) => () => onOpenTitle(t.tmdb_id, t.media_type === "tv" ? "tv" : "movie");
   return (
     <>
       <GroupDownloads downloads={downloads} period={period} language={language} onOpenTitle={onOpenTitle} />
@@ -85,9 +90,12 @@ export default function GroupView({
         figures={[
           { value: String(asked), label: es ? "pedidas" : "asked for" },
           { value: String(uploaded), label: es ? "subidas" : "uploaded" },
-          { value: group.avg_wait == null ? "–" : formatWait(group.avg_wait, es), label: es ? "de espera media" : "average wait" },
+          { value: wait == null ? "–" : formatWait(wait, es), label: es ? "de espera media" : "average wait" },
         ]}
       />
+      {ups && ups.length > 0 && (
+        <UploadedGrid title={es ? `Subido en ${periodName(period, es)}` : `Uploaded in ${periodName(period, es)}`} titles={ups} es={es} open={open} />
+      )}
       <MonthChart
         title={es ? `Peticiones y subidas en ${year}` : `Requests and uploads in ${year}`}
         es={es}
@@ -101,6 +109,7 @@ export default function GroupView({
           title={es ? "Lo más votado" : "Most voted"}
           titles={group.most_voted}
           es={es}
+          open={open}
           detail={(t) => (es ? `${t.votes} votos` : `${t.votes} votes`)}
           empty={es ? "Nada con más de un voto todavía." : "Nothing with more than one vote yet."}
         />
@@ -108,6 +117,7 @@ export default function GroupView({
           title={es ? "Lo que más lleva esperando" : "Waiting the longest"}
           titles={group.longest_waiting}
           es={es}
+          open={open}
           detail={(t) => formatWait(Math.max(0, now - t.created_at), es)}
           empty={es ? "No hay nada pendiente." : "Nothing is waiting."}
         />
@@ -186,7 +196,7 @@ function GroupDownloads({
       </section>
     );
   }
-  const people = (n: number) => (es ? `${n} personas` : `${n} people`);
+  const people = (n: number) => peopleCount(n, es);
   const titles: CoverTitle[] = p.top.map((t) => ({
     key: `${t.media_type}:${t.tmdb_id}`,
     title: t.title,
@@ -204,7 +214,7 @@ function GroupDownloads({
         </div>
       ) : (
         <p className="stats-muted">
-          {es ? "Todavía no hay ningún título que hayan descargado dos personas." : "No title has been downloaded by two people yet."}
+          {es ? "Todavía no hay ningún título que puedan verse sin saber de quién es." : "No title can be shown yet without telling whose it is."}
         </p>
       )}
       <Figures figures={[...downloadFigures(p, es), { value: String(p.people), label: es ? "participan" : "taking part" }]} />
@@ -235,12 +245,53 @@ export function ShareCard({ es, shown, onShown }: { es: boolean; shown: boolean;
       </div>
       <p className="stats-muted">
         {es
-          ? "Se envía el título, el tamaño, la calidad y el día y la hora aproximada de cada descarga nueva. El servidor de tu grupo solo guarda sumas: ni quién eres ni tu IP. Un título sale cuando lo han descargado al menos dos personas. Si lo desactivas, dejas de sumar, pero lo ya sumado no se puede quitar porque no sabemos cuál es tuyo."
-          : "We send the title, size, quality, and the day and approximate time of each new download. Your group's server only keeps sums: not who you are nor your IP. A title shows up once at least two people have downloaded it. If you switch it off you stop adding, but what was already added can't be taken out because we don't know which is yours."}
+          ? "Se envía el título, el tamaño, la calidad y el día y la hora aproximada de cada descarga nueva. El servidor de tu grupo solo guarda sumas: ni quién eres ni tu IP. Un título sale cuando lo han descargado dos personas, o una si participan tres o más, y nunca con quién. Si lo desactivas, dejas de sumar, pero lo ya sumado no se puede quitar porque no sabemos cuál es tuyo."
+          : "We send the title, size, quality, and the day and approximate time of each new download. Your group's server only keeps sums: not who you are nor your IP. A title shows up once two people have downloaded it, or one when three or more take part, and never with who. If you switch it off you stop adding, but what was already added can't be taken out because we don't know which is yours."}
       </p>
     </section>
   );
 }
+
+/** Posters of what was uploaded; the first rows, and the rest on demand. */
+function UploadedGrid({
+  title,
+  titles,
+  es,
+  open,
+}: {
+  title: string;
+  titles: UploadedTitle[];
+  es: boolean;
+  open: (t: UploadedTitle) => () => void;
+}) {
+  const [all, setAll] = useState(false);
+  const shown = all ? titles : titles.slice(0, FIRST_UPLOADS);
+  return (
+    <section className="stats-block">
+      <h3>
+        {title} <span className="stats-muted">· {titles.length}</span>
+      </h3>
+      <ul className="stats-uploads">
+        {shown.map((t) => (
+          <li key={`${t.media_type}:${t.tmdb_id}:${t.season ?? ""}:${t.uploaded_at}`}>
+            <button type="button" onClick={open(t)} title={t.title}>
+              <Poster title={t.title} poster={t.poster_path} />
+              <span className="stats-rail-name">{t.title}</span>
+              {t.season != null && <span className="stats-muted">{es ? `Temporada ${t.season}` : `Season ${t.season}`}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {titles.length > FIRST_UPLOADS && (
+        <Button size="sm" onClick={() => setAll(!all)}>
+          {all ? (es ? "Ver menos" : "Show fewer") : es ? `Ver los ${titles.length}` : `See all ${titles.length}`}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+const FIRST_UPLOADS = 8;
 
 function TitleList({
   title,
@@ -248,12 +299,14 @@ function TitleList({
   detail,
   empty,
   es,
+  open,
 }: {
   title: string;
   titles: StatsTitle[];
   detail: (t: StatsTitle) => string;
   empty: string;
   es: boolean;
+  open: (t: StatsTitle) => () => void;
 }) {
   return (
     <div className="stats-card">
@@ -262,13 +315,18 @@ function TitleList({
       <ol className="stats-titles">
         {titles.map((t) => (
           <li key={t.id}>
-            <span className="stats-title-name">
-              {t.title}
-              <span className="stats-muted">
-                {t.season != null ? (es ? ` Temporada ${t.season}` : ` Season ${t.season}`) : t.year != null ? ` ${t.year}` : ""}
+            <button type="button" onClick={open(t)}>
+              <span className="stats-title-poster">
+                <Poster title={t.title} poster={t.poster_path} />
               </span>
-            </span>
-            <span className="stats-muted">{detail(t)}</span>
+              <span className="stats-title-name">
+                {t.title}
+                <span className="stats-muted">
+                  {t.season != null ? (es ? `Temporada ${t.season}` : `Season ${t.season}`) : t.year != null ? String(t.year) : ""}
+                </span>
+              </span>
+              <span className="stats-muted">{detail(t)}</span>
+            </button>
           </li>
         ))}
       </ol>

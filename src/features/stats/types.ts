@@ -60,12 +60,24 @@ export interface MyMonth {
 export interface StatsTitle {
   id: number;
   media_type: string;
+  tmdb_id: number;
   season: number | null;
   title: string;
   year: number | null;
   poster_path: string | null;
   votes: number;
   created_at: number;
+}
+
+/** A request that is on the FTP now. */
+export interface UploadedTitle {
+  media_type: "movie" | "tv";
+  tmdb_id: number;
+  season: number | null;
+  title: string;
+  poster_path: string | null;
+  created_at: number;
+  uploaded_at: number;
 }
 
 export interface GroupStats {
@@ -77,6 +89,8 @@ export interface GroupStats {
   uhd: number;
   most_voted: StatsTitle[];
   longest_waiting: StatsTitle[];
+  /** The latest first; missing on older servers. */
+  uploaded?: UploadedTitle[];
   /** Only who agreed to appear. */
   members: { username: string; requested: number; uploaded: number; votes: number }[];
 }
@@ -131,6 +145,27 @@ const TV_GENRES: Record<number, number[]> = { 10759: [28, 12], 10765: [878, 14],
 
 function knownGenres(ids: number[]): number[] {
   return [...new Set(ids.flatMap((id) => TV_GENRES[id] ?? [id]))].filter((id) => id in GENRE_MAP);
+}
+
+const localMonth = (secs: number) => {
+  const d = new Date(secs * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+};
+
+/** What was uploaded in a month or a year, in this computer's time. */
+export function uploadedIn(period: string, list: UploadedTitle[]): UploadedTitle[] {
+  return list.filter((u) => localMonth(u.uploaded_at).startsWith(period));
+}
+
+/** Average seconds from asking to having it; null with nothing. */
+export function averageWait(list: UploadedTitle[]): number | null {
+  if (list.length === 0) return null;
+  return list.reduce((n, u) => n + Math.max(0, u.uploaded_at - u.created_at), 0) / list.length;
+}
+
+/** "1 persona", "3 personas". */
+export function peopleCount(n: number, es: boolean): string {
+  return es ? `${n} ${n === 1 ? "persona" : "personas"}` : `${n} ${n === 1 ? "person" : "people"}`;
 }
 
 /** The same genres with names, adding up the joint ones. */

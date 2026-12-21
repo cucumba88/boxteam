@@ -58,16 +58,20 @@ const TITLES = ["Dune: Parte Dos", "El problema de los 3 cuerpos", "Shōgun", "F
 const slots = Array.from({ length: 56 }, (_, i) => (i % 8 < 2 ? 0 : (i % 8) + (i >= 32 ? 6 : 0) + (i === 39 ? 9 : 0)));
 const period = (k) => ({
   people: 14, enough: true, files: 310 * k, bytes: 2.4e12 * k, titles: 96 * k, movies: 61 * k, tv: 35 * k, hd: 190 * k, uhd: 120 * k,
-  top: TITLES.map((title, i) => ({ media_type: i % 2 ? "tv" : "movie", tmdb_id: i + 1, title, poster_path: `/p${i}.jpg`, people: 14 - i })),
+  top: TITLES.map((title, i) => ({ media_type: i % 2 ? "tv" : "movie", tmdb_id: i + 1, title, poster_path: `/p${i}.jpg`, people: i === 9 ? 1 : 14 - i })),
   genres: [{ id: 878, people: 30 }, { id: 18, people: 24 }, { id: 28, people: 18 }, { id: 35, people: 9 }, { id: 53, people: 8 }, { id: 10759, people: 4 }],
   slots,
 });
 const group = {
   months: [{ month, requested: 22, uploaded: 17 }],
   avg_wait: 3.2 * 86400, hd: 12, uhd: 10,
-  most_voted: [{ title: "Andor", media_type: "tv", tmdb_id: 70, poster_path: null, votes: 9, created_at: Date.now() / 1000 - 9e5 }],
-  longest_waiting: [{ title: "Twin Peaks", media_type: "tv", tmdb_id: 71, poster_path: null, votes: 2, created_at: Date.now() / 1000 - 9e6 }],
+  most_voted: [{ id: 1, title: "Andor", media_type: "tv", tmdb_id: 70, season: null, year: 2022, poster_path: "/p3.jpg", votes: 9, created_at: Date.now() / 1000 - 9e5 }],
+  longest_waiting: [{ id: 2, title: "Twin Peaks", media_type: "tv", tmdb_id: 71, season: 3, year: null, poster_path: null, votes: 2, created_at: Date.now() / 1000 - 9e6 }],
   members: [{ username: "lucia", requested: 12, uploaded: 9, votes: 20 }],
+  uploaded: Array.from({ length: 11 }, (_, i) => ({
+    media_type: i % 3 ? "movie" : "tv", tmdb_id: 100 + i, season: i % 3 ? null : 1, title: `Subida ${i + 1}`,
+    poster_path: i === 4 ? null : `/p${i}.jpg`, created_at: Date.now() / 1000 - (i + 2) * 86400, uploaded_at: Date.now() / 1000 - i * 3600,
+  })),
 };
 let downloads = { [month]: period(1), [year]: period(6) };
 let named = true;
@@ -168,6 +172,18 @@ try {
     assert.equal(await page.getByText(/^Sobre todo, viernes de 21 a 24 h/).count(), 1);
     await fits();
     await shot("grupo", mobile ? 2700 : 1900);
+  });
+  await check("what was uploaded, the first ones and then all", async () => {
+    const grid = page.locator(".stats-uploads li");
+    assert.equal(await grid.count(), 8);
+    await page.getByRole("button", { name: "Ver los 11" }).click();
+    assert.equal(await grid.count(), 11);
+    assert.match(await page.locator(".stats-figures").nth(1).innerText(), /\d+ días/);
+    await page.getByRole("button", { name: "Ver menos" }).click();
+    await shot("subidas", mobile ? 1400 : 1100);
+  });
+  await check("one person's title shows when enough take part", async () => {
+    assert.equal(await page.getByText("1 persona", { exact: true }).count(), 1);
   });
   await check("the whole year has its own figures", async () => {
     await periods.selectOption(String(year));

@@ -2,7 +2,7 @@ import { useEffect, useState, type MouseEvent } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import Button from "../../components/ui/Button";
 import { Poster } from "./Cover";
-import { busiest, formatSize, formatWait, lastTitles, monthName, myPeriod, type Downloaded, type MyYear, type Period } from "./types";
+import { busiest, peopleCount, formatSize, formatWait, lastTitles, monthName, myPeriod, type Downloaded, type MyYear, type Period } from "./types";
 import YearCard from "./YearCard";
 
 interface Story {
@@ -68,7 +68,7 @@ export default function YearStories({
       id: "group",
       label: es ? "Lo más descargado del grupo" : "The group's most downloaded",
       big: group.top[0].title,
-      text: es ? `${group.top[0].people} personas` : `${group.top[0].people} people`,
+      text: peopleCount(group.top[0].people, es),
       posters: group.top.map((t) => ({ title: t.title, poster: t.poster_path })),
     });
   }
