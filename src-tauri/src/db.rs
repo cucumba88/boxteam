@@ -518,6 +518,26 @@ pub struct WatchlistAutoItem {
     pub latest_season: Option<i64>,
 }
 
+/// A release the auto-download has already fetched.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WatchlistGrab {
+    pub ftp_path: String,
+    pub filename: String,
+}
+
+/// Whether a parsed file name is this film (no season or episode) or episode,
+/// also inside a file with several episodes.
+fn is_release_of(p: &crate::parser::ParsedMedia, season: Option<i64>, episode: Option<i64>) -> bool {
+    p.season.map(i64::from) == season
+        && match (episode, p.episode) {
+            (None, None) => true,
+            (Some(e), Some(first)) => {
+                (i64::from(first)..=i64::from(p.episode_end.unwrap_or(first))).contains(&e)
+            }
+            _ => false,
+        }
+}
+
 /// SQL predicate (aliases `m` = media_items, `w` = watchlist) that keeps a
 /// media row only when its TMDB type agrees with the watchlist entry. TMDB
 /// movie and TV ids are separate namespaces, so joining on `tmdb_id` alone
@@ -1247,6 +1267,9 @@ impl Db {
         if let Err(e) = Self::backfill_watchlist_grabbed(conn) {
             eprintln!("[watchlist] grab-history backfill skipped: {e}");
         }
+        // Must not be skipped silently: without it the first pass would fetch
+        // a second copy of everything that has a better release today.
+        Self::settle_releases_before_upgrades(conn)?;
 
         Ok(())
     }
@@ -1296,6 +1319,66 @@ impl Db {
         }
 
         Self::mark_migration_applied(conn, migration_id)?;
+        Ok(())
+    }
+
+    /// Runs once, when auto-download starts improving what it already fetched:
+    /// the other releases that were on the server by then count as dealt with,
+    /// so updating the app never sets off a wave of downloads. Only releases
+    /// that arrive later can replace a copy. They are stored without a TMDB id,
+    /// which tells them apart from the ones that were really downloaded.
+    fn settle_releases_before_upgrades(conn: &Connection) -> SqlResult<()> {
+        let migration_id = "watchlist_upgrades_baseline_v1";
+        if Self::migration_applied(conn, migration_id).unwrap_or(false) {
+            return Ok(());
+        }
+        type Key = (i64, Option<i64>, Option<i64>);
+        let ftp_root: String = conn
+            .query_row("SELECT value FROM app_config WHERE key = 'ftp_root'", [], |r| r.get(0))
+            .optional()?
+            .unwrap_or_else(|| DEFAULT_FTP_ROOT.to_string());
+        let media: Vec<(Key, String, String, String)> = conn
+            .prepare(
+                "SELECT tmdb_id, season, episode, ftp_path, ftp_relative_path, filename
+                 FROM media_items WHERE tmdb_id IS NOT NULL",
+            )?
+            .query_map([], |r| {
+                let path: String = r.get(3)?;
+                let rel = r.get::<_, Option<String>>(4)?
+                    .unwrap_or_else(|| Self::compute_relative_path(&path, &ftp_root));
+                Ok(((r.get(0)?, r.get(1)?, r.get(2)?), path, rel, r.get(5)?))
+            })?
+            .collect::<SqlResult<_>>()?;
+        let grabs: Vec<(String, String, Option<i64>, Option<String>)> = conn
+            .prepare("SELECT ftp_relative_path, ftp_path, tmdb_id, filename FROM watchlist_grabbed")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<SqlResult<_>>()?;
+        let grabbed_paths: std::collections::HashSet<&str> = grabs.iter().map(|g| g.0.as_str()).collect();
+        let mut settled: std::collections::HashSet<Key> = media.iter()
+            .filter(|m| grabbed_paths.contains(m.2.as_str()))
+            .map(|m| m.0)
+            .collect();
+        for (_, path, tmdb_id, filename) in &grabs {
+            let Some(id) = *tmdb_id else { continue };
+            let name = filename.as_deref().unwrap_or_else(|| path.rsplit('/').next().unwrap_or(""));
+            let p = crate::parser::parse_media_path(path, name);
+            let season = p.season.map(i64::from);
+            match p.episode {
+                None => { settled.insert((id, season, None)); }
+                Some(first) => for e in first..=p.episode_end.unwrap_or(first) {
+                    settled.insert((id, season, Some(i64::from(e))));
+                },
+            }
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        for (_, path, rel, filename) in media.iter().filter(|m| settled.contains(&m.0)) {
+            conn.execute(
+                "INSERT OR IGNORE INTO watchlist_grabbed (ftp_relative_path, ftp_path, tmdb_id, filename, grabbed_at)
+                 VALUES (?1, ?2, NULL, ?3, ?4)",
+                params![rel, path, filename, now],
+            )?;
+        }
+        Self::mark_migration_applied(conn, migration_id).ok();
         Ok(())
     }
 
@@ -4236,35 +4319,32 @@ impl Db {
         Ok(found.is_some())
     }
 
-    /// True when an episode of show `tmdb_id` with this season and episode
-    /// was auto-grabbed under any path. Grab history is keyed on the path, and
+    /// Releases of one film (`season` and `episode` empty) or episode that
+    /// were auto-grabbed under any path. Grab history is keyed on the path, and
     /// a season folder renamed on the server (to its standard name) gives its
     /// episodes new paths: without this they would be downloaded again.
-    pub fn is_watchlist_episode_grabbed(
+    pub fn watchlist_grabs_of(
         &self,
         tmdb_id: i64,
-        season: i64,
-        episode: i64,
-    ) -> Result<bool, String> {
-        let conn = self.conn.lock().unwrap();
+        season: Option<i64>,
+        episode: Option<i64>,
+    ) -> Result<Vec<WatchlistGrab>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
-            .prepare("SELECT ftp_path, filename FROM watchlist_grabbed WHERE tmdb_id = ?1")
+            .prepare("SELECT ftp_path, filename FROM watchlist_grabbed WHERE tmdb_id = ?1 ORDER BY grabbed_at")
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map(params![tmdb_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)))
             .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
         for row in rows {
-            let (path, filename) = row.map_err(|e| e.to_string())?;
-            let name = filename.unwrap_or_else(|| path.rsplit('/').next().unwrap_or("").to_string());
-            let p = crate::parser::parse_media_path(&path, &name);
-            let last = p.episode_end.or(p.episode);
-            if p.season.map(i64::from) == Some(season)
-                && p.episode.zip(last).is_some_and(|(a, b)| (i64::from(a)..=i64::from(b)).contains(&episode))
-            {
-                return Ok(true);
+            let (ftp_path, filename) = row.map_err(|e| e.to_string())?;
+            let filename = filename.unwrap_or_else(|| ftp_path.rsplit('/').next().unwrap_or("").to_string());
+            if is_release_of(&crate::parser::parse_media_path(&ftp_path, &filename), season, episode) {
+                out.push(WatchlistGrab { ftp_path, filename });
             }
         }
-        Ok(false)
+        Ok(out)
     }
 
     /// A folder on the server was renamed from `old_dir` to `new_dir` (both
@@ -5441,9 +5521,43 @@ mod tests {
             "Show (2023) S03E02 WEB DL 1080p.mkv",
         )
         .expect("grab");
-        assert!(db.is_watchlist_episode_grabbed(7, 3, 2).expect("q"));
-        assert!(!db.is_watchlist_episode_grabbed(7, 3, 3).expect("q"));
-        assert!(!db.is_watchlist_episode_grabbed(8, 3, 2).expect("q"));
+        assert_eq!(db.watchlist_grabs_of(7, Some(3), Some(2)).expect("q").len(), 1);
+        assert_eq!(db.watchlist_grabs_of(7, Some(3), Some(3)).expect("q").len(), 0);
+        assert_eq!(db.watchlist_grabs_of(8, Some(3), Some(2)).expect("q").len(), 0);
+    }
+
+    #[test]
+    fn updating_the_app_settles_the_releases_already_on_the_server() {
+        let db = in_memory_db();
+        let conn = db.conn.lock().unwrap();
+        for (path, tmdb, ep) in [
+            ("TV/Show S01E01 1080p.mkv", 7, 1), ("TV/Show S01E01 2160p.mkv", 7, 1),
+            ("TV/Show S01E02 2160p.mkv", 7, 2), ("TV/Other S01E01 2160p.mkv", 8, 1),
+        ] {
+            conn.execute(
+                "INSERT INTO media_items (ftp_path, ftp_relative_path, filename, tmdb_id, tmdb_type, media_type, season, episode)
+                 VALUES ('/' || ?1, ?1, substr(?1, 4), ?2, 'tv', 'tv', 1, ?3)",
+                params![path, tmdb, ep],
+            ).expect("insert");
+        }
+        conn.execute(
+            "INSERT INTO watchlist_grabbed (ftp_relative_path, ftp_path, tmdb_id, filename, grabbed_at)
+             VALUES ('TV/Show S01E01 1080p.mkv', '/TV/Show S01E01 1080p.mkv', 7, 'Show S01E01 1080p.mkv', 'x')", [],
+        ).expect("grab");
+        conn.execute("DELETE FROM schema_migrations WHERE id = 'watchlist_upgrades_baseline_v1'", []).expect("old install");
+        Db::settle_releases_before_upgrades(&conn).expect("settle");
+        // Runs once: what arrives afterwards is an improvement.
+        conn.execute(
+            "INSERT INTO media_items (ftp_path, ftp_relative_path, filename, tmdb_id, tmdb_type, media_type, season, episode)
+             VALUES ('/TV/Show S01E01 2160p REMUX.mkv', 'TV/Show S01E01 2160p REMUX.mkv', 'Show S01E01 2160p REMUX.mkv', 7, 'tv', 'tv', 1, 1)", [],
+        ).expect("insert");
+        Db::settle_releases_before_upgrades(&conn).expect("again");
+        drop(conn);
+        assert!(db.is_watchlist_grabbed("TV/Show S01E01 2160p.mkv").expect("q"));
+        assert!(!db.is_watchlist_grabbed("TV/Show S01E02 2160p.mkv").expect("q"), "never fetched: still pending");
+        assert!(!db.is_watchlist_grabbed("TV/Other S01E01 2160p.mkv").expect("q"));
+        assert!(!db.is_watchlist_grabbed("TV/Show S01E01 2160p REMUX.mkv").expect("q"));
+        assert_eq!(db.watchlist_grabs_of(7, Some(1), Some(1)).expect("q").len(), 1, "settled is not downloaded");
     }
 
     #[test]

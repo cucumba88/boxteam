@@ -44,6 +44,10 @@ pub struct DownloadItem {
     /// connection was cut and the download is trying to go on by itself.
     #[serde(default)]
     pub attempt: u32,
+    /// Older copies of the same film or episode that this download improves
+    /// on. They are deleted once this one is complete on disk, never before.
+    #[serde(default)]
+    pub replaces: Vec<String>,
 }
 
 /// Waits before each automatic retry of a cut download. The count starts
@@ -143,6 +147,7 @@ impl DownloadQueue {
             requested_by: None,
             replace_existing: false,
             attempt: 0,
+            replaces: Vec::new(),
         });
         (id, self.semaphore.clone(), cancel_flag)
     }
@@ -162,6 +167,33 @@ impl DownloadQueue {
                 std::fs::remove_file(partial_path(&item.local_path)).ok();
             }
         }
+    }
+
+    pub fn set_replaces(&mut self, id: u64, paths: Vec<String>) {
+        if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+            item.replaces = paths;
+        }
+    }
+
+    /// The copies a finished download makes redundant, taken off the list
+    /// together with their entries. Empty unless the new file is really
+    /// there, complete.
+    pub fn take_replaced(&mut self, id: u64) -> Vec<String> {
+        let Some(item) = self.items.iter_mut().find(|i| i.id == id) else { return Vec::new() };
+        if item.status != DownloadStatus::Done || finished_file_problem(item).is_some() {
+            return Vec::new();
+        }
+        let new_path = item.local_path.clone();
+        let mut old = std::mem::take(&mut item.replaces);
+        old.retain(|p| *p != new_path);
+        // Asked for by hand in the meantime, or on its way again: it is wanted.
+        old.retain(|p| !self.items.iter().any(|i| {
+            i.local_path == *p
+                && (i.requested_by.is_some()
+                    || matches!(i.status, DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Paused))
+        }));
+        self.items.retain(|i| i.id == id || !old.contains(&i.local_path));
+        old
     }
 
     pub fn file_lock(&mut self, local_path: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -445,6 +477,27 @@ mod tests {
         assert_eq!(q.next_id, 4);
         assert!(q.cancel_flags.contains_key(&1) && q.cancel_flags.contains_key(&3));
         assert!(!q.cancel_flags.contains_key(&2));
+    }
+
+    #[test]
+    fn a_finished_improvement_only_takes_copies_nobody_asked_for() {
+        let dir = std::env::temp_dir().join(format!("boxteam-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let new = dir.join("new.mkv").to_string_lossy().to_string();
+        let mut q = queue_with(&["old", "by-hand"]);
+        let (old, by_hand) = (q.items[0].local_path.clone(), q.items[1].local_path.clone());
+        q.mark_done(1);
+        q.mark_done(2);
+        q.set_requested_by(2, 0);
+        let (id, _, _) = q.add(1, "new".into(), "new.mkv".into(), new.clone(), None);
+        q.set_replaces(id, vec![old.clone(), by_hand, new.clone()]);
+        assert!(q.take_replaced(id).is_empty(), "not finished yet");
+        q.mark_done(id);
+        assert!(q.take_replaced(id).is_empty(), "finished, but the file isn't there");
+        std::fs::write(&new, b"x").expect("file");
+        assert_eq!(q.take_replaced(id), vec![old]);
+        assert_eq!(q.items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![2, id]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

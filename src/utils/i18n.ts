@@ -1629,6 +1629,10 @@ const messages = {
     es: "Auto-descarga al indexar",
     en: "Auto-download on indexing",
   },
+  "watchlist.autoDownloadHint": {
+    es: "Baja una sola versión de cada episodio o película: la mejor que cumpla el perfil. Si más adelante llega una mejor, sustituye a la anterior. Lo que descargues tú a mano no se toca.",
+    en: "Downloads a single version of each episode or movie: the best one that fits the profile. If a better one arrives later, it replaces the previous one. Anything you download by hand is left alone.",
+  },
   "watchlist.qualityProfile": {
     es: "Perfil de calidad",
     en: "Quality profile",

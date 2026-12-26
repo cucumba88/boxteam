@@ -712,6 +712,9 @@ export default function WatchlistDetailPanel({
                 </span>
                 <Toggle label={t(language, "watchlist.autoDownload")} checked={autoDownload} onChange={setAutoDownload} />
               </div>
+              <p style={{ margin: "-4px 0 0", fontSize: 12, lineHeight: 1.5, color: "var(--color-text-muted)" }}>
+                {t(language, "watchlist.autoDownloadHint")}
+              </p>
 
               <div
                 style={{
