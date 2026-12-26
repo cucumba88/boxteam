@@ -1003,20 +1003,43 @@ pub fn is_generic_category_title(title: &str) -> bool {
             .all(|t| CATEGORY_WORDS.contains(t) || CATEGORY_QUALIFIERS.contains(t))
 }
 
-/// True for a server folder of classic films ("Cine Clásico", "Películas
-/// clásicas 1080p", "Classic Movies"). Classic series, documentaries or music
-/// are something else. Mirrors `inferFolderType` in the frontend.
-pub fn is_classic_film_folder(name: &str) -> bool {
+/// Type of a server folder of classics, from its name: `"classic"` for films
+/// ("Películas clásicas", "Cine Clásico 1080p"), `"classic_tv"` for series
+/// ("Series clásicas"). A folder with both is `"classic"`: its episodes are
+/// told apart by their names. Small typos are fine ("Peliclas Clasicas").
+/// Classic documentaries or music are something else. Mirrors
+/// `classicFolderType` in the frontend; both are tested with
+/// `folderNames.fixture.json`.
+pub fn classic_folder_type(name: &str) -> Option<&'static str> {
     // Servers that list in Latin-1 turn the "á" into U+FFFD.
     let folded = fold_accents(&name.replace('\u{FFFD}', "a").to_lowercase());
-    let mut classic = false;
-    for word in folded.split(|c: char| !c.is_alphanumeric()) {
-        if ["serie", "tv", "show", "docu", "musi"].iter().any(|other| word.starts_with(other)) {
-            return false;
-        }
-        classic |= word.starts_with("clasic") || word.starts_with("classic");
+    let words: Vec<&str> = folded.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let any = |test: &dyn Fn(&str) -> bool| words.iter().any(|w| test(w));
+    let like = |w: &str, targets: &[&str]| targets.iter().any(|t| one_typo_apart(w, t));
+
+    if !any(&|w| w.contains("clasic") || w.contains("classic") || like(w, &["clasica", "clasico", "clasicas", "clasicos"])) {
+        return None;
     }
-    classic
+    if any(&|w| w.starts_with("docu") || w.starts_with("musi") || like(w, &["documental", "documentales"])) {
+        return None;
+    }
+    let series = any(&|w| w.contains("serie") || w.starts_with("tv") || w.starts_with("show") || like(w, &["serie", "series"]));
+    let films = any(&|w| w.starts_with("peli") || w.starts_with("movie") || w.starts_with("film") || w == "cine" || like(w, &["pelicula", "peliculas"]));
+    Some(if series && !films { "classic_tv" } else { "classic" })
+}
+
+/// Whether two words are equal or one typo apart: a letter missing, extra,
+/// changed, or two neighbours swapped.
+fn one_typo_apart(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    let Some(i) = (0..long.len()).find(|&i| short.get(i) != Some(&long[i])) else { return true };
+    if short.len() == long.len() {
+        short[i + 1..] == long[i + 1..]
+            || (i + 1 < long.len() && short[i] == long[i + 1] && short[i + 1] == long[i] && short[i + 2..] == long[i + 2..])
+    } else {
+        short.len() + 1 == long.len() && short[i..] == long[i + 1..]
+    }
 }
 
 /// Walk up from the file's parent folder and return the first folder name that
@@ -1951,12 +1974,13 @@ mod tests {
     }
 
     #[test]
-    fn classic_film_folder_names() {
-        for name in ["Cine Clásico", "cine clasico", "Cine Cl\u{FFFD}sico", "Peliculas_clasicas 1080p", "Clásicos", "Classic Movies"] {
-            assert!(is_classic_film_folder(name), "{name}");
-        }
-        for name in ["Peliculas", "Series clásicas", "Peliculas y Series clasicas", "Documentales clasicos", "Musica clasica", "Peliculas y Series mas antiguas"] {
-            assert!(!is_classic_film_folder(name), "{name}");
+    fn classic_folder_names() {
+        let cases: std::collections::HashMap<String, Vec<String>> =
+            serde_json::from_str(include_str!("../../src/utils/folderNames.fixture.json")).expect("fixture");
+        for (kind, names) in cases {
+            for name in names {
+                assert_eq!(classic_folder_type(&name).unwrap_or(""), kind, "{name}");
+            }
         }
     }
 

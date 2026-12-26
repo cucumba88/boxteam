@@ -38,6 +38,7 @@ const FOLDER_TYPES = [
   ["movie", "settings.movies"],
   ["classic", "settings.classics"],
   ["tv", "settings.tvShows"],
+  ["classic_tv", "settings.classicTv"],
   ["documentary", "settings.documentaries"],
   ["mixed", "settings.mixed"],
 ] as const;

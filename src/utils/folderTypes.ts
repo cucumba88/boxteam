@@ -1,6 +1,6 @@
 import { foldForSearch } from "./textSearch";
 
-export type FolderTypeValue = "movie" | "classic" | "tv" | "documentary" | "mixed";
+export type FolderTypeValue = "movie" | "classic" | "tv" | "classic_tv" | "documentary" | "mixed";
 
 export const DEFAULT_FOLDER_TYPES: Record<string, FolderTypeValue> = {
   "Documentales 4K 2160p - HD 1080p": "documentary",
@@ -64,25 +64,59 @@ export function parseFolderTypes(
   }
 }
 
+/** Whether two words are equal or one typo apart: a letter missing, extra,
+ *  changed, or two neighbours swapped. */
+function oneTypoApart(a: string, b: string): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  let i = 0;
+  while (i < long.length && short[i] === long[i]) i++;
+  if (i === long.length) return true;
+  if (short.length + 1 === long.length) return short.slice(i) === long.slice(i + 1);
+  if (short.length !== long.length) return false;
+  return (
+    short.slice(i + 1) === long.slice(i + 1) ||
+    (short[i] === long[i + 1] && short[i + 1] === long[i] && short.slice(i + 2) === long.slice(i + 2))
+  );
+}
+
+/** Words of a folder name. "\uFFFD" is the "á" of servers that list in Latin-1. */
+const wordsOf = (dir: string) =>
+  foldForSearch(dir).replace(/\uFFFD/g, "a").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const like = (word: string, ...targets: string[]) => targets.some((target) => oneTypoApart(word, target));
+
+/** Type of a folder of classics, from its name. Same rule as
+ *  `classic_folder_type` in parser.rs, which types the folder while indexing;
+ *  both are tested with folderNames.fixture.json. */
+export function classicFolderType(dir: string): "classic" | "classic_tv" | "" {
+  const words = wordsOf(dir);
+  if (!words.some((w) => /class?ic/.test(w) || like(w, "clasica", "clasico", "clasicas", "clasicos"))) return "";
+  if (words.some((w) => /^(docu|musi)/.test(w) || like(w, "documental", "documentales"))) return "";
+  const series = words.some((w) => /serie|^tv|^show/.test(w) || like(w, "serie", "series"));
+  const films = words.some((w) => /^(peli|movie|film)|^cine$/.test(w) || like(w, "pelicula", "peliculas"));
+  return series && !films ? "classic_tv" : "classic";
+}
+
 export function inferFolderType(dir: string): FolderTypeValue | "" {
+  const classic = classicFolderType(dir);
+  if (classic) return classic;
+
   const normalized = foldForSearch(dir);
+  const words = wordsOf(dir);
 
   const isDocumentary =
-    /(documental|documentary|documentaries|docs?)(\b|$)/.test(normalized);
-  const isTv = /(series|tv|shows?)(\b|$)/.test(normalized);
-  const isMovie = /(peliculas|pelicula|movies?|films?)(\b|$)/.test(normalized);
-  // Same rule as `is_classic_film_folder` in parser.rs, which types the folder
-  // while indexing. "\uFFFD" is the "á" of servers that list in Latin-1.
-  const isClassic =
-    /(^|[^a-z0-9])cl[a\uFFFD]ss?ic/.test(normalized) &&
-    !/(^|[^a-z0-9])(serie|tv|show|docu|musi)/.test(normalized);
+    /(documental|documentary|documentaries|docs?)(\b|$)/.test(normalized) ||
+    words.some((w) => like(w, "documental", "documentales"));
+  const isTv =
+    /(series|tv|shows?)(\b|$)/.test(normalized) || words.some((w) => like(w, "series"));
+  const isMovie =
+    /(peliculas|pelicula|movies?|films?)(\b|$)/.test(normalized) ||
+    words.some((w) => like(w, "pelicula", "peliculas"));
   const isMixed =
     /(peticiones|peticion|request|requests|mixto|mixed|varios|older|antiguas|antiguos)/.test(
       normalized,
     ) ||
     (isMovie && isTv);
 
-  if (isClassic) return "classic";
   if (isMixed) return "mixed";
   if (isDocumentary) return "documentary";
   if (isTv) return "tv";

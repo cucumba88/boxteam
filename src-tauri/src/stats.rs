@@ -129,8 +129,8 @@ fn keep(c: &Connection, item: &DownloadItem, now: i64) -> Result<(), String> {
             item.requested_by,
             key,
             title,
-            // Statistics know films and series: a classic is a film.
-            media_type.map(|t| if t == "classic" { "movie".into() } else { t }).or(tmdb_type).unwrap_or_default(),
+            // Statistics know films and series: classics count as those.
+            media_type.map(|t| crate::commands::plain_media_type(&t).to_string()).or(tmdb_type).unwrap_or_default(),
             genres.unwrap_or_else(|| "[]".into()),
             bytes,
             now,

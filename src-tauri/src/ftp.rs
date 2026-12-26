@@ -1342,7 +1342,8 @@ pub struct FtpPermissions {
 
 /// Probe the account's permissions in `root`: LIST, then MKD a temporary
 /// `.boxteam-permcheck-<n>` folder, STOR a 16-byte file in it, RETR it back,
-/// DELE it and RMD the folder. Everything it creates is removed (best effort).
+/// DELE it and RMD the folder. Everything it creates is removed (best effort),
+/// and so is what an interrupted earlier check left behind.
 /// Never fails: problems are reported in the returned struct.
 pub async fn probe_permissions(ep: &FtpEndpoint, root: &str) -> FtpPermissions {
     let mut p = FtpPermissions {
@@ -1366,15 +1367,22 @@ pub async fn probe_permissions(ep: &FtpEndpoint, root: &str) -> FtpPermissions {
         p.error = Some("El servidor rechazó el modo binario (TYPE I)".into());
     }
 
-    p.can_list = ftp.cwd(root).await.is_ok() && ftp.list(None).await.is_ok();
+    let listing = match ftp.cwd(root).await {
+        Ok(()) => ftp.list(None).await.ok(),
+        Err(_) => None,
+    };
+    p.can_list = listing.is_some();
 
     let nonce = Utc::now().timestamp_millis();
-    let dir = format!("{}/.boxteam-permcheck-{nonce}", root.trim_end_matches('/'));
+    for old in stale_permchecks(listing.as_deref().unwrap_or_default(), nonce) {
+        remove_permcheck(&mut ftp, root, old).await;
+    }
+    let dir = format!("{}/{PERMCHECK_PREFIX}{nonce}", root.trim_end_matches('/'));
     p.can_create_dirs = ftp.mkdir(&dir).await.is_ok();
     // If MKD is refused, still try STOR straight into the root: some servers
     // allow uploading files but not creating folders.
     let target_dir = if p.can_create_dirs { dir.clone() } else { root.to_string() };
-    let file = format!("{}/.boxteam-permcheck-{nonce}.tmp", target_dir.trim_end_matches('/'));
+    let file = format!("{}/{PERMCHECK_PREFIX}{nonce}.tmp", target_dir.trim_end_matches('/'));
     const PAYLOAD: &[u8] = b"boxteam permcheck";
 
     if let Ok(mut up) = ftp.put_with_stream(&file).await {
@@ -1391,8 +1399,13 @@ pub async fn probe_permissions(ep: &FtpEndpoint, root: &str) -> FtpPermissions {
         }
         p.can_delete = Some(ftp.rm(&file).await.is_ok());
     }
-    if p.can_create_dirs {
-        ftp.rmdir(&dir).await.ok();
+    if p.can_create_dirs && !remove_permcheck(&mut ftp, root, nonce).await {
+        // A transfer cut halfway can leave this connection unusable, or a
+        // piece of the test file inside the folder: clean up on a new one.
+        if let Ok(mut fresh) = connect(ep).await {
+            remove_permcheck(&mut fresh, root, nonce).await;
+            fresh.quit().await.ok();
+        }
     }
     if p.can_download.is_none() && p.can_list {
         // Read-only account: try reading one byte of an existing file, then
@@ -1401,6 +1414,29 @@ pub async fn probe_permissions(ep: &FtpEndpoint, root: &str) -> FtpPermissions {
     }
     ftp.quit().await.ok();
     p
+}
+
+const PERMCHECK_PREFIX: &str = ".boxteam-permcheck-";
+
+/// Removes the folder of the permission check `nonce` and its test file, and
+/// nothing else: RMD refuses a folder that holds anything more.
+async fn remove_permcheck(ftp: &mut FtpConn, root: &str, nonce: i64) -> bool {
+    let dir = format!("{}/{PERMCHECK_PREFIX}{nonce}", root.trim_end_matches('/'));
+    if ftp.rmdir(&dir).await.is_ok() {
+        return true;
+    }
+    ftp.rm(&format!("{dir}/{PERMCHECK_PREFIX}{nonce}.tmp")).await.ok();
+    ftp.rmdir(&dir).await.is_ok()
+}
+
+/// Checks left behind in a root listing. One less than an hour old may still
+/// be running on someone else's computer.
+fn stale_permchecks(listing: &[String], now_ms: i64) -> Vec<i64> {
+    listing
+        .iter()
+        .filter_map(|line| line.trim_end().rsplit_once(PERMCHECK_PREFIX)?.1.parse::<i64>().ok())
+        .filter(|made| now_ms - made > 3_600_000)
+        .collect()
 }
 
 /// RETR the first byte of an existing file found by walking down the first
@@ -1444,6 +1480,45 @@ pub async fn check_write_permission(ep: &FtpEndpoint, root: &str) -> Result<bool
     match (p.connected, p.error) {
         (false, Some(e)) => Err(e),
         _ => Ok(p.can_upload),
+    }
+}
+
+#[cfg(test)]
+mod permcheck_tests {
+    use super::*;
+    use crate::test_ftp::{Behaviour, FakeFtp};
+
+    #[tokio::test]
+    async fn leaves_nothing_behind() {
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        let p = probe_permissions(&ftp.endpoint, "/").await;
+        assert!(p.can_create_dirs && p.can_upload && p.can_delete == Some(true));
+        assert!(ftp.dirs().is_empty(), "{:?}", ftp.dirs());
+    }
+
+    #[tokio::test]
+    async fn a_test_upload_cut_halfway_is_cleaned_up_too() {
+        let ftp = FakeFtp::start(Behaviour { cut_after: Some(5), cuts_left: 1, ..Behaviour::default() }).await;
+        let p = probe_permissions(&ftp.endpoint, "/").await;
+        assert!(!p.can_upload);
+        assert!(ftp.dirs().is_empty(), "{:?}", ftp.dirs());
+        assert!(ftp.with_state(|s| s.files.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn removes_old_leftovers_but_not_a_recent_check_or_other_files() {
+        let ftp = FakeFtp::start(Behaviour::default()).await;
+        let now = Utc::now().timestamp_millis();
+        let recent = format!("/{PERMCHECK_PREFIX}{now}");
+        ftp.mkdir("/Series Clasicas");
+        ftp.mkdir(&recent);
+        ftp.mkdir("/.boxteam-permcheck-1000");
+        ftp.put("/.boxteam-permcheck-1000/.boxteam-permcheck-1000.tmp", vec![1]);
+        ftp.mkdir("/.boxteam-permcheck-2000");
+        ftp.put("/.boxteam-permcheck-2000/movie.mkv", vec![1]);
+        probe_permissions(&ftp.endpoint, "/").await;
+        assert_eq!(ftp.dirs(), [recent, "/.boxteam-permcheck-2000".to_string(), "/Series Clasicas".into()]);
+        assert!(ftp.file("/.boxteam-permcheck-2000/movie.mkv").is_some());
     }
 }
 

@@ -123,6 +123,8 @@ interface Config {
   movie_destination: string;
   /** Empty = classics are saved with the films. */
   classic_destination: string;
+  /** Empty = classic series are saved with the series. */
+  classic_tv_destination: string;
   tv_destination: string;
   documentary_destination: string;
   alphabetical_subfolders: boolean;
@@ -149,7 +151,7 @@ interface GenreDestRule {
   label: string;
   genre_ids: number[];
   destination: string;
-  media_types: Array<"movie" | "classic" | "tv" | "documentary" | "all">;
+  media_types: Array<"movie" | "classic" | "tv" | "classic_tv" | "documentary" | "all">;
 }
 
 interface WebGuiConfig {
@@ -1615,7 +1617,7 @@ export default function Settings({
   };
 
   const browseDestination = async (
-    field: DestField | "classic_destination",
+    field: DestField | "classic_destination" | "classic_tv_destination",
   ) => {
     if (!isTauri()) return;
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -2447,6 +2449,11 @@ export default function Settings({
                         placeholder: "e.g. /mnt/media/TV Shows",
                       },
                       {
+                        labelKey: "settings.classicTv" as const,
+                        field: "classic_tv_destination" as const,
+                        placeholder: t(language, "settings.classicTvPlaceholder"),
+                      },
+                      {
                         labelKey: "settings.documentaries" as const,
                         field: "documentary_destination" as const,
                         placeholder: "e.g. /mnt/media/Documentaries",
@@ -2678,6 +2685,9 @@ export default function Settings({
                                   </option>
                                   <option value="tv">
                                     {t(language, "settings.tvShows")}
+                                  </option>
+                                  <option value="classic_tv">
+                                    {t(language, "settings.classicTv")}
                                   </option>
                                   <option value="documentary">
                                     {t(language, "settings.documentaries")}
