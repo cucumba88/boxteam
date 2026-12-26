@@ -77,7 +77,16 @@ let settings = {
   default_language: "es", folder_types: "{}", max_concurrent_downloads: 2, alphabetical_subfolders: true, genre_destinations: "[]",
   download_folder: "/descargas", movie_destination: "", classic_destination: "", tv_destination: "", documentary_destination: "",
 };
+const account = {
+  id: 1, name: "Principal", color: "violet", allow_uploads: true, is_default: true, host: "ftp.example.invalid", port: 21,
+  user: "u", pass: "", root: "/media", tls: false, tls_accept_invalid_certs: false, count_peticiones: true, notify_telegram: true,
+  peticiones_url: "", telegram_bot_token: "", telegram_chat_id: "", last_indexed_at: null, last_error: null,
+  folder_types: JSON.stringify({ "Peliculas BDrip 1080p X265": "movie", "Peliculas y Series mas antiguas": "mixed", "Series HD 1080p": "tv" }),
+};
 const STATIC = {
+  "/api/ftp/accounts": [account],
+  "/api/ftp/accounts/names": [account],
+  "/api/ftp/root-dirs": ["Cine clasico", "Peliculas BDrip 1080p X265", "Peliculas y Series mas antiguas", "Series HD 1080p"],
   "/api/server-info": { bootstrap_required: false, has_config: true },
   "/api/notices": { unread: 0, notices: [], off: [] },
   "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
@@ -167,6 +176,24 @@ try {
     assert.equal(await input.inputValue(), "");
   });
   await shot(page, "03-ajustes");
+
+  await check("the FTP account offers it as a folder type and recognises the folder", async () => {
+    await page.goto(`http://localhost:${port}/ajustes`);
+    await page.getByRole("button", { name: /^Conexión/ }).first().click();
+    await page.getByRole("button", { name: "Editar Principal" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /^Carpetas/ }).click();
+    await dialog.getByRole("button", { name: "Probar conexión y ver carpetas" }).click();
+    const type = (dir) => dialog.locator("label", { hasText: dir }).locator("select");
+    await type("Cine clasico").waitFor();
+    assert.equal(await type("Cine clasico").inputValue(), "classic");
+    assert.equal(await type("mas antiguas").inputValue(), "mixed");
+    await type("mas antiguas").selectOption({ label: "Cine clásico" });
+    assert.equal(await type("mas antiguas").inputValue(), "classic");
+    await type("mas antiguas").selectOption("mixed");
+    await type("Series HD 1080p").scrollIntoViewIfNeeded();
+  });
+  await shot(page, "06-cuenta-ftp");
 
   const phone = await open({ width: 390, height: 844 });
   await phone.goto(`http://localhost:${port}/cine-clasico`);
