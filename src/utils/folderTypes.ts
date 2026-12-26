@@ -1,6 +1,6 @@
 import { foldForSearch } from "./textSearch";
 
-export type FolderTypeValue = "movie" | "tv" | "documentary" | "mixed";
+export type FolderTypeValue = "movie" | "classic" | "tv" | "documentary" | "mixed";
 
 export const DEFAULT_FOLDER_TYPES: Record<string, FolderTypeValue> = {
   "Documentales 4K 2160p - HD 1080p": "documentary",
@@ -71,12 +71,18 @@ export function inferFolderType(dir: string): FolderTypeValue | "" {
     /(documental|documentary|documentaries|docs?)(\b|$)/.test(normalized);
   const isTv = /(series|tv|shows?)(\b|$)/.test(normalized);
   const isMovie = /(peliculas|pelicula|movies?|films?)(\b|$)/.test(normalized);
+  // Same rule as `is_classic_film_folder` in parser.rs, which types the folder
+  // while indexing. "\uFFFD" is the "á" of servers that list in Latin-1.
+  const isClassic =
+    /(^|[^a-z0-9])cl[a\uFFFD]ss?ic/.test(normalized) &&
+    !/(^|[^a-z0-9])(serie|tv|show|docu|musi)/.test(normalized);
   const isMixed =
     /(peticiones|peticion|request|requests|mixto|mixed|varios|older|antiguas|antiguos)/.test(
       normalized,
     ) ||
     (isMovie && isTv);
 
+  if (isClassic) return "classic";
   if (isMixed) return "mixed";
   if (isDocumentary) return "documentary";
   if (isTv) return "tv";

@@ -34,7 +34,7 @@ export interface LocalMediaInfo {
   subtitle_tracks: SubtitleTrack[];
 }
 
-export type MediaType = "movie" | "tv" | "documentary";
+export type MediaType = "movie" | "classic" | "tv" | "documentary";
 
 export interface UploadSuggestion {
   dest: string;
@@ -54,6 +54,8 @@ export interface UploadSuggestion {
   detected_hdr: string | null;
   /** Sanitised FTP base folder for movies from config */
   movie_dest: string;
+  /** FTP folder for classic films; empty if the server has none */
+  classic_dest: string;
   /** Sanitised FTP base folder for TV shows from config */
   tv_dest: string;
   /** tv_dest + resolved category subfolder (e.g. Temporadas en emision). Use this as the base for season folder uploads. */

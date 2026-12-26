@@ -606,8 +606,12 @@ fn detect_media_type(
 ) -> Option<String> {
     if folder_types.is_empty() { return None; }
     let rel = path.strip_prefix(root.trim_end_matches('/')).unwrap_or(path);
-    let first_seg = rel.trim_start_matches('/').split('/').next()?;
-    folder_types.get(first_seg).cloned()
+    let (first_seg, _) = rel.trim_start_matches('/').split_once('/')?;
+    folder_types.get(first_seg).cloned().or_else(|| {
+        // The saved mapping wins. A classic-film folder it doesn't mention yet
+        // (created on the server after setup) needs no visit to Settings.
+        crate::parser::is_classic_film_folder(first_seg).then(|| "classic".to_string())
+    })
 }
 
 fn looks_like_tv_content(path: &str, filename: &str, parsed: &crate::parser::ParsedMedia) -> bool {
@@ -2606,7 +2610,7 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
         let looks_episode = looks_like_tv_content(&file.path, &file.filename, &parsed);
         let media_type = match media_type.as_deref() {
             Some("mixed") => if looks_episode { Some("tv".to_string()) } else { Some("movie".to_string()) },
-            Some("movie") if looks_episode => Some("tv".to_string()),
+            Some("movie" | "classic") if looks_episode => Some("tv".to_string()),
             Some(t) => Some(t.to_string()),
             None => if looks_episode { Some("tv".to_string()) } else { None },
         };
@@ -2669,7 +2673,8 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
             "release_type": parsed.release_type,
             "release_group": parsed.release_group,
             "media_type": media_type_str,
-            "tmdb_type": media_type_str,
+            // Classics are films for TMDB.
+            "tmdb_type": if media_type_str == Some("classic") { Some("movie") } else { media_type_str },
         }));
 
         if progress_batch.len() >= PROGRESS_BATCH_SIZE {
@@ -2851,15 +2856,21 @@ pub fn compute_local_path(
     struct GenreDestRule {
         genre_ids: Vec<i64>,
         destination: String,
-        media_types: Vec<String>, // "movie", "tv", "documentary", "all"
+        media_types: Vec<String>, // "movie", "classic", "tv", "documentary", "all"
     }
     let rules: Vec<GenreDestRule> = serde_json::from_str(&config.genre_destinations)
         .unwrap_or_default();
 
     let effective_media_type = db_media_type.unwrap_or("");
+    // Classics without a folder of their own are saved like any other film,
+    // film genre rules included.
+    let is_classic = effective_media_type == "classic";
+    let classic_as_movie = is_classic && config.classic_destination.is_empty();
     let genre_base: Option<std::path::PathBuf> = rules.into_iter().find(|rule| {
         if rule.destination.is_empty() { return false; }
-        let type_match = rule.media_types.iter().any(|t| t == "all" || t == effective_media_type);
+        let type_match = rule.media_types.iter().any(|t| {
+            t == "all" || t == effective_media_type || (classic_as_movie && t == "movie")
+        });
         let genre_match = rule.genre_ids.iter().any(|id| item_genre_ids.contains(id));
         type_match && genre_match
     }).map(|rule| std::path::PathBuf::from(&rule.destination));
@@ -2907,7 +2918,9 @@ pub fn compute_local_path(
     } else {
         let title = &parsed.title;
         let folder_name = if let Some(y) = parsed.year { format!("{} ({})", title, y) } else { title.clone() };
-        let dest = if !config.movie_destination.is_empty() {
+        let dest = if is_classic && !classic_as_movie {
+            std::path::PathBuf::from(&config.classic_destination)
+        } else if !config.movie_destination.is_empty() {
             std::path::PathBuf::from(&config.movie_destination)
         } else {
             base.join("Movies")
@@ -2940,6 +2953,7 @@ fn media_dest_roots(config: &crate::db::AppConfig) -> Vec<std::path::PathBuf> {
     }
     for dest in [
         &config.movie_destination,
+        &config.classic_destination,
         &config.tv_destination,
         &config.documentary_destination,
     ] {
@@ -4490,7 +4504,7 @@ pub async fn get_ftp_permissions(
 #[derive(serde::Serialize)]
 pub struct UploadSuggestion {
     pub dest: String,
-    pub media_type: String, // "movie" | "tv" | "documentary"
+    pub media_type: String, // "movie" | "classic" | "tv" | "documentary"
     pub detected_title: Option<String>,
     pub detected_season: Option<u32>,
     pub detected_episode: Option<u32>,
@@ -4511,6 +4525,8 @@ pub struct UploadSuggestion {
     pub detected_hdr: Option<String>,
     /// Base FTP folder configured for movies (sanitised, empty if not set)
     pub movie_dest: String,
+    /// FTP folder for classic films (empty if the server has none)
+    pub classic_dest: String,
     /// Base FTP folder configured for TV shows (sanitised, empty if not set)
     pub tv_dest: String,
     /// TV base + resolved category subfolder (e.g. tv_dest/Temporadas en emision).
@@ -4763,6 +4779,14 @@ pub async fn suggest_upload_destination(
     };
 
     let movie_dest = pick_best_folder("movie");
+    let classic_dest = match pick_best_folder("classic") {
+        mapped if !mapped.is_empty() => mapped,
+        // Recognised by its name while indexing, not in the saved mapping yet.
+        _ => state
+            .classic_folder(account_id, &ftp_root)?
+            .map(|folder| format!("{ftp_root}/{folder}"))
+            .unwrap_or_default(),
+    };
     let tv_dest = pick_best_folder("tv");
 
     let _base_dest = match media_type {
@@ -4901,6 +4925,7 @@ pub async fn suggest_upload_destination(
         detected_languages: parsed.languages,
         detected_hdr: parsed.hdr,
         movie_dest,
+        classic_dest,
         tv_dest,
         tv_category_dest: resolved_tv_category,
         folder_options: {
@@ -6469,6 +6494,42 @@ mod indexing_tests {
         let folder_types = std::collections::HashMap::new();
         let mt = detect_media_type("/Compartida/Unknown/file.mkv", "/Compartida", &folder_types);
         assert_eq!(mt, None);
+    }
+
+    #[test]
+    fn classic_folder_needs_no_mapping_but_the_saved_one_wins() {
+        let mut folder_types = std::collections::HashMap::new();
+        folder_types.insert("Peliculas".to_string(), "movie".to_string());
+        let path = "/Compartida/Cine clásico/Casablanca (1942).mkv";
+        assert_eq!(detect_media_type(path, "/Compartida", &folder_types).as_deref(), Some("classic"));
+        folder_types.insert("Cine clásico".to_string(), "movie".to_string());
+        assert_eq!(detect_media_type(path, "/Compartida", &folder_types).as_deref(), Some("movie"));
+        // A loose file in the root is not a folder.
+        assert_eq!(detect_media_type("/Compartida/Clasicos.mkv", "/Compartida", &folder_types), None);
+    }
+
+    #[test]
+    fn classics_download_with_the_films_unless_they_have_their_own_folder() {
+        let config = |classic: &str| -> crate::db::AppConfig {
+            serde_json::from_value(serde_json::json!({
+                "ftp_host": "", "ftp_port": 21, "ftp_user": "", "ftp_pass": "", "ftp_root": "/",
+                "tmdb_api_key": "", "default_language": "es", "download_folder": "/d",
+                "folder_types": "{}", "max_concurrent_downloads": 2, "alphabetical_subfolders": false,
+                "classic_destination": classic,
+                "genre_destinations": r#"[{"genre_ids":[37],"destination":"/west","media_types":["movie"]}]"#
+            }))
+            .expect("config json")
+        };
+        let file = "Casablanca (1942).mkv";
+        let local = |classic: &str, genres: &str| {
+            compute_local_path(&config(classic), &format!("/Cine clasico/{file}"), file, Some("classic"), Some(genres))
+                .expect("local path")
+        };
+        let at = |root: &str| std::path::Path::new(root).join("Casablanca (1942)").join(file);
+        assert_eq!(local("", "[18]"), at("/d/Movies"));
+        assert_eq!(local("", "[37]"), at("/west"));
+        assert_eq!(local("/clasicos", "[18]"), at("/clasicos"));
+        assert_eq!(local("/clasicos", "[37]"), at("/clasicos"));
     }
 
     // ── normalize_title ────────────────────────────────────────────────────

@@ -23,7 +23,7 @@ Desde la **v0.21.0** la app se **actualiza sola** (instalador de Windows, macOS 
 
 ## Qué hace
 
-- **Indexa el FTP** al arrancar y cada 15 minutos, y detecta películas, series, documentales, resolución, HDR/Dolby Vision, códecs y tipo de release.
+- **Indexa el FTP** al arrancar y cada 15 minutos, y detecta películas, cine clásico, series, documentales, resolución, HDR/Dolby Vision, códecs y tipo de release.
 - **Metadatos** de TMDB en español o inglés, con notas opcionales de IMDb (OMDb) y TheTVDB, y plataformas de streaming. Las correcciones manuales se respetan.
 - **Búsqueda y filtros** por título, archivo, release group, resolución, códec, HDR, género y plataforma.
 - **Descargas** con cola persistente, reanudación, reintentos, hasta 5 a la vez y carpetas de destino ordenadas (A‑Z y reglas por género).
