@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Checks that a followed title explains the "one version, improved later"
-// rule, with a mocked API and made-up titles. The rule itself is tested in Rust (watchlist_quality.rs and
-// commands.rs).
+// Checks the "upgrade existing downloads" option of a quality profile: off by
+// default, saved from Settings, and explained in the followed title. Mocked
+// API and made-up titles. The rule itself is tested in Rust
+// (watchlist_quality.rs and commands.rs).
 //
 // Usage: npm run build && node scripts/e2e/watchlist-upgrade.mjs [--width 390] [--shots <dir>]
 // BOXTEAM_E2E_BROWSER=<path> runs it with another Chromium.
@@ -57,23 +58,59 @@ page.on("pageerror", (e) => errors.push(e.message));
 await page.routeWebSocket(/\/api\/ws/, () => {});
 await page.route(/\/api\//, (route) => {
   const path = new URL(route.request().url()).pathname;
+  if (path === "/api/quality-profiles/1" && route.request().method() === "PUT") {
+    Object.assign(profile, route.request().postDataJSON());
+    return route.fulfill({ body: '{"ok":true}', contentType: "application/json" });
+  }
   const body = path.endsWith("/coverage") ? coverage : path.endsWith("/seasons") ? seasons : STATIC[path] ?? [];
   return route.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
 });
 await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
 const suffix = mobile ? "-movil" : "";
 
-try {
-  await page.goto(`http://localhost:${server.address().port}/watchlist/501`);
+const base = `http://localhost:${server.address().port}`;
+const UPGRADES = "sustituye a la anterior";
+
+/** Opens the followed title and returns its auto-download explanation. */
+async function followedHint() {
+  await page.goto(`${base}/watchlist/501`);
   const hint = page.getByText("Baja una sola versión de cada episodio o película", { exact: false });
   await hint.waitFor();
-  await hint.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await page.getByText("Episodio 1").waitFor();
+  await page.getByRole("combobox").filter({ hasText: profile.name }).first().waitFor();
+  await hint.evaluate((el) => el.scrollIntoView({ block: "center" }));
   const box = await hint.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= width, "the hint fits the screen");
+  return hint;
+}
+
+try {
+  assert.ok(!(await (await followedHint()).innerText()).includes(UPGRADES), "off: no mention of upgrades");
+  console.log("ok   without the option, the title only promises one version");
+
+  await page.goto(`${base}/ajustes`);
+  await page.getByRole("button", { name: /^Biblioteca/ }).first().click();
+  await page.getByRole("button", { name: /^Perfiles de calidad/ }).last().click();
+  await page.getByRole("button", { name: "Editar", exact: true }).first().click();
+  const option = page.getByRole("switch", { name: "Mejorar lo ya descargado" });
+  assert.equal(await option.getAttribute("aria-checked"), "false", "off by default");
+  await option.click();
+  await option.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const right = await option.evaluate((el) => el.closest("section[data-settings-group]").getBoundingClientRect().right);
+  assert.ok(right <= width, "the profile editor fits the screen");
+  await page.waitForTimeout(300); // the switch slides
+  if (shots) await page.screenshot({ path: join(shots, `02-perfil${suffix}.png`) });
+  await page.getByRole("button", { name: "Guardar", exact: true }).last().click();
+  await option.waitFor({ state: "detached" });
+  assert.equal(profile.allow_upgrades, true, "saved with the profile");
+  console.log("ok   the option is off by default and saved with the profile");
+
+  const hint = await followedHint();
+  await page.getByText(UPGRADES, { exact: false }).waitFor();
+  assert.ok((await hint.innerText()).includes(UPGRADES));
   if (shots) await page.screenshot({ path: join(shots, `01-seguimiento${suffix}.png`) });
+  console.log("ok   with the option, the title explains the replacement");
   assert.deepEqual(errors, []);
-  console.log("ok   the followed title explains the rule");
 } finally {
   await browser.close();
   server.close();

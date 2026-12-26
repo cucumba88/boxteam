@@ -39,6 +39,7 @@ export interface ProfileFormState {
   preferred_release_types: string[];
   min_size_gb: string;
   max_size_gb: string;
+  allow_upgrades: boolean;
 }
 
 export const emptyForm = (): ProfileFormState => ({
@@ -51,6 +52,7 @@ export const emptyForm = (): ProfileFormState => ({
   preferred_release_types: [],
   min_size_gb: "",
   max_size_gb: "",
+  allow_upgrades: false,
 });
 
 export function profileToForm(p: QualityProfile): ProfileFormState {
@@ -64,6 +66,7 @@ export function profileToForm(p: QualityProfile): ProfileFormState {
     preferred_release_types: JSON.parse(p.preferred_release_types) as string[],
     min_size_gb: p.min_size_gb != null ? String(p.min_size_gb) : "",
     max_size_gb: p.max_size_gb != null ? String(p.max_size_gb) : "",
+    allow_upgrades: p.allow_upgrades === true,
   };
 }
 
@@ -78,6 +81,7 @@ export function formToParams(form: ProfileFormState) {
     preferred_release_types: JSON.stringify(form.preferred_release_types),
     min_size_gb: form.min_size_gb ? parseFloat(form.min_size_gb) : undefined,
     max_size_gb: form.max_size_gb ? parseFloat(form.max_size_gb) : undefined,
+    allow_upgrades: form.allow_upgrades,
   };
 }
 
@@ -248,9 +252,10 @@ export function ProfileEditor({
         selected={form.preferred_release_types}
         onChange={(v) => set("preferred_release_types", v)}
       />
-      <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
         <div
           style={{
+            flexBasis: isMobile ? "100%" : undefined,
             display: "flex",
             alignItems: "center",
             gap: 8,
@@ -306,6 +311,27 @@ export function ProfileEditor({
             placeholder="∞"
           />
         </div>
+      </div>
+      <div>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 13,
+            color: "var(--color-text)",
+          }}
+        >
+          <Toggle
+            label={t(language, "qualityProfile.allowUpgrades")}
+            checked={form.allow_upgrades}
+            onChange={(v) => set("allow_upgrades", v)}
+          />
+          {t(language, "qualityProfile.allowUpgrades")}
+        </div>
+        <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.5, color: "var(--color-text-muted)" }}>
+          {t(language, "qualityProfile.allowUpgradesHint")}
+        </p>
       </div>
     </div>
   );

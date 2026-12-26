@@ -4136,6 +4136,7 @@ pub async fn create_quality_profile(
     preferred_release_types: String,
     min_size_gb: Option<f64>,
     max_size_gb: Option<f64>,
+    allow_upgrades: bool,
 ) -> Result<crate::db::QualityProfile, String> {
     state.create_quality_profile(
         &name,
@@ -4147,6 +4148,7 @@ pub async fn create_quality_profile(
         &preferred_release_types,
         min_size_gb,
         max_size_gb,
+        allow_upgrades,
     )
 }
 
@@ -4163,6 +4165,7 @@ pub async fn update_quality_profile(
     preferred_release_types: String,
     min_size_gb: Option<f64>,
     max_size_gb: Option<f64>,
+    allow_upgrades: bool,
 ) -> Result<(), String> {
     state.update_quality_profile(
         id,
@@ -4175,6 +4178,7 @@ pub async fn update_quality_profile(
         &preferred_release_types,
         min_size_gb,
         max_size_gb,
+        allow_upgrades,
     )
 }
 
@@ -7785,10 +7789,11 @@ mod download_job_tests {
     const UHD: &str = "Show (2024) S01E01 2160p WEB-DL.mkv";
 
     impl Rig {
-        fn follow(&self) {
+        fn follow(&self, upgrades: bool) {
+            let profile = self.db.create_quality_profile("P", None, None, false, "[]", "[]", "[]", None, None, upgrades).expect("profile");
             self.db.set_config_for_tests("download_folder", &self.dir.to_string_lossy());
             self.db.add_watchlist_item(0, 7, "tv", "Show", None, None, None, None, None, None,
-                None, Some(1), "all", true, 99).expect("follow");
+                None, Some(1), "all", true, profile.id).expect("follow");
         }
         /// A version of the episode shows up on the server and is indexed.
         fn arrives(&self, name: &str, res: &str) {
@@ -7824,7 +7829,7 @@ mod download_job_tests {
     #[tokio::test]
     async fn following_downloads_one_version_when_both_are_there() {
         let r = rig("follow-both", Behaviour::default(), 2).await;
-        r.follow();
+        r.follow(true);
         r.arrives(HD, "1080P");
         r.arrives(UHD, "2160P");
         r.pass().await;
@@ -7835,7 +7840,7 @@ mod download_job_tests {
     #[tokio::test]
     async fn a_better_version_replaces_the_followed_copy_once_complete() {
         let r = rig("follow-better", Behaviour::default(), 2).await;
-        r.follow();
+        r.follow(true);
         r.arrives(HD, "1080P");
         r.pass().await;
         assert_eq!(r.on_disk(), [HD]);
@@ -7848,9 +7853,20 @@ mod download_job_tests {
     }
 
     #[tokio::test]
+    async fn without_the_profile_option_the_first_copy_stays() {
+        let r = rig("follow-off", Behaviour::default(), 2).await;
+        r.follow(false);
+        r.arrives(HD, "1080P");
+        r.pass().await;
+        r.arrives(UHD, "2160P");
+        r.pass().await;
+        assert_eq!(r.on_disk(), [HD]);
+    }
+
+    #[tokio::test]
     async fn a_better_version_that_fails_keeps_the_old_copy() {
         let r = rig("follow-fails", Behaviour::default(), 2).await;
-        r.follow();
+        r.follow(true);
         r.arrives(HD, "1080P");
         r.pass().await;
         r.arrives(UHD, "2160P");
@@ -7864,7 +7880,7 @@ mod download_job_tests {
     #[tokio::test]
     async fn a_version_downloaded_by_hand_is_enough() {
         let r = rig("follow-hand", Behaviour::default(), 2).await;
-        r.follow();
+        r.follow(true);
         r.arrives(HD, "1080P");
         r.arrives(UHD, "2160P");
         let config = r.db.load_config().unwrap();

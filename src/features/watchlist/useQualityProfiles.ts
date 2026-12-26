@@ -12,6 +12,7 @@ interface CreateProfileParams {
   preferred_release_types: string;
   min_size_gb?: number;
   max_size_gb?: number;
+  allow_upgrades: boolean;
 }
 
 interface UpdateProfileParams extends CreateProfileParams {
@@ -60,6 +61,7 @@ export function useQualityProfiles(): UseQualityProfilesResult {
         preferredReleaseTypes: params.preferred_release_types,
         minSizeGb: params.min_size_gb ?? null,
         maxSizeGb: params.max_size_gb ?? null,
+        allowUpgrades: params.allow_upgrades,
       });
       await refetch();
       return profile;
@@ -80,6 +82,7 @@ export function useQualityProfiles(): UseQualityProfilesResult {
         preferredReleaseTypes: params.preferred_release_types,
         minSizeGb: params.min_size_gb ?? null,
         maxSizeGb: params.max_size_gb ?? null,
+        allowUpgrades: params.allow_upgrades,
       });
       await refetch();
     },

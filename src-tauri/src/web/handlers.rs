@@ -1594,6 +1594,7 @@ pub async fn create_profile_handler(
         &body.preferred_release_types,
         body.min_size_gb,
         body.max_size_gb,
+        body.allow_upgrades,
     ).map_err(ApiError::from)?;
     Ok(Json(profile))
 }
@@ -1615,6 +1616,7 @@ pub async fn update_profile_handler(
         &body.preferred_release_types,
         body.min_size_gb,
         body.max_size_gb,
+        body.allow_upgrades,
     ).map_err(ApiError::from)?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }

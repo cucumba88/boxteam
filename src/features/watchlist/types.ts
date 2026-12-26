@@ -9,6 +9,8 @@ export interface QualityProfile {
   preferred_release_types: string; // JSON array
   min_size_gb?: number;
   max_size_gb?: number;
+  /** A better release replaces a copy already downloaded. */
+  allow_upgrades?: boolean;
   is_builtin: boolean;
   created_at: string;
 }

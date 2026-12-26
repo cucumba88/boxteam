@@ -444,6 +444,8 @@ pub struct QualityProfile {
     pub max_size_gb: Option<f64>,
     pub is_builtin: bool,
     pub created_at: String,
+    /// Whether a better release replaces a copy already downloaded.
+    pub allow_upgrades: bool,
 }
 
 // ── Watchlist ────────────────────────────────────────────────────────────────
@@ -1167,6 +1169,10 @@ impl Db {
         conn.execute_batch(
             "ALTER TABLE quality_profiles ADD COLUMN min_size_gb REAL;",
         ).ok();
+        // Improving copies already downloaded is opt-in, per profile.
+        conn.execute_batch(
+            "ALTER TABLE quality_profiles ADD COLUMN allow_upgrades INTEGER NOT NULL DEFAULT 0;",
+        ).ok();
 
         // Add profile_id to watchlist (references quality_profiles; default=1=Any)
         let profile_id_column_added = conn
@@ -1267,9 +1273,6 @@ impl Db {
         if let Err(e) = Self::backfill_watchlist_grabbed(conn) {
             eprintln!("[watchlist] grab-history backfill skipped: {e}");
         }
-        // Must not be skipped silently: without it the first pass would fetch
-        // a second copy of everything that has a better release today.
-        Self::settle_releases_before_upgrades(conn)?;
 
         Ok(())
     }
@@ -1319,66 +1322,6 @@ impl Db {
         }
 
         Self::mark_migration_applied(conn, migration_id)?;
-        Ok(())
-    }
-
-    /// Runs once, when auto-download starts improving what it already fetched:
-    /// the other releases that were on the server by then count as dealt with,
-    /// so updating the app never sets off a wave of downloads. Only releases
-    /// that arrive later can replace a copy. They are stored without a TMDB id,
-    /// which tells them apart from the ones that were really downloaded.
-    fn settle_releases_before_upgrades(conn: &Connection) -> SqlResult<()> {
-        let migration_id = "watchlist_upgrades_baseline_v1";
-        if Self::migration_applied(conn, migration_id).unwrap_or(false) {
-            return Ok(());
-        }
-        type Key = (i64, Option<i64>, Option<i64>);
-        let ftp_root: String = conn
-            .query_row("SELECT value FROM app_config WHERE key = 'ftp_root'", [], |r| r.get(0))
-            .optional()?
-            .unwrap_or_else(|| DEFAULT_FTP_ROOT.to_string());
-        let media: Vec<(Key, String, String, String)> = conn
-            .prepare(
-                "SELECT tmdb_id, season, episode, ftp_path, ftp_relative_path, filename
-                 FROM media_items WHERE tmdb_id IS NOT NULL",
-            )?
-            .query_map([], |r| {
-                let path: String = r.get(3)?;
-                let rel = r.get::<_, Option<String>>(4)?
-                    .unwrap_or_else(|| Self::compute_relative_path(&path, &ftp_root));
-                Ok(((r.get(0)?, r.get(1)?, r.get(2)?), path, rel, r.get(5)?))
-            })?
-            .collect::<SqlResult<_>>()?;
-        let grabs: Vec<(String, String, Option<i64>, Option<String>)> = conn
-            .prepare("SELECT ftp_relative_path, ftp_path, tmdb_id, filename FROM watchlist_grabbed")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<SqlResult<_>>()?;
-        let grabbed_paths: std::collections::HashSet<&str> = grabs.iter().map(|g| g.0.as_str()).collect();
-        let mut settled: std::collections::HashSet<Key> = media.iter()
-            .filter(|m| grabbed_paths.contains(m.2.as_str()))
-            .map(|m| m.0)
-            .collect();
-        for (_, path, tmdb_id, filename) in &grabs {
-            let Some(id) = *tmdb_id else { continue };
-            let name = filename.as_deref().unwrap_or_else(|| path.rsplit('/').next().unwrap_or(""));
-            let p = crate::parser::parse_media_path(path, name);
-            let season = p.season.map(i64::from);
-            match p.episode {
-                None => { settled.insert((id, season, None)); }
-                Some(first) => for e in first..=p.episode_end.unwrap_or(first) {
-                    settled.insert((id, season, Some(i64::from(e))));
-                },
-            }
-        }
-        let now = chrono::Utc::now().to_rfc3339();
-        for (_, path, rel, filename) in media.iter().filter(|m| settled.contains(&m.0)) {
-            conn.execute(
-                "INSERT OR IGNORE INTO watchlist_grabbed (ftp_relative_path, ftp_path, tmdb_id, filename, grabbed_at)
-                 VALUES (?1, ?2, NULL, ?3, ?4)",
-                params![rel, path, filename, now],
-            )?;
-        }
-        Self::mark_migration_applied(conn, migration_id).ok();
         Ok(())
     }
 
@@ -4406,7 +4349,7 @@ impl Db {
             .prepare(
                 "SELECT id, name, min_resolution, preferred_resolution, prefer_hdr,
                         preferred_codecs, preferred_audio_codecs, preferred_release_types,
-                        min_size_gb, max_size_gb, is_builtin, created_at
+                        min_size_gb, max_size_gb, is_builtin, created_at, allow_upgrades
                  FROM quality_profiles ORDER BY id",
             )
             .map_err(|e| e.to_string())?;
@@ -4425,6 +4368,7 @@ impl Db {
                     max_size_gb: row.get(9)?,
                     is_builtin: row.get::<_, i64>(10)? != 0,
                     created_at: row.get(11)?,
+                    allow_upgrades: row.get::<_, i64>(12)? != 0,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -4446,18 +4390,19 @@ impl Db {
         preferred_release_types: &str,
         min_size_gb: Option<f64>,
         max_size_gb: Option<f64>,
+        allow_upgrades: bool,
     ) -> Result<QualityProfile, String> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO quality_profiles
                 (name, min_resolution, preferred_resolution, prefer_hdr,
                  preferred_codecs, preferred_audio_codecs, preferred_release_types,
-                 min_size_gb, max_size_gb)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                 min_size_gb, max_size_gb, allow_upgrades)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![
                 name, min_resolution, preferred_resolution, prefer_hdr as i64,
                 preferred_codecs, preferred_audio_codecs, preferred_release_types,
-                min_size_gb, max_size_gb
+                min_size_gb, max_size_gb, allow_upgrades as i64
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -4465,7 +4410,7 @@ impl Db {
         conn.query_row(
             "SELECT id, name, min_resolution, preferred_resolution, prefer_hdr,
                     preferred_codecs, preferred_audio_codecs, preferred_release_types,
-                    min_size_gb, max_size_gb, is_builtin, created_at
+                    min_size_gb, max_size_gb, is_builtin, created_at, allow_upgrades
              FROM quality_profiles WHERE id=?1",
             params![id],
             |row| Ok(QualityProfile {
@@ -4481,6 +4426,7 @@ impl Db {
                 max_size_gb: row.get(9)?,
                 is_builtin: row.get::<_, i64>(10)? != 0,
                 created_at: row.get(11)?,
+                allow_upgrades: row.get::<_, i64>(12)? != 0,
             }),
         )
         .map_err(|e| e.to_string())
@@ -4498,16 +4444,17 @@ impl Db {
         preferred_release_types: &str,
         min_size_gb: Option<f64>,
         max_size_gb: Option<f64>,
+        allow_upgrades: bool,
     ) -> Result<(), String> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "UPDATE quality_profiles SET name=?2, min_resolution=?3, preferred_resolution=?4,
              prefer_hdr=?5, preferred_codecs=?6, preferred_audio_codecs=?7,
-             preferred_release_types=?8, min_size_gb=?9, max_size_gb=?10 WHERE id=?1",
+             preferred_release_types=?8, min_size_gb=?9, max_size_gb=?10, allow_upgrades=?11 WHERE id=?1",
             params![
                 id, name, min_resolution, preferred_resolution, prefer_hdr as i64,
                 preferred_codecs, preferred_audio_codecs, preferred_release_types,
-                min_size_gb, max_size_gb
+                min_size_gb, max_size_gb, allow_upgrades as i64
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -5527,37 +5474,16 @@ mod tests {
     }
 
     #[test]
-    fn updating_the_app_settles_the_releases_already_on_the_server() {
+    fn profiles_only_improve_copies_when_asked_to() {
         let db = in_memory_db();
-        let conn = db.conn.lock().unwrap();
-        for (path, tmdb, ep) in [
-            ("TV/Show S01E01 1080p.mkv", 7, 1), ("TV/Show S01E01 2160p.mkv", 7, 1),
-            ("TV/Show S01E02 2160p.mkv", 7, 2), ("TV/Other S01E01 2160p.mkv", 8, 1),
-        ] {
-            conn.execute(
-                "INSERT INTO media_items (ftp_path, ftp_relative_path, filename, tmdb_id, tmdb_type, media_type, season, episode)
-                 VALUES ('/' || ?1, ?1, substr(?1, 4), ?2, 'tv', 'tv', 1, ?3)",
-                params![path, tmdb, ep],
-            ).expect("insert");
-        }
-        conn.execute(
-            "INSERT INTO watchlist_grabbed (ftp_relative_path, ftp_path, tmdb_id, filename, grabbed_at)
-             VALUES ('TV/Show S01E01 1080p.mkv', '/TV/Show S01E01 1080p.mkv', 7, 'Show S01E01 1080p.mkv', 'x')", [],
-        ).expect("grab");
-        conn.execute("DELETE FROM schema_migrations WHERE id = 'watchlist_upgrades_baseline_v1'", []).expect("old install");
-        Db::settle_releases_before_upgrades(&conn).expect("settle");
-        // Runs once: what arrives afterwards is an improvement.
-        conn.execute(
-            "INSERT INTO media_items (ftp_path, ftp_relative_path, filename, tmdb_id, tmdb_type, media_type, season, episode)
-             VALUES ('/TV/Show S01E01 2160p REMUX.mkv', 'TV/Show S01E01 2160p REMUX.mkv', 'Show S01E01 2160p REMUX.mkv', 7, 'tv', 'tv', 1, 1)", [],
-        ).expect("insert");
-        Db::settle_releases_before_upgrades(&conn).expect("again");
-        drop(conn);
-        assert!(db.is_watchlist_grabbed("TV/Show S01E01 2160p.mkv").expect("q"));
-        assert!(!db.is_watchlist_grabbed("TV/Show S01E02 2160p.mkv").expect("q"), "never fetched: still pending");
-        assert!(!db.is_watchlist_grabbed("TV/Other S01E01 2160p.mkv").expect("q"));
-        assert!(!db.is_watchlist_grabbed("TV/Show S01E01 2160p REMUX.mkv").expect("q"));
-        assert_eq!(db.watchlist_grabs_of(7, Some(1), Some(1)).expect("q").len(), 1, "settled is not downloaded");
+        let p = db.create_quality_profile("A", None, None, false, "[]", "[]", "[]", None, None, false).expect("create");
+        assert!(!p.allow_upgrades);
+        db.update_quality_profile(p.id, "A", None, None, false, "[]", "[]", "[]", None, None, true).expect("update");
+        let saved = db.get_quality_profiles().expect("list");
+        assert!(saved.iter().find(|x| x.id == p.id).expect("saved").allow_upgrades);
+        // A profile from an older version starts with it off.
+        db.conn.lock().unwrap().execute("INSERT INTO quality_profiles (name) VALUES ('old')", []).expect("insert");
+        assert!(!db.get_quality_profiles().expect("list").iter().find(|x| x.name == "old").expect("old").allow_upgrades);
     }
 
     #[test]

@@ -216,6 +216,8 @@ pub struct CreateQualityProfileRequest {
     pub preferred_release_types: String,
     pub min_size_gb: Option<f64>,
     pub max_size_gb: Option<f64>,
+    #[serde(default)]
+    pub allow_upgrades: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -229,6 +231,8 @@ pub struct UpdateQualityProfileRequest {
     pub preferred_release_types: String,
     pub min_size_gb: Option<f64>,
     pub max_size_gb: Option<f64>,
+    #[serde(default)]
+    pub allow_upgrades: bool,
 }
 
 // ─── Telegram personal subscription DTOs ──────────────────────────────────────
