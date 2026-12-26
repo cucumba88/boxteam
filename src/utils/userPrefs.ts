@@ -24,6 +24,7 @@ export const DEFAULT_PREFS: UserPrefs = {
     movie: "added-desc",
     classic: "added-desc",
     tv: "added-desc",
+    classic_tv: "added-desc",
     documentary: "added-desc",
     watchlist: "added-desc",
   },
@@ -39,6 +40,7 @@ const VALID_TABS: TabId[] = [
   "movie",
   "classic",
   "tv",
+  "classic_tv",
   "documentary",
   "discover",
   "downloads",
@@ -87,6 +89,9 @@ export function readPrefs(): UserPrefs {
       tv: isSortKey(storedSort.tv)
         ? storedSort.tv
         : DEFAULT_PREFS.defaultSort.tv,
+      classic_tv: isSortKey(storedSort.classic_tv)
+        ? storedSort.classic_tv
+        : DEFAULT_PREFS.defaultSort.classic_tv,
       documentary: isSortKey(storedSort.documentary)
         ? storedSort.documentary
         : DEFAULT_PREFS.defaultSort.documentary,

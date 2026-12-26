@@ -4,6 +4,7 @@ import {
   Clapperboard,
   Film,
   Tv,
+  Tv2,
   Video,
   ChevronDown,
   ChevronUp,
@@ -14,6 +15,7 @@ import {
   Star,
   CheckCircle,
 } from "lucide-react";
+import { isTvType } from "../../utils/mediaKind";
 import Toggle from "../../components/Toggle";
 import FilenameBuilder from "./FilenameBuilder";
 import FtpDirPicker from "./FtpDirPicker";
@@ -345,12 +347,13 @@ interface AnalysisRowProps {
   onSeasonFinaleChange?: (path: string, seasonFinale: boolean) => void;
 }
 
-const MEDIA_TYPES: MediaType[] = ["movie", "classic", "tv", "documentary"];
+const MEDIA_TYPES: MediaType[] = ["movie", "classic", "tv", "classic_tv", "documentary"];
 
 const MEDIA_TYPE_LABELS: Record<MediaType, string> = {
   movie: "Película",
-  classic: "Cine clásico",
+  classic: "Película clásica",
   tv: "Serie",
+  classic_tv: "Serie clásica",
   documentary: "Documental",
 };
 
@@ -358,6 +361,7 @@ const MEDIA_TYPE_ICONS: Record<MediaType, React.ReactNode> = {
   movie: <Film size={12} />,
   classic: <Clapperboard size={12} />,
   tv: <Tv size={12} />,
+  classic_tv: <Tv2 size={12} />,
   documentary: <Video size={12} />,
 };
 
@@ -380,6 +384,14 @@ export default function AnalysisRow({
   const [mediaType, setMediaType] = useState<MediaType>(
     suggestion?.media_type ?? "movie",
   );
+  const isTv = isTvType(mediaType);
+  /** Server folder a series goes in, before its season folder: classics go
+   *  straight in theirs, the rest in "Temporadas en emisión" / "completas". */
+  const seriesBaseFor = (type: MediaType) =>
+    (type === "classic_tv"
+      ? suggestion?.classic_tv_dest
+      : suggestion?.tv_category_dest || suggestion?.tv_dest) ?? "";
+  const seriesBase = seriesBaseFor(mediaType);
   const [dest, setDest] = useState(suggestion?.dest ?? "");
   const [showName, setShowName] = useState(
     suggestion?.detected_title ??
@@ -394,7 +406,7 @@ export default function AnalysisRow({
   const [rename, setRename] = useState(true);
   const [seasonFinale, setSeasonFinale] = useState(false);
   const isSingleEpisode =
-    !isDirectory && mediaType === "tv" && tvUploadMode === "episode";
+    !isDirectory && isTv && tvUploadMode === "episode";
   // Switching to film or whole season drops the mark.
   useEffect(() => {
     onSeasonFinaleChange?.(path, isSingleEpisode && seasonFinale);
@@ -518,7 +530,7 @@ export default function AnalysisRow({
   // For TV season directories: list the video files inside for preview.
   const [episodeFiles, setEpisodeFiles] = useState<string[]>([]);
   useEffect(() => {
-    if (isDirectory && mediaType === "tv") {
+    if (isDirectory && isTv) {
       invoke<string[]>("list_local_video_files", { dir: path })
         .then(setEpisodeFiles)
         .catch(() => setEpisodeFiles([]));
@@ -527,7 +539,7 @@ export default function AnalysisRow({
 
   // When ffprobe data arrives, fill in quality fields that are still empty
   useEffect(() => {
-    if (mediaType !== "tv" || !info) return;
+    if (!isTv || !info) return;
     if (info.resolution && !seasonResolution)
       setSeasonResolution(normalizeResolution(info.resolution));
     if (info.codec && !seasonCodec) setSeasonCodec(info.codec);
@@ -556,7 +568,7 @@ export default function AnalysisRow({
   // When episode files load, run ffprobe on the first episode to get real metadata.
   // Falls back to filename parsing when ffprobe is unavailable (info === null from parent).
   useEffect(() => {
-    if (!isDirectory || mediaType !== "tv" || episodeFiles.length === 0) return;
+    if (!isDirectory || !isTv || episodeFiles.length === 0) return;
 
     const firstEp = episodeFiles[0];
 
@@ -638,19 +650,14 @@ export default function AnalysisRow({
 
   // Auto-compute the flat season destination folder whenever naming fields change
   useEffect(() => {
-    if (mediaType !== "tv" || destTouchedRef.current) return;
+    if (!isTv || destTouchedRef.current) return;
     const year =
       tmdbSelected?.release_date?.slice(0, 4) ??
       (suggestion?.detected_year
         ? String(suggestion.detected_year)
         : undefined);
     // Prefer: user-picked base (tvBaseOverride) > tv_category_dest > tv_dest
-    const tvBase = (
-      tvBaseOverride ||
-      suggestion?.tv_category_dest ||
-      suggestion?.tv_dest ||
-      ""
-    ).replace(/\/$/, "");
+    const tvBase = (tvBaseOverride || seriesBase).replace(/\/$/, "");
     const folderName = buildSeasonFolderName(
       showName,
       year,
@@ -687,14 +694,9 @@ export default function AnalysisRow({
   // added to a season in progress), so it is renamed to the standard name
   // and used instead of creating a second folder next to it.
   useEffect(() => {
-    if (mediaType !== "tv" || destTouchedRef.current) return;
+    if (!isTv || destTouchedRef.current) return;
     if (existingPickedRef.current) return; // picked by hand in the browser
-    const parent = (
-      tvBaseOverride ||
-      suggestion?.tv_category_dest ||
-      suggestion?.tv_dest ||
-      ""
-    ).replace(/\/$/, "");
+    const parent = (tvBaseOverride || seriesBase).replace(/\/$/, "");
     if (!parent || !showName.trim()) {
       setExistingFolder(null);
       return;
@@ -731,7 +733,7 @@ export default function AnalysisRow({
   // what gets queued, so report them like FilenameBuilder does for movies.
   const seasonFirstAudio = seasonAudioTracks[0]?.codec ?? "";
   useEffect(() => {
-    if (mediaType !== "tv") return;
+    if (!isTv) return;
     onQualityChange?.(path, {
       resolution: seasonResolution,
       codec: seasonCodec,
@@ -753,7 +755,7 @@ export default function AnalysisRow({
 
   // For single TV episode files: auto-build and propagate the renamed filename.
   useEffect(() => {
-    if (isDirectory || mediaType !== "tv") return;
+    if (isDirectory || !isTv) return;
     if (rename) {
       onFilenameChange(
         path,
@@ -792,7 +794,7 @@ export default function AnalysisRow({
 
   // Episode plan: for each video file in the folder, build its renamed filename
   const episodePlan = useMemo(() => {
-    if (!isDirectory || mediaType !== "tv") return [];
+    if (!isDirectory || !isTv) return [];
     return episodeFiles.map((fp, index) => {
       const basename = fp.split(/[\\/]/).pop() ?? fp;
       if (!rename) return { localPath: fp, filename: basename };
@@ -833,7 +835,7 @@ export default function AnalysisRow({
 
   // Propagate episode plan to parent whenever it changes
   useEffect(() => {
-    if (isDirectory && mediaType === "tv") {
+    if (isDirectory && isTv) {
       onEpisodePlanChange?.(path, episodePlan);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -864,7 +866,7 @@ export default function AnalysisRow({
     setTmdbSearching(true);
     setTmdbSearched(false);
     try {
-      const kind: "movie" | "tv" = mediaType === "tv" ? "tv" : "movie";
+      const kind: "movie" | "tv" = isTv ? "tv" : "movie";
       const results = await invoke<TmdbMatch[]>("search_tmdb", {
         query: tmdbQuery.trim(),
         mediaType: kind,
@@ -915,13 +917,13 @@ export default function AnalysisRow({
     onFolderRenameChange?.(path, null);
     destTouchedRef.current = false; // allow auto-dest to recalculate for new type
     const baseDest =
-      (t === "tv"
-        ? suggestion?.tv_dest
+      (isTvType(t)
+        ? seriesBaseFor(t)
         : t === "classic"
           ? suggestion?.classic_dest
           : suggestion?.movie_dest) ?? "";
     let newDest: string;
-    if (t === "tv") {
+    if (isTvType(t)) {
       const year =
         tmdbSelected?.release_date?.slice(0, 4) ??
         (suggestion?.detected_year
@@ -935,11 +937,7 @@ export default function AnalysisRow({
         seasonResolution,
         tmdbSelected?.id,
       );
-      // Prefer tv_category_dest (includes the category subfolder like "Temporadas en emision")
-      const tvBase = (suggestion?.tv_category_dest || baseDest || "").replace(
-        /\/$/,
-        "",
-      );
+      const tvBase = baseDest.replace(/\/$/, "");
       newDest = tvBase ? `${tvBase}/${folderName}` : folderName;
     } else {
       newDest = baseDest;
@@ -956,7 +954,7 @@ export default function AnalysisRow({
   // ensure_remote_dir in ftp.rs will create any missing segments on upload.
   // For movies/docs: set the destination directly.
   const handleFtpPickerSelect = (p: string) => {
-    if (mediaType === "tv") {
+    if (isTv) {
       let base = p.replace(/\/$/, "");
       const segments = base.split("/");
 
@@ -965,7 +963,12 @@ export default function AnalysisRow({
         foldForSearch(seg).includes("temporad"),
       );
 
-      if (catIdx === -1) {
+      if (catIdx === -1 && mediaType === "classic_tv") {
+        // Classics have no "Temporadas …" layer: the season goes in here.
+        existingPickedRef.current = false;
+        setTvBaseOverride(base);
+        destTouchedRef.current = false;
+      } else if (catIdx === -1) {
         // No category folder in path yet — inject it, then let auto-calc
         // append the show/season folder.
         const catFromSuggestion = suggestion?.tv_category_dest
@@ -1032,7 +1035,7 @@ export default function AnalysisRow({
         }}
         onClick={() => setExpanded((v) => !v)}
       >
-        {mediaType === "tv" ? (
+        {isTv ? (
           <Tv size={14} color="var(--color-teal)" />
         ) : mediaType === "documentary" ? (
           <Video size={14} color="var(--color-warning)" />
@@ -1377,8 +1380,10 @@ export default function AnalysisRow({
             </div>
             <div style={{ display: "flex", gap: 6 }}>
               {MEDIA_TYPES.filter(
-                // Only for servers that have a classics folder.
-                (t) => t !== "classic" || !!suggestion?.classic_dest,
+                // Classics: only for servers that have a folder for them.
+                (t) =>
+                  (t !== "classic" || !!suggestion?.classic_dest) &&
+                  (t !== "classic_tv" || !!suggestion?.classic_tv_dest),
               ).map((t) => {
                 const active = mediaType === t;
                 return (
@@ -1458,7 +1463,7 @@ export default function AnalysisRow({
           )}
 
           {/* TV-specific fields */}
-          {mediaType === "tv" && (
+          {isTv && (
             <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <div
                 style={{
@@ -1641,7 +1646,7 @@ export default function AnalysisRow({
               )}
 
               {/* Quality selects — used to build flat folder name + renamed filenames for all TV content */}
-              {mediaType === "tv" && (
+              {isTv && (
                 <>
                   <div
                     style={{
@@ -1987,12 +1992,8 @@ export default function AnalysisRow({
                   initialPath={(() => {
                     // For TV: open at the category subfolder level (e.g. Temporadas en emision)
                     // so the user can pick the correct base folder.
-                    if (mediaType === "tv") {
-                      const base =
-                        tvBaseOverride ||
-                        suggestion?.tv_category_dest ||
-                        suggestion?.tv_dest ||
-                        "";
+                    if (isTv) {
+                      const base = tvBaseOverride || seriesBase;
                       return base || dest || "/";
                     }
                     // For movies/docs: open at the parent of the configured dest.
@@ -2009,7 +2010,7 @@ export default function AnalysisRow({
                 />
               )}
             </div>
-            {mediaType === "tv" &&
+            {isTv &&
               existingFolder &&
               !destTouchedRef.current &&
               existingFolder.name !== standardFolderName && (
@@ -2023,7 +2024,7 @@ export default function AnalysisRow({
           </div>
 
           {/* TV season episode plan — shows the flat upload structure with renamed filenames */}
-          {mediaType === "tv" && (
+          {isTv && (
             <div
               style={{
                 background: "var(--color-surface-2)",
@@ -2158,7 +2159,7 @@ export default function AnalysisRow({
           )}
 
           {/* Rename toggle — for non-TV single files only; TV has it inside the TV section */}
-          {!isDirectory && mediaType !== "tv" && (
+          {!isDirectory && !isTv && (
             <div
               style={{
                 display: "flex",
@@ -2176,7 +2177,7 @@ export default function AnalysisRow({
 
           {/* Full path preview — for non-TV content only (TV uses the plan panel above) */}
           {dest &&
-            mediaType !== "tv" &&
+            !isTv &&
             ((!rename && !isDirectory) || isDirectory) && (
               <div
                 style={{
@@ -2221,10 +2222,10 @@ export default function AnalysisRow({
             )}
 
           {/* FilenameBuilder — always shown for non-TV files; rename toggle controls filename output only */}
-          {!isDirectory && mediaType !== "tv" && (
+          {!isDirectory && !isTv && (
             <FilenameBuilder
               info={info ?? null}
-              mediaType={mediaType}
+              mediaType={isTv ? "tv" : mediaType}
               defaultTitle={
                 suggestion?.detected_title ??
                 filename.replace(/\.[^.]+$/, "").replace(/[._]/g, " ")

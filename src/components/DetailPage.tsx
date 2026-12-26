@@ -1,3 +1,4 @@
+import { isTvType } from "../utils/mediaKind";
 import { useFtpAccount } from "../features/accounts/accountsStore";
 import AccountTag from "../features/accounts/AccountTag";
 import { fileKey } from "../features/accounts/accountItems";
@@ -743,7 +744,7 @@ export default function DetailPage({
 
             {item.tmdb_id != null && (
               <TrailerButton
-                mediaType={item.tmdb_type === "tv" || item.media_type === "tv" ? "tv" : "movie"}
+                mediaType={item.tmdb_type === "tv" || isTvType(item.media_type) ? "tv" : "movie"}
                 tmdbId={item.tmdb_id}
                 title={title}
                 language={language}
@@ -754,7 +755,7 @@ export default function DetailPage({
               <WatchlistButton
                 tmdbId={item.tmdb_id}
                 tmdbType={
-                  item.tmdb_type === "tv" || item.media_type === "tv"
+                  item.tmdb_type === "tv" || isTvType(item.media_type)
                     ? "tv"
                     : "movie"
                 }

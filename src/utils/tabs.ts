@@ -9,6 +9,7 @@ import {
   Inbox,
   LayoutGrid,
   List,
+  Tv,
   Tv2,
   Upload,
   type LucideIcon,
@@ -19,6 +20,7 @@ export type TabId =
   | "movie"
   | "classic"
   | "tv"
+  | "classic_tv"
   | "documentary"
   | "discover"
   | "downloads"
@@ -28,13 +30,14 @@ export type TabId =
   | "lists"
   | "uploads";
 
-export type SortableTab = "all" | "movie" | "classic" | "tv" | "documentary" | "watchlist";
+export type SortableTab = "all" | "movie" | "classic" | "tv" | "classic_tv" | "documentary" | "watchlist";
 
 export const SORTABLE_TABS: SortableTab[] = [
   "all",
   "movie",
   "classic",
   "tv",
+  "classic_tv",
   "documentary",
   "watchlist",
 ];
@@ -50,6 +53,7 @@ export const TABS: TabDef[] = [
   { id: "movie", labelKey: "nav.movies", icon: Clapperboard },
   { id: "classic", labelKey: "nav.classics", icon: Film },
   { id: "tv", labelKey: "nav.tv", icon: Tv2 },
+  { id: "classic_tv", labelKey: "nav.classicTv", icon: Tv },
   { id: "documentary", labelKey: "nav.docs", icon: FileText },
   { id: "discover", labelKey: "nav.discover", icon: Compass },
   { id: "lists", labelKey: "nav.lists", icon: List },
@@ -65,8 +69,9 @@ export const TABS: TabDef[] = [
 export const TAB_SLUGS: Record<TabId, string> = {
   all: "/",
   movie: "/peliculas",
-  classic: "/cine-clasico",
+  classic: "/peliculas-clasicas",
   tv: "/series",
+  classic_tv: "/series-clasicas",
   documentary: "/documentales",
   discover: "/descubrir",
   downloads: "/descargas",
@@ -77,6 +82,9 @@ export const TAB_SLUGS: Record<TabId, string> = {
   uploads: "/subidas",
 };
 
-export const SLUG_TO_TAB: Record<string, TabId> = Object.fromEntries(
-  Object.entries(TAB_SLUGS).map(([k, v]) => [v, k as TabId]),
-) as Record<string, TabId>;
+export const SLUG_TO_TAB: Record<string, TabId> = {
+  ...(Object.fromEntries(
+    Object.entries(TAB_SLUGS).map(([k, v]) => [v, k as TabId]),
+  ) as Record<string, TabId>),
+  "/cine-clasico": "classic", // its address in v0.27.0
+};

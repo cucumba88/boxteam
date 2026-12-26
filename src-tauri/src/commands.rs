@@ -608,10 +608,20 @@ fn detect_media_type(
     let rel = path.strip_prefix(root.trim_end_matches('/')).unwrap_or(path);
     let (first_seg, _) = rel.trim_start_matches('/').split_once('/')?;
     folder_types.get(first_seg).cloned().or_else(|| {
-        // The saved mapping wins. A classic-film folder it doesn't mention yet
+        // The saved mapping wins. A folder of classics it doesn't mention yet
         // (created on the server after setup) needs no visit to Settings.
-        crate::parser::is_classic_film_folder(first_seg).then(|| "classic".to_string())
+        crate::parser::classic_folder_type(first_seg).map(str::to_string)
     })
+}
+
+/// What a library type is for TMDB, Plex and Emby: classics are films and
+/// series like any other.
+pub(crate) fn plain_media_type(media_type: &str) -> &str {
+    match media_type {
+        "classic" => "movie",
+        "classic_tv" => "tv",
+        other => other,
+    }
 }
 
 fn looks_like_tv_content(path: &str, filename: &str, parsed: &crate::parser::ParsedMedia) -> bool {
@@ -637,7 +647,7 @@ fn normalize_title(value: &str) -> String {
 }
 
 fn desired_episode_target(query: &MediaBadgeQuery) -> Option<(u32, u32, u32)> {
-    let media_type = query.media_type.as_deref().unwrap_or_default();
+    let media_type = plain_media_type(query.media_type.as_deref().unwrap_or_default());
     if media_type != "tv" && media_type != "documentary" {
         return None;
     }
@@ -658,7 +668,7 @@ pub(crate) fn plex_badge_cache_key(query: &MediaBadgeQuery) -> Option<String> {
     // For TV/documentary episodes, include the episode coordinates in the key so that
     // different episodes of the same show don't poison each other's cache slot.
     let episode_suffix = {
-        let media_type = query.media_type.as_deref().unwrap_or_default();
+        let media_type = plain_media_type(query.media_type.as_deref().unwrap_or_default());
         if media_type == "tv" || media_type == "documentary" {
             let parsed = crate::parser::parse_media_path(&query.ftp_path, &query.filename);
             match (parsed.season, parsed.episode) {
@@ -691,7 +701,7 @@ pub(crate) fn plex_badge_cache_key(query: &MediaBadgeQuery) -> Option<String> {
 
 /// Item types to ask Emby for. Documentaries can be films or series.
 fn emby_item_types(media_type: Option<&str>) -> &'static str {
-    match media_type {
+    match media_type.map(plain_media_type) {
         Some("tv") => "Series",
         Some("documentary") => "Movie,Series",
         _ => "Movie",
@@ -1135,7 +1145,7 @@ fn plex_item_matches(item: &PlexItem, query: &MediaBadgeQuery) -> EmbyMatch {
 
 /// Plex library types: 1 = movie, 2 = show.
 fn plex_library_types(media_type: Option<&str>) -> &'static [u8] {
-    match media_type {
+    match media_type.map(plain_media_type) {
         Some("tv") => &[2],
         Some("documentary") => &[1, 2],
         _ => &[1],
@@ -2279,7 +2289,7 @@ pub async fn rematch_all_internal(
 
         // TMDB search type: documentary series search as TV, documentary films as movie
         let parsed = crate::parser::parse_media_path(&item.ftp_path, &item.filename);
-        let tmdb_search_type = match mtype.as_str() {
+        let tmdb_search_type = match plain_media_type(&mtype) {
             "tv" => "tv",
             "documentary" => if parsed.season.is_some() { "tv" } else { "movie" },
             _ => "movie",
@@ -2610,14 +2620,15 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
         let looks_episode = looks_like_tv_content(&file.path, &file.filename, &parsed);
         let media_type = match media_type.as_deref() {
             Some("mixed") => if looks_episode { Some("tv".to_string()) } else { Some("movie".to_string()) },
-            Some("movie" | "classic") if looks_episode => Some("tv".to_string()),
+            Some("movie") if looks_episode => Some("tv".to_string()),
+            Some("classic") if looks_episode => Some("classic_tv".to_string()),
             Some(t) => Some(t.to_string()),
             None => if looks_episode { Some("tv".to_string()) } else { None },
         };
         let media_type_str = media_type.as_deref();
 
         // TMDB search type: documentaries with seasons search as TV shows
-        let tmdb_search_type = match media_type.as_deref() {
+        let tmdb_search_type = match media_type.as_deref().map(plain_media_type) {
             Some("documentary") => if parsed.season.is_some() { "tv" } else { "movie" },
             Some("tv") => "tv",
             _ => "movie",
@@ -2673,8 +2684,7 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
             "release_type": parsed.release_type,
             "release_group": parsed.release_group,
             "media_type": media_type_str,
-            // Classics are films for TMDB.
-            "tmdb_type": if media_type_str == Some("classic") { Some("movie") } else { media_type_str },
+            "tmdb_type": media_type_str.map(plain_media_type),
         }));
 
         if progress_batch.len() >= PROGRESS_BATCH_SIZE {
@@ -2856,20 +2866,24 @@ pub fn compute_local_path(
     struct GenreDestRule {
         genre_ids: Vec<i64>,
         destination: String,
-        media_types: Vec<String>, // "movie", "classic", "tv", "documentary", "all"
+        media_types: Vec<String>, // "movie", "classic", "tv", "classic_tv", "documentary", "all"
     }
     let rules: Vec<GenreDestRule> = serde_json::from_str(&config.genre_destinations)
         .unwrap_or_default();
 
     let effective_media_type = db_media_type.unwrap_or("");
-    // Classics without a folder of their own are saved like any other film,
-    // film genre rules included.
-    let is_classic = effective_media_type == "classic";
-    let classic_as_movie = is_classic && config.classic_destination.is_empty();
+    // Classics without a folder of their own are saved like any other film or
+    // series, genre rules included.
+    let own_folder = match effective_media_type {
+        "classic" => config.classic_destination.as_str(),
+        "classic_tv" => config.classic_tv_destination.as_str(),
+        _ => "",
+    };
+    let saved_as = if own_folder.is_empty() { plain_media_type(effective_media_type) } else { effective_media_type };
     let genre_base: Option<std::path::PathBuf> = rules.into_iter().find(|rule| {
         if rule.destination.is_empty() { return false; }
         let type_match = rule.media_types.iter().any(|t| {
-            t == "all" || t == effective_media_type || (classic_as_movie && t == "movie")
+            t == "all" || t == effective_media_type || t == saved_as
         });
         let genre_match = rule.genre_ids.iter().any(|id| item_genre_ids.contains(id));
         type_match && genre_match
@@ -2894,7 +2908,9 @@ pub fn compute_local_path(
             };
             genre_base.unwrap_or(dest).join(&parsed.title).join(season_dir).join(filename)
         } else {
-            let dest = if !config.tv_destination.is_empty() {
+            let dest = if effective_media_type == "classic_tv" && !own_folder.is_empty() {
+                std::path::PathBuf::from(own_folder)
+            } else if !config.tv_destination.is_empty() {
                 std::path::PathBuf::from(&config.tv_destination)
             } else {
                 base.join("TV Shows")
@@ -2918,8 +2934,8 @@ pub fn compute_local_path(
     } else {
         let title = &parsed.title;
         let folder_name = if let Some(y) = parsed.year { format!("{} ({})", title, y) } else { title.clone() };
-        let dest = if is_classic && !classic_as_movie {
-            std::path::PathBuf::from(&config.classic_destination)
+        let dest = if !own_folder.is_empty() {
+            std::path::PathBuf::from(own_folder)
         } else if !config.movie_destination.is_empty() {
             std::path::PathBuf::from(&config.movie_destination)
         } else {
@@ -2954,6 +2970,7 @@ fn media_dest_roots(config: &crate::db::AppConfig) -> Vec<std::path::PathBuf> {
     for dest in [
         &config.movie_destination,
         &config.classic_destination,
+        &config.classic_tv_destination,
         &config.tv_destination,
         &config.documentary_destination,
     ] {
@@ -3440,7 +3457,7 @@ pub async fn refresh_all_metadata_internal(
     for (i, item) in items.into_iter().enumerate() {
         let media_type = item.tmdb_type
             .clone()
-            .or_else(|| item.media_type.clone())
+            .or_else(|| item.media_type.as_deref().map(|t| plain_media_type(t).to_string()))
             .unwrap_or_else(|| "movie".to_string());
         let title = item.tmdb_title
             .clone()
@@ -3642,7 +3659,7 @@ pub async fn refresh_watch_providers_internal(
     let mut failed = 0usize;
 
     for (i, (tmdb_id, tmdb_type)) in pending.into_iter().enumerate() {
-        let media_type = if tmdb_type == "tv" { "tv" } else { "movie" };
+        let media_type = if plain_media_type(&tmdb_type) == "tv" { "tv" } else { "movie" };
         match crate::tmdb::fetch_watch_providers(&config.tmdb_api_key, tmdb_id, media_type).await {
             Ok(providers) => {
                 match db.update_watch_providers_by_tmdb_id(tmdb_id, &providers) {
@@ -4527,6 +4544,8 @@ pub struct UploadSuggestion {
     pub movie_dest: String,
     /// FTP folder for classic films (empty if the server has none)
     pub classic_dest: String,
+    /// FTP folder for classic series (empty if the server has none)
+    pub classic_tv_dest: String,
     /// Base FTP folder configured for TV shows (sanitised, empty if not set)
     pub tv_dest: String,
     /// TV base + resolved category subfolder (e.g. tv_dest/Temporadas en emision).
@@ -4587,6 +4606,26 @@ fn extract_dir_names(raw: &[String]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// Folders in an account's root. Kept for a few minutes, because the upload
+/// form asks once per file. Empty when the server can't be listed.
+async fn root_folders(account_id: i64, ep: &crate::ftp::FtpEndpoint, root: &str) -> Vec<String> {
+    type Listed = std::collections::HashMap<String, (std::time::Instant, Vec<String>)>;
+    static CACHE: LazyLock<tokio::sync::Mutex<Listed>> = LazyLock::new(Default::default);
+    let key = format!("{account_id}|{}:{}|{}|{root}", ep.host, ep.port, ep.user);
+    // Held while listing, so files analysed at once share one connection.
+    let mut cache = CACHE.lock().await;
+    if let Some((at, dirs)) = cache.get(&key) {
+        if at.elapsed() < std::time::Duration::from_secs(300) {
+            return dirs.clone();
+        }
+    }
+    let root = if root.is_empty() { "/" } else { root };
+    let Ok(raw) = crate::ftp::list_raw(ep, root).await else { return Vec::new() };
+    let dirs = extract_dir_names(&raw);
+    cache.insert(key, (std::time::Instant::now(), dirs.clone()));
+    dirs
 }
 
 /// Find the closest matching show directory name in `dirs` for `show_title`.
@@ -4779,14 +4818,25 @@ pub async fn suggest_upload_destination(
     };
 
     let movie_dest = pick_best_folder("movie");
-    let classic_dest = match pick_best_folder("classic") {
-        mapped if !mapped.is_empty() => mapped,
-        // Recognised by its name while indexing, not in the saved mapping yet.
-        _ => state
-            .classic_folder(account_id, &ftp_root)?
-            .map(|folder| format!("{ftp_root}/{folder}"))
-            .unwrap_or_default(),
-    };
+    let mut classic_dest = pick_best_folder("classic");
+    let mut classic_tv_dest = pick_best_folder("classic_tv");
+    if classic_dest.is_empty() || classic_tv_dest.is_empty() {
+        // Recognised by their names, not in the saved mapping yet. Asked to
+        // the server: a new folder is empty, so the library doesn't know it.
+        for folder in root_folders(account_id, &crate::ftp::FtpEndpoint::from_config(&config), &config.ftp_root).await {
+            if folder_map.contains_key(&folder) {
+                continue;
+            }
+            let dest = match crate::parser::classic_folder_type(&folder) {
+                Some("classic") => &mut classic_dest,
+                Some(_) => &mut classic_tv_dest,
+                None => continue,
+            };
+            if dest.is_empty() {
+                *dest = format!("{ftp_root}/{folder}");
+            }
+        }
+    }
     let tv_dest = pick_best_folder("tv");
 
     let _base_dest = match media_type {
@@ -4926,6 +4976,7 @@ pub async fn suggest_upload_destination(
         detected_hdr: parsed.hdr,
         movie_dest,
         classic_dest,
+        classic_tv_dest,
         tv_dest,
         tv_category_dest: resolved_tv_category,
         folder_options: {
@@ -6504,6 +6555,8 @@ mod indexing_tests {
         assert_eq!(detect_media_type(path, "/Compartida", &folder_types).as_deref(), Some("classic"));
         folder_types.insert("Cine clásico".to_string(), "movie".to_string());
         assert_eq!(detect_media_type(path, "/Compartida", &folder_types).as_deref(), Some("movie"));
+        let series = "/Compartida/Series Clasicas/Show/S01E01.mkv";
+        assert_eq!(detect_media_type(series, "/Compartida", &folder_types).as_deref(), Some("classic_tv"));
         // A loose file in the root is not a folder.
         assert_eq!(detect_media_type("/Compartida/Clasicos.mkv", "/Compartida", &folder_types), None);
     }
@@ -6530,6 +6583,34 @@ mod indexing_tests {
         assert_eq!(local("", "[37]"), at("/west"));
         assert_eq!(local("/clasicos", "[18]"), at("/clasicos"));
         assert_eq!(local("/clasicos", "[37]"), at("/clasicos"));
+
+        let episode = "Show S01E01.mkv";
+        let local_tv = |own: &str| {
+            let config = crate::db::AppConfig { classic_tv_destination: own.into(), ..config("") };
+            compute_local_path(&config, &format!("/Series clasicas/Show/{episode}"), episode, Some("classic_tv"), None).expect("local path")
+        };
+        let at_tv = |root: &str| std::path::Path::new(root).join("Show").join("Season 01").join(episode);
+        assert_eq!(local_tv(""), at_tv("/d/TV Shows"));
+        assert_eq!(local_tv("/series-clasicas"), at_tv("/series-clasicas"));
+    }
+
+    #[test]
+    fn classics_are_plain_films_and_series_outside_the_app() {
+        assert_eq!(plain_media_type("classic"), "movie");
+        assert_eq!(plain_media_type("classic_tv"), "tv");
+        assert_eq!(plain_media_type("documentary"), "documentary");
+        assert_eq!(emby_item_types(Some("classic_tv")), "Series");
+        assert_eq!(plex_library_types(Some("classic_tv")), &[2]);
+    }
+
+    #[tokio::test]
+    async fn root_folders_finds_an_empty_new_folder() {
+        let ftp = crate::test_ftp::FakeFtp::start(Default::default()).await;
+        ftp.mkdir("/Series Clasicas");
+        assert_eq!(root_folders(1, &ftp.endpoint, "/").await, ["Series Clasicas"]);
+        let connections = |log: Vec<String>| log.iter().filter(|l| l.starts_with("USER")).count();
+        root_folders(1, &ftp.endpoint, "/").await;
+        assert_eq!(connections(ftp.log()), 1, "the second file reuses the listing");
     }
 
     // ── normalize_title ────────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+import { isTvType } from "../utils/mediaKind";
 import { fileKey } from "../features/accounts/accountItems";
 import { audioLabel, hdrLabel } from "../utils/techTags";
 import React, { useState } from "react";
@@ -148,7 +149,7 @@ export default function DetailPanel({
     .filter(Boolean)
     .join(" ");
   const tmdbMediaType =
-    item.tmdb_type ?? (item.media_type === "tv" ? "tv" : "movie");
+    item.tmdb_type ?? (isTvType(item.media_type) ? "tv" : "movie");
   const tmdbUrl = item.tmdb_id
     ? `https://www.themoviedb.org/${tmdbMediaType}/${item.tmdb_id}`
     : `https://www.themoviedb.org/search?query=${encodeURIComponent(searchQuery)}`;
@@ -941,7 +942,7 @@ export default function DetailPanel({
               <WatchlistButton
                 tmdbId={item.tmdb_id}
                 tmdbType={
-                  item.tmdb_type === "tv" || item.media_type === "tv"
+                  item.tmdb_type === "tv" || isTvType(item.media_type)
                     ? "tv"
                     : "movie"
                 }

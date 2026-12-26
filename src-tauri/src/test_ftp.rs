@@ -33,6 +33,8 @@ pub struct Behaviour {
 #[derive(Default)]
 pub struct State {
     pub files: HashMap<String, Vec<u8>>,
+    /// Folders made with `MKD` (or by a test) and not removed.
+    pub dirs: std::collections::BTreeSet<String>,
     /// Every command received, e.g. "APPE a.mkv", "REST 1234".
     pub log: Vec<String>,
     /// Full paths in the order their upload started (STOR/APPE).
@@ -80,6 +82,14 @@ impl FakeFtp {
         self.state.lock().unwrap().files.insert(path.to_string(), content);
     }
 
+    pub fn mkdir(&self, path: &str) {
+        self.state.lock().unwrap().dirs.insert(path.to_string());
+    }
+
+    pub fn dirs(&self) -> Vec<String> {
+        self.state.lock().unwrap().dirs.iter().cloned().collect()
+    }
+
     pub fn log(&self) -> Vec<String> {
         self.state.lock().unwrap().log.clone()
     }
@@ -90,6 +100,10 @@ impl FakeFtp {
 
     pub fn receiving(&self) -> usize {
         self.state.lock().unwrap().receiving
+    }
+
+    pub fn with_state<R>(&self, f: impl FnOnce(&State) -> R) -> R {
+        f(&self.state.lock().unwrap())
     }
 
     pub fn with<R>(&self, f: impl FnOnce(&mut Behaviour) -> R) -> R {
@@ -128,7 +142,22 @@ async fn session(socket: TcpStream, state: Arc<Mutex<State>>) {
             "PASS" if refuse_login => "530 Login incorrect\r\n".into(),
             "PASS" => "230 ok\r\n".into(),
             "TYPE" | "NOOP" => "200 ok\r\n".into(),
-            "MKD" => "257 created\r\n".into(),
+            "MKD" => {
+                state.lock().unwrap().dirs.insert(resolve(&cwd, &arg));
+                "257 created\r\n".into()
+            }
+            "RMD" => {
+                let dir = resolve(&cwd, &arg);
+                let mut st = state.lock().unwrap();
+                let inside = format!("{dir}/");
+                if st.files.keys().any(|k| k.starts_with(&inside)) {
+                    "550 not empty\r\n".into()
+                } else if st.dirs.remove(&dir) {
+                    "250 removed\r\n".into()
+                } else {
+                    "550 no such directory\r\n".into()
+                }
+            }
             "CWD" => {
                 cwd = resolve(&cwd, &arg);
                 "250 ok\r\n".into()
@@ -190,10 +219,17 @@ async fn session(socket: TcpStream, state: Arc<Mutex<State>>) {
                 let Some(l) = data.take() else { break };
                 let dir = if arg.is_empty() { cwd.clone() } else { resolve(&cwd, &arg) };
                 let prefix = format!("{}/", dir.trim_end_matches('/'));
-                let mut names: Vec<String> = state.lock().unwrap().files.keys()
-                    .filter_map(|k| k.strip_prefix(&prefix))
-                    .filter_map(|rest| rest.split_once('/').map(|(d, _)| d.to_string()))
-                    .collect();
+                let mut names: Vec<String> = {
+                    let st = state.lock().unwrap();
+                    let from_files = st.files.keys()
+                        .filter_map(|k| k.strip_prefix(&prefix))
+                        .filter_map(|rest| rest.split_once('/').map(|(d, _)| d.to_string()));
+                    let made = st.dirs.iter()
+                        .filter_map(|d| d.strip_prefix(&prefix))
+                        .filter(|d| !d.is_empty() && !d.contains('/'))
+                        .map(str::to_string);
+                    from_files.chain(made).collect()
+                };
                 names.sort();
                 names.dedup();
                 let files: Vec<(String, usize)> = state.lock().unwrap().files.iter()
