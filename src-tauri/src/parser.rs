@@ -985,7 +985,7 @@ const CATEGORY_QUALIFIERS: &[&str] = &[
     "web", "dl", "webdl", "webrip", "micro", "microhd", "hd", "fullhd", "uhd", "4k", "1080p",
     "720p", "2160p", "bdrip", "bluray", "remux", "x264", "x265", "hevc", "castellano",
     "espanol", "latino", "vose", "vos", "dual", "multi", "y", "de", "and", "&", "hdr", "dv",
-    "nuevas", "nuevos", "antiguas", "clasicas", "clasicos", "animadas", "es", "en",
+    "nuevas", "nuevos", "antiguas", "clasicas", "clasicos", "clasica", "clasico", "classic", "classics", "animadas", "es", "en",
 ];
 
 /// True when `title` is just a library category name ("Peliculas",
@@ -1001,6 +1001,22 @@ pub fn is_generic_category_title(title: &str) -> bool {
         && tokens
             .iter()
             .all(|t| CATEGORY_WORDS.contains(t) || CATEGORY_QUALIFIERS.contains(t))
+}
+
+/// True for a server folder of classic films ("Cine Clásico", "Películas
+/// clásicas 1080p", "Classic Movies"). Classic series, documentaries or music
+/// are something else. Mirrors `inferFolderType` in the frontend.
+pub fn is_classic_film_folder(name: &str) -> bool {
+    // Servers that list in Latin-1 turn the "á" into U+FFFD.
+    let folded = fold_accents(&name.replace('\u{FFFD}', "a").to_lowercase());
+    let mut classic = false;
+    for word in folded.split(|c: char| !c.is_alphanumeric()) {
+        if ["serie", "tv", "show", "docu", "musi"].iter().any(|other| word.starts_with(other)) {
+            return false;
+        }
+        classic |= word.starts_with("clasic") || word.starts_with("classic");
+    }
+    classic
 }
 
 /// Walk up from the file's parent folder and return the first folder name that
@@ -1935,12 +1951,24 @@ mod tests {
     }
 
     #[test]
+    fn classic_film_folder_names() {
+        for name in ["Cine Clásico", "cine clasico", "Cine Cl\u{FFFD}sico", "Peliculas_clasicas 1080p", "Clásicos", "Classic Movies"] {
+            assert!(is_classic_film_folder(name), "{name}");
+        }
+        for name in ["Peliculas", "Series clásicas", "Peliculas y Series clasicas", "Documentales clasicos", "Musica clasica", "Peliculas y Series mas antiguas"] {
+            assert!(!is_classic_film_folder(name), "{name}");
+        }
+    }
+
+    #[test]
     fn generic_category_title_detection() {
         assert!(is_generic_category_title("Peliculas"));
         assert!(is_generic_category_title("Películas"));
         assert!(is_generic_category_title("Peliculas WEB DL Micro 1080p"));
         assert!(is_generic_category_title("Series 4K"));
         assert!(is_generic_category_title("Documentales Castellano"));
+        assert!(is_generic_category_title("Cine Clásico"));
+        assert!(!is_generic_category_title("Classic"));
         assert!(!is_generic_category_title("Por Qué Me Casé Otra Vez"));
         assert!(!is_generic_category_title("Series of Unfortunate Events"));
         assert!(!is_generic_category_title("Cinema Paradiso"));

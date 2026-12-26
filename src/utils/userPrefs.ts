@@ -22,6 +22,7 @@ export const DEFAULT_PREFS: UserPrefs = {
   defaultSort: {
     all: "added-desc",
     movie: "added-desc",
+    classic: "added-desc",
     tv: "added-desc",
     documentary: "added-desc",
     watchlist: "added-desc",
@@ -36,6 +37,7 @@ const STORAGE_KEY = "boxteam.prefs.v1";
 const VALID_TABS: TabId[] = [
   "all",
   "movie",
+  "classic",
   "tv",
   "documentary",
   "discover",
@@ -79,6 +81,9 @@ export function readPrefs(): UserPrefs {
       movie: isSortKey(storedSort.movie)
         ? storedSort.movie
         : DEFAULT_PREFS.defaultSort.movie,
+      classic: isSortKey(storedSort.classic)
+        ? storedSort.classic
+        : DEFAULT_PREFS.defaultSort.classic,
       tv: isSortKey(storedSort.tv)
         ? storedSort.tv
         : DEFAULT_PREFS.defaultSort.tv,

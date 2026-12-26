@@ -83,7 +83,7 @@ const StatsTab = lazy(() => import("../features/stats/StatsTab"));
 import ActivityLog from "../components/ActivityLog";
 import DetailPage from "../components/DetailPage";
 import TVShowPage from "../components/TVShowPage";
-import { isShowItem } from "../utils/mediaKind";
+import { isFilmType, isShowItem } from "../utils/mediaKind";
 import FixMatchModal from "../components/FixMatchModal";
 import DownloadsTab from "../components/DownloadsTab";
 import WatchlistTab from "../features/watchlist/WatchlistTab";
@@ -153,6 +153,7 @@ function isSortableTab(tab: TabId): tab is SortableTab {
   return (
     tab === "all" ||
     tab === "movie" ||
+    tab === "classic" ||
     tab === "tv" ||
     tab === "documentary" ||
     tab === "watchlist"
@@ -172,7 +173,7 @@ function tabFromPathname(prefs: UserPrefs): TabId {
   return SLUG_TO_TAB[first] ?? prefs.defaultTab;
 }
 
-/** Parses a `/peliculas/<id>`, `/series/<id>` or `/documentales/<id>` URL
+/** Parses a `/peliculas/<id>`, `/cine-clasico/<id>`, `/series/<id>` or `/documentales/<id>` URL
  *  and returns the numeric id (tmdb_id). Returns null for list-only URLs
  *  or when running inside Tauri (no URL bar there). */
 function detailIdFromPath(): number | null {
@@ -180,7 +181,7 @@ function detailIdFromPath(): number | null {
   if (typeof window === "undefined") return null;
   const parts = window.location.pathname.split("/").filter(Boolean);
   const tabSlug = "/" + (parts[0] ?? "");
-  if (!["/peliculas", "/series", "/documentales"].includes(tabSlug)) return null;
+  if (!["/peliculas", "/cine-clasico", "/series", "/documentales"].includes(tabSlug)) return null;
   if (!parts[1]) return null;
   const id = Number(parts[1]);
   return Number.isFinite(id) && id > 0 ? id : null;
@@ -1050,7 +1051,7 @@ export default function Library({
         setTvShow(item);
       } else {
         setSelectedGroupedView(
-          (activeTab === "movie" && movieView === "grouped") ||
+          (isFilmType(activeTab) && movieView === "grouped") ||
             (activeTab === "all" && allView === "grouped"),
         );
         setSelected(item);
@@ -1064,7 +1065,9 @@ export default function Library({
             ? "/documentales"
             : isTV
               ? "/series"
-              : "/peliculas";
+              : item.media_type === "classic"
+                ? "/cine-clasico"
+                : "/peliculas";
         const target = `${slug}/${item.tmdb_id}`;
         if (window.location.pathname !== target) {
           window.history.pushState({}, "", target);
@@ -1089,7 +1092,9 @@ export default function Library({
       (item) => item.tmdb_id === tmdbId && (item.tmdb_type === "tv" ? "tv" : "movie") === mediaType,
     );
     const targetTab: TabId =
-      found?.media_type === "documentary" ? "documentary" : mediaType === "movie" ? "movie" : "tv";
+      found?.media_type === "documentary" || found?.media_type === "classic"
+        ? found.media_type
+        : mediaType === "movie" ? "movie" : "tv";
     switchTab(targetTab);
     if (found) handleCardSelect(found);
   };
@@ -1141,9 +1146,8 @@ export default function Library({
   );
 
   const handleNavigateFromWatchlist = (tmdbId: number, mediaType: string) => {
-    const targetTab = mediaType === "movie" ? "movie" : "tv";
-    setActiveTab(targetTab);
     const found = findByTmdbId(items, tmdbId, defaultAccount);
+    setActiveTab(mediaType !== "movie" ? "tv" : found?.media_type === "classic" ? "classic" : "movie");
     if (found) handleCardSelect(found);
   };
 
@@ -1202,7 +1206,7 @@ export default function Library({
 
   const isSeriesTab = activeTab === "tv" || activeTab === "documentary";
   const useGroupedMovies =
-    (activeTab === "movie" && movieView === "grouped") ||
+    (isFilmType(activeTab) && movieView === "grouped") ||
     (activeTab === "all" && allView === "grouped");
   const useEpisodeList = activeTab === "tv" && tvView === "episodes";
 
@@ -1245,7 +1249,7 @@ export default function Library({
     items
       .filter(
         (entry) =>
-          entry.media_type === "movie" &&
+          isFilmType(entry.media_type) &&
           (movie.tmdb_id
             ? entry.tmdb_id === movie.tmdb_id
             : (entry.title ?? entry.filename) ===
@@ -1284,13 +1288,14 @@ export default function Library({
   // and de-duplicating 20 000 titles four times per tick was the main cost
   // of the Library while a download was running.
   const libraryTabCounts = useMemo(() => {
-    const byTab: Record<"movie" | "tv" | "documentary", MediaItem[]> = {
+    const byTab: Record<"movie" | "classic" | "tv" | "documentary", MediaItem[]> = {
       movie: [],
+      classic: [],
       tv: [],
       documentary: [],
     };
     for (const item of accountItems) {
-      for (const id of ["movie", "tv", "documentary"] as const) {
+      for (const id of ["movie", "classic", "tv", "documentary"] as const) {
         if (tabFilter(item, id)) byTab[id].push(item);
       }
     }
@@ -1299,6 +1304,7 @@ export default function Library({
       // counts files.
       all: allView === "grouped" ? deduplicateByTitle(accountItems, defaultAccount).length : accountItems.length,
       movie: deduplicateByTitle(byTab.movie, defaultAccount).length,
+      classic: deduplicateByTitle(byTab.classic, defaultAccount).length,
       tv: deduplicateByTitle(byTab.tv, defaultAccount).length,
       documentary: deduplicateByTitle(byTab.documentary, defaultAccount).length,
     };
@@ -1323,6 +1329,7 @@ export default function Library({
               ).length;
               break;
             case "movie":
+            case "classic":
             case "tv":
             case "documentary":
               acc[t.id] = libraryTabCounts[t.id];
@@ -1513,7 +1520,7 @@ export default function Library({
             select: () => setTvView("episodes"),
           },
         ]
-      : activeTab === "movie" || activeTab === "all"
+      : isFilmType(activeTab) || activeTab === "all"
         ? (["grouped", "files"] as const).map((mode) => ({
             id: mode,
             label: t(
@@ -1667,6 +1674,7 @@ export default function Library({
   const sectionTitle: Record<TabId, string> = {
     all: t(language, "nav.all"),
     movie: t(language, "nav.movies"),
+    classic: t(language, "nav.classics"),
     tv: t(language, "nav.tv"),
     documentary: t(language, "nav.docs"),
     downloads: t(language, "nav.downloads"),
@@ -1752,8 +1760,9 @@ export default function Library({
             "3": "tv",
             "4": "documentary",
             "5": "downloads",
+            "6": "classic",
           } as const
-        )[event.key as "1" | "2" | "3" | "4" | "5"];
+        )[event.key as "1" | "2" | "3" | "4" | "5" | "6"];
         if (tab) {
           event.preventDefault();
           switchTab(tab);
@@ -2016,7 +2025,7 @@ export default function Library({
           actions: "Actions",
         };
   const sidebarSections: SidebarSection<TabId>[] = useMemo(() => {
-    const libraryIds: TabId[] = ["all", "movie", "tv", "documentary", "discover", "lists", "watchlist", "peticiones", "stats"];
+    const libraryIds: TabId[] = ["all", "movie", "classic", "tv", "documentary", "discover", "lists", "watchlist", "peticiones", "stats"];
     const transferIds: TabId[] = ["downloads", "uploads"];
     const toItem = (tab: (typeof TABS)[number]) => ({
       id: tab.id,
@@ -2065,6 +2074,8 @@ export default function Library({
           ? language === "es"
             ? "Película"
             : "Movie"
+          : item.media_type === "classic"
+            ? t(language, "nav.classics")
           : item.media_type === "tv"
             ? language === "es"
               ? "Serie"
@@ -2079,7 +2090,7 @@ export default function Library({
         title,
         subtitle: [tag, year].filter(Boolean).join(" · "),
         icon:
-          item.media_type === "movie"
+          isFilmType(item.media_type)
             ? Clapperboard
             : item.media_type === "documentary"
               ? FileText
@@ -2176,7 +2187,7 @@ export default function Library({
         }
         showFileSize={
           (activeTab === "all" && allView === "files") ||
-          (activeTab === "movie" && movieView === "files")
+          (isFilmType(activeTab) && movieView === "files")
         }
         disableQuickAction={
           useGroupedMovies || (isSeriesTab && !useEpisodeList)
@@ -3149,7 +3160,7 @@ export default function Library({
             item={selected}
             language={language}
             relatedItems={
-              selected.media_type === "movie" ? getMovieVersions(selected) : []
+              isFilmType(selected.media_type) ? getMovieVersions(selected) : []
             }
             groupedView={selectedGroupedView}
             onClose={() => {
@@ -3186,7 +3197,7 @@ export default function Library({
             display: "flex",
             flexDirection: "column",
             gap:
-              isMobile && (activeTab === "tv" || activeTab === "movie") ? 8 : 0,
+              isMobile && (activeTab === "tv" || isFilmType(activeTab)) ? 8 : 0,
             borderBottom:
               "1px solid color-mix(in srgb, var(--color-border) 60%, transparent)",
             flexShrink: 0,
@@ -3305,7 +3316,7 @@ export default function Library({
                 </div>
               )}
 
-              {!isMobile && (activeTab === "movie" || activeTab === "all") && (
+              {!isMobile && (isFilmType(activeTab) || activeTab === "all") && (
                 <div
                   style={{
                     display: "flex",

@@ -53,6 +53,7 @@ import {
   fillDestinations,
   resetDestinations,
   withDownloadFolder,
+  type DestField,
 } from "../utils/downloadDestinations";
 import {
   SORTABLE_TABS,
@@ -120,6 +121,8 @@ interface Config {
   updater_endpoint: string;
   updater_pubkey: string;
   movie_destination: string;
+  /** Empty = classics are saved with the films. */
+  classic_destination: string;
   tv_destination: string;
   documentary_destination: string;
   alphabetical_subfolders: boolean;
@@ -146,7 +149,7 @@ interface GenreDestRule {
   label: string;
   genre_ids: number[];
   destination: string;
-  media_types: Array<"movie" | "tv" | "documentary" | "all">;
+  media_types: Array<"movie" | "classic" | "tv" | "documentary" | "all">;
 }
 
 interface WebGuiConfig {
@@ -1612,7 +1615,7 @@ export default function Settings({
   };
 
   const browseDestination = async (
-    field: "movie_destination" | "tv_destination" | "documentary_destination",
+    field: DestField | "classic_destination",
   ) => {
     if (!isTauri()) return;
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -2424,7 +2427,7 @@ export default function Settings({
                 description={t(language, "settings.folderRoutingDescription")}
                 defaultOpen={false}
               >
-                {/* ── Three fixed destinations ─────────────────────────────── */}
+                {/* ── Fixed destinations ─────────────────────────────── */}
                 <div style={{ display: "grid", gap: 10, marginBottom: 18 }}>
                   {(
                     [
@@ -2432,6 +2435,11 @@ export default function Settings({
                         labelKey: "settings.movies" as const,
                         field: "movie_destination" as const,
                         placeholder: "e.g. /mnt/media/Movies",
+                      },
+                      {
+                        labelKey: "settings.classics" as const,
+                        field: "classic_destination" as const,
+                        placeholder: t(language, "settings.classicsPlaceholder"),
                       },
                       {
                         labelKey: "settings.tvShows" as const,
@@ -2664,6 +2672,9 @@ export default function Settings({
                                   </option>
                                   <option value="movie">
                                     {t(language, "settings.movies")}
+                                  </option>
+                                  <option value="classic">
+                                    {t(language, "settings.classics")}
                                   </option>
                                   <option value="tv">
                                     {t(language, "settings.tvShows")}

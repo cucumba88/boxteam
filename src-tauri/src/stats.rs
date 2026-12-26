@@ -129,7 +129,8 @@ fn keep(c: &Connection, item: &DownloadItem, now: i64) -> Result<(), String> {
             item.requested_by,
             key,
             title,
-            media_type.or(tmdb_type).unwrap_or_default(),
+            // Statistics know films and series: a classic is a film.
+            media_type.map(|t| if t == "classic" { "movie".into() } else { t }).or(tmdb_type).unwrap_or_default(),
             genres.unwrap_or_else(|| "[]".into()),
             bytes,
             now,

@@ -67,6 +67,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub movie_destination: String,       // "" = use download_folder/Movies
     #[serde(default)]
+    pub classic_destination: String,     // "" = same folder as films
+    #[serde(default)]
     pub tv_destination: String,          // "" = use download_folder/TV Shows
     #[serde(default)]
     pub documentary_destination: String, // "" = use download_folder/Documentaries
@@ -2177,6 +2179,7 @@ impl Db {
             ("updater_endpoint", config.updater_endpoint.as_str()),
             ("updater_pubkey", config.updater_pubkey.as_str()),
             ("movie_destination", config.movie_destination.as_str()),
+            ("classic_destination", config.classic_destination.as_str()),
             ("tv_destination", config.tv_destination.as_str()),
             ("documentary_destination", config.documentary_destination.as_str()),
             (
@@ -2740,6 +2743,7 @@ impl Db {
             updater_endpoint: get("updater_endpoint").unwrap_or_default(),
             updater_pubkey: get("updater_pubkey").unwrap_or_default(),
             movie_destination: get("movie_destination").unwrap_or_default(),
+            classic_destination: get("classic_destination").unwrap_or_default(),
             tv_destination: get("tv_destination").unwrap_or_default(),
             documentary_destination: get("documentary_destination").unwrap_or_default(),
             alphabetical_subfolders: get("alphabetical_subfolders")
@@ -3771,6 +3775,24 @@ impl Db {
             .map_err(|e| e.to_string())?;
 
         Ok(items)
+    }
+
+    /// Top-level folder (under `root`) that holds this server's classic films.
+    pub fn classic_folder(&self, account_id: i64, root: &str) -> Result<Option<String>, String> {
+        let path: Option<String> = self
+            .conn()?
+            .query_row(
+                "SELECT ftp_path FROM media_items WHERE account_id = ?1 AND media_type = 'classic'
+                 ORDER BY ftp_path LIMIT 1",
+                params![account_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(path.and_then(|p| {
+            let rel = p.strip_prefix(root.trim_end_matches('/')).unwrap_or(&p);
+            rel.trim_start_matches('/').split_once('/').map(|(folder, _)| folder.to_string())
+        }))
     }
 
     pub fn get_media_type_by_path(&self, account_id: i64, ftp_path: &str) -> SqlResult<Option<String>> {
@@ -5033,6 +5055,16 @@ mod tests {
         }
         db.save_last_indexed_at("2026-01-01T00:00:00Z").expect("save");
         assert!(!db.has_config().expect("has_config"));
+    }
+
+    #[test]
+    fn classic_folder_is_the_top_one_under_the_root() {
+        let db = in_memory_db();
+        assert_eq!(db.classic_folder(MAIN_ACCOUNT, "/m").expect("query"), None);
+        db.upsert_media(MAIN_ACCOUNT, "/m/Cine clasico/A/a.mkv", "a.mkv", Some(1), &parsed("A"), Some("classic"), None, "/m")
+            .expect("upsert");
+        assert_eq!(db.classic_folder(MAIN_ACCOUNT, "/m").expect("query").as_deref(), Some("Cine clasico"));
+        assert_eq!(db.classic_folder(MAIN_ACCOUNT + 1, "/m").expect("query"), None);
     }
 
     // ── folder_types: saved config is authoritative ────────────────────────

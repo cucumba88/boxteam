@@ -36,6 +36,7 @@ const row: React.CSSProperties = {
 
 const FOLDER_TYPES = [
   ["movie", "settings.movies"],
+  ["classic", "settings.classics"],
   ["tv", "settings.tvShows"],
   ["documentary", "settings.documentaries"],
   ["mixed", "settings.mixed"],

@@ -1,5 +1,10 @@
 import type { MediaItem } from "../hooks/useIndexing";
 
+/** Library sections that hold films: «Películas» and «Cine clásico». */
+export function isFilmType(type: string | null | undefined): boolean {
+  return type === "movie" || type === "classic";
+}
+
 type ShowFields = Pick<MediaItem, "media_type" | "tmdb_type" | "season">;
 
 /**

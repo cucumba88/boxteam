@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  Clapperboard,
   Film,
   Tv,
   Video,
@@ -344,14 +345,18 @@ interface AnalysisRowProps {
   onSeasonFinaleChange?: (path: string, seasonFinale: boolean) => void;
 }
 
+const MEDIA_TYPES: MediaType[] = ["movie", "classic", "tv", "documentary"];
+
 const MEDIA_TYPE_LABELS: Record<MediaType, string> = {
   movie: "Película",
+  classic: "Cine clásico",
   tv: "Serie",
   documentary: "Documental",
 };
 
 const MEDIA_TYPE_ICONS: Record<MediaType, React.ReactNode> = {
   movie: <Film size={12} />,
+  classic: <Clapperboard size={12} />,
   tv: <Tv size={12} />,
   documentary: <Video size={12} />,
 };
@@ -910,7 +915,11 @@ export default function AnalysisRow({
     onFolderRenameChange?.(path, null);
     destTouchedRef.current = false; // allow auto-dest to recalculate for new type
     const baseDest =
-      t === "tv" ? (suggestion?.tv_dest ?? "") : (suggestion?.movie_dest ?? "");
+      (t === "tv"
+        ? suggestion?.tv_dest
+        : t === "classic"
+          ? suggestion?.classic_dest
+          : suggestion?.movie_dest) ?? "";
     let newDest: string;
     if (t === "tv") {
       const year =
@@ -1367,7 +1376,10 @@ export default function AnalysisRow({
               TIPO DE CONTENIDO
             </div>
             <div style={{ display: "flex", gap: 6 }}>
-              {(["movie", "tv", "documentary"] as MediaType[]).map((t) => {
+              {MEDIA_TYPES.filter(
+                // Only for servers that have a classics folder.
+                (t) => t !== "classic" || !!suggestion?.classic_dest,
+              ).map((t) => {
                 const active = mediaType === t;
                 return (
                   <button

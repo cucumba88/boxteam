@@ -4,6 +4,7 @@ const messages = {
   "nav.all": { es: "Todo", en: "All" },
   "nav.movies": { es: "Películas", en: "Movies" },
   "nav.tv": { es: "Series", en: "TV Shows" },
+  "nav.classics": { es: "Cine clásico", en: "Classic films" },
   "nav.docs": { es: "Documentales", en: "Documentaries" },
   "nav.downloads": { es: "Descargas", en: "Downloads" },
   "nav.discover": { es: "Descubrir", en: "Discover" },
@@ -1256,6 +1257,11 @@ const messages = {
   "settings.ignore": { es: "Ignorar", en: "Ignore" },
   "settings.movies": { es: "Películas", en: "Movies" },
   "settings.tvShows": { es: "Series", en: "TV Shows" },
+  "settings.classics": { es: "Cine clásico", en: "Classic films" },
+  "settings.classicsPlaceholder": {
+    es: "Vacío: la misma carpeta que Películas",
+    en: "Empty: same folder as Movies",
+  },
   "settings.documentaries": { es: "Documentales", en: "Documentaries" },
   "settings.mixed": { es: "Mixto (auto-detectar)", en: "Mixed (auto-detect)" },
   "settings.footerHelp": {

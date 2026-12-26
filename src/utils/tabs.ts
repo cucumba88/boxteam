@@ -5,6 +5,7 @@ import {
   Compass,
   Download,
   FileText,
+  Film,
   Inbox,
   LayoutGrid,
   List,
@@ -16,6 +17,7 @@ import {
 export type TabId =
   | "all"
   | "movie"
+  | "classic"
   | "tv"
   | "documentary"
   | "discover"
@@ -26,11 +28,12 @@ export type TabId =
   | "lists"
   | "uploads";
 
-export type SortableTab = "all" | "movie" | "tv" | "documentary" | "watchlist";
+export type SortableTab = "all" | "movie" | "classic" | "tv" | "documentary" | "watchlist";
 
 export const SORTABLE_TABS: SortableTab[] = [
   "all",
   "movie",
+  "classic",
   "tv",
   "documentary",
   "watchlist",
@@ -45,6 +48,7 @@ export interface TabDef {
 export const TABS: TabDef[] = [
   { id: "all", labelKey: "nav.all", icon: LayoutGrid },
   { id: "movie", labelKey: "nav.movies", icon: Clapperboard },
+  { id: "classic", labelKey: "nav.classics", icon: Film },
   { id: "tv", labelKey: "nav.tv", icon: Tv2 },
   { id: "documentary", labelKey: "nav.docs", icon: FileText },
   { id: "discover", labelKey: "nav.discover", icon: Compass },
@@ -61,6 +65,7 @@ export const TABS: TabDef[] = [
 export const TAB_SLUGS: Record<TabId, string> = {
   all: "/",
   movie: "/peliculas",
+  classic: "/cine-clasico",
   tv: "/series",
   documentary: "/documentales",
   discover: "/descubrir",
