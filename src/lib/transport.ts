@@ -187,6 +187,7 @@ export const WEB_ROUTES: Record<
       preferred_release_types: a.preferredReleaseTypes,
       min_size_gb: a.minSizeGb,
       max_size_gb: a.maxSizeGb,
+      allow_upgrades: a.allowUpgrades,
     },
   ],
   update_quality_profile: (a) => [
@@ -202,6 +203,7 @@ export const WEB_ROUTES: Record<
       preferred_release_types: a.preferredReleaseTypes,
       min_size_gb: a.minSizeGb,
       max_size_gb: a.maxSizeGb,
+      allow_upgrades: a.allowUpgrades,
     },
   ],
   delete_quality_profile: (a) => ["DELETE", `/quality-profiles/${a.id}`],

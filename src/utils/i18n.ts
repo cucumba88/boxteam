@@ -1630,8 +1630,12 @@ const messages = {
     en: "Auto-download on indexing",
   },
   "watchlist.autoDownloadHint": {
-    es: "Baja una sola versión de cada episodio o película: la mejor que cumpla el perfil. Si más adelante llega una mejor, sustituye a la anterior. Lo que descargues tú a mano no se toca.",
-    en: "Downloads a single version of each episode or movie: the best one that fits the profile. If a better one arrives later, it replaces the previous one. Anything you download by hand is left alone.",
+    es: "Baja una sola versión de cada episodio o película: la mejor que cumpla el perfil.",
+    en: "Downloads a single version of each episode or movie: the best one that fits the profile.",
+  },
+  "watchlist.autoDownloadUpgradesHint": {
+    es: "Si más adelante llega una mejor, sustituye a la anterior.",
+    en: "If a better one arrives later, it replaces the previous one.",
   },
   "watchlist.qualityProfile": {
     es: "Perfil de calidad",
@@ -1756,6 +1760,14 @@ const messages = {
     en: "Preferred release types (ordered)",
   },
   "qualityProfile.preferHdr": { es: "Preferir HDR", en: "Prefer HDR" },
+  "qualityProfile.allowUpgrades": {
+    es: "Mejorar lo ya descargado",
+    en: "Upgrade existing downloads",
+  },
+  "qualityProfile.allowUpgradesHint": {
+    es: "Si aparece una versión que encaja mejor en este perfil, la descarga automática la baja y borra la anterior cuando termina. Lo que descargues a mano no se toca.",
+    en: "If a version that fits this profile better shows up, auto-download fetches it and deletes the previous one once finished. Anything you download by hand is left alone.",
+  },
   "qualityProfile.maxSizeGb": { es: "Tamaño máximo (GB)", en: "Max size (GB)" },
   "qualityProfile.minSizeGb": { es: "Tamaño mínimo (GB)", en: "Min size (GB)" },
   "qualityProfile.cancel": { es: "Cancelar", en: "Cancel" },

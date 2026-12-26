@@ -446,6 +446,8 @@ export default function WatchlistAddModal({
             </div>
               <p style={{ margin: "-4px 0 0", fontSize: 12, lineHeight: 1.5, color: "var(--color-text-muted)" }}>
                 {t(language, "watchlist.autoDownloadHint")}
+                {profiles.some((p) => p.id === profileId && p.allow_upgrades) &&
+                  ` ${t(language, "watchlist.autoDownloadUpgradesHint")}`}
               </p>
 
             {/* Quality profile — dropdown + always-available "Nuevo perfil" */}
