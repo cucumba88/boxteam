@@ -314,6 +314,14 @@ async fn receive(
                     Ok(Some(l)) if l.trim().eq_ignore_ascii_case("ABOR") => {
                         state.lock().unwrap().log.push("ABOR".into());
                         aborted = true;
+                        // ABOR can win the race against data that was sent
+                        // before it. Store the first block anyway, so a test
+                        // that pauses always leaves a partial file.
+                        if received == 0 && cut_at.is_none() {
+                            if let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(1), conn.read(&mut buf)).await {
+                                state.lock().unwrap().files.entry(path.to_string()).or_default().extend_from_slice(&buf[..n]);
+                            }
+                        }
                         break;
                     }
                     Ok(Some(_)) => {}
