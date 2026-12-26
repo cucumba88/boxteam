@@ -317,6 +317,7 @@ pub(crate) fn spawn_download_job_pub(
                     q.items.iter().find(|i| i.id == id).cloned()
                 };
                 persist_download_state(&db, &queue_state);
+                remove_replaced_copies(&db, &queue_state, id);
                 if let Some(item) = finished {
                     if !had_file || moved.load(Ordering::SeqCst) {
                         crate::stats::download_ended(&db, &item);
@@ -354,6 +355,21 @@ pub(crate) fn spawn_download_job_pub(
             }
         }
     });
+}
+
+/// After an improvement has arrived whole, deletes the copies it replaces.
+fn remove_replaced_copies(db: &crate::db::Db, queue_state: &crate::downloads::SharedQueue, id: u64) {
+    let old = queue_state.lock().unwrap().take_replaced(id);
+    if old.is_empty() {
+        return;
+    }
+    for path in old {
+        match std::fs::remove_file(&path) {
+            Ok(()) => println!("[watchlist] replaced by a better version: {path}"),
+            Err(e) => eprintln!("[watchlist] could not delete the replaced copy {path}: {e}"),
+        }
+    }
+    persist_download_state(db, queue_state);
 }
 
 /// Deletes the partial file of a cancelled or removed download once its job,
@@ -4252,7 +4268,12 @@ pub async fn trigger_watchlist_auto_downloads(
     queue: crate::downloads::SharedQueue,
     window: Option<tauri::WebviewWindow>,
 ) {
-    use crate::watchlist_quality::{fallback_profile, pick_best};
+    use crate::watchlist_quality::{choose, fallback_profile, KnownCopy};
+
+    // Saving a followed title and an index pass can both get here at once;
+    // each has to see what the other queued.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = ONE_AT_A_TIME.lock().await;
 
     let profiles: std::collections::HashMap<i64, crate::db::QualityProfile> =
         match db.get_quality_profiles() {
@@ -4310,99 +4331,131 @@ pub async fn trigger_watchlist_auto_downloads(
         let profile_id = group[0].profile_id;
         let profile = profiles.get(&profile_id).unwrap_or(&fallback_profile);
 
-        // Best release by quality score; none when hard filters reject all.
-        let Some(best) = pick_best(&group, profile) else {
-            continue;
-        };
-        let item = &group[best];
-        let config = match db.load_config_for(item.account_id) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("[watchlist] auto-download: account of '{}': {e}", item.filename);
-                continue;
+        // Releases that can be saved, each with its account's settings and
+        // the local file it would be.
+        let mut releases = Vec::new();
+        let mut configs = Vec::new();
+        let mut paths = Vec::new();
+        for c in group {
+            let config = match db.load_config_for(c.account_id) {
+                Ok(config) => config,
+                Err(e) => {
+                    eprintln!("[watchlist] auto-download: account of '{}': {e}", c.filename);
+                    continue;
+                }
+            };
+            match compute_local_path(&config, &c.ftp_path, &c.filename, c.media_type.as_deref(), c.tmdb_genres.as_deref()) {
+                Ok(p) => paths.push(p.to_string_lossy().to_string()),
+                Err(e) => {
+                    eprintln!("[watchlist] auto-download: local_path error for {}: {e}", c.ftp_path);
+                    continue;
+                }
             }
-        };
+            releases.push(c);
+            configs.push(config);
+        }
+        let Some(first) = releases.first() else { continue };
 
         // Stable, root-independent identity for grab-history dedup.
-        let rel_of = |c: &crate::db::WatchlistAutoItem| {
-            c.ftp_relative_path.clone().unwrap_or_else(|| {
-                crate::db::Db::compute_relative_path(&c.ftp_path, &config.ftp_root)
-            })
-        };
-        let rel = rel_of(item);
-
-        // Skip if this piece of content (any release of this movie/episode)
-        // was already auto-grabbed in a previous run. This is the primary
-        // guard against re-downloading the whole watchlist after a version
-        // upgrade, and it also stops a second release of an episode that was
-        // already grabbed (e.g. a new 1080p after the 720p) from being
-        // downloaded again as a duplicate.
-        if let Some(prev) = group.iter().find(|c| {
-            db.is_watchlist_grabbed(&rel_of(c)).unwrap_or(false)
-                || c.season.zip(c.episode).is_some_and(|(s, e)| {
-                    db.is_watchlist_episode_grabbed(c.tmdb_id, s, e).unwrap_or(false)
-                })
-        }) {
-            println!("[watchlist] auto-download: '{}' already grabbed previously ('{}'), skipping",
-                item.filename, prev.filename);
-            continue;
-        }
-
-        let local_path = match compute_local_path(
-            &config,
-            &item.ftp_path,
-            &item.filename,
-            item.media_type.as_deref(),
-            item.tmdb_genres.as_deref(),
-        ) {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("[watchlist] auto-download: local_path error for {}: {e}", item.ftp_path);
+        let rels: Vec<String> = releases.iter().zip(&configs)
+            .map(|(c, config)| c.ftp_relative_path.clone()
+                .unwrap_or_else(|| crate::db::Db::compute_relative_path(&c.ftp_path, &config.ftp_root)))
+            .collect();
+        // If the history can't be read, downloading blindly could repeat
+        // everything: leave this title for the next pass.
+        let tried: Result<Vec<bool>, String> = rels.iter().map(|r| db.is_watchlist_grabbed(r)).collect();
+        let grabs = db.watchlist_grabs_of(first.tmdb_id, first.season, first.episode);
+        let (tried, grabs) = match (tried, grabs) {
+            (Ok(t), Ok(g)) => (t, g),
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("[watchlist] auto-download: grab history of '{}': {e}", first.filename);
                 continue;
             }
         };
 
-        // Skip if file already exists at destination
-        if local_path.exists() {
-            println!("[watchlist] auto-download: '{}' already exists at '{}', skipping",
-                item.filename, local_path.display());
-            continue;
-        }
-
-        if let Some(parent) = local_path.parent() {
-            std::fs::create_dir_all(parent).ok();
-        }
-
-        let local_str = local_path.to_string_lossy().to_string();
-
-        // Skip if already Queued or Downloading (also under another FTP
-        // folder that saves to the same local file).
-        {
+        // Every copy there is of this film or episode: fetched before, picked
+        // by hand, or on its way.
+        let copies: Vec<KnownCopy> = {
             let q = queue.lock().unwrap();
-            if q.find_active_for(item.account_id, &item.ftp_path, &local_str).is_some()
-                || q.find_paused_for(item.account_id, &item.ftp_path, &local_str).is_some()
-            {
-                println!("[watchlist] auto-download: '{}' already in queue, skipping", item.filename);
-                continue;
+            let entry = |ftp_path: &str, local: &str| q.items.iter().rev()
+                .find(|i| i.ftp_path == ftp_path || i.local_path == local);
+            let copy = |release: crate::db::WatchlistAutoItem, local: &str, grabbed: bool| {
+                let item = entry(&release.ftp_path, local);
+                let local_path = item.map_or_else(|| local.to_string(), |i| i.local_path.clone());
+                KnownCopy {
+                    on_disk: std::path::Path::new(&local_path).exists(),
+                    busy: item.is_some_and(|i| matches!(
+                        i.status,
+                        crate::downloads::DownloadStatus::Queued
+                            | crate::downloads::DownloadStatus::Downloading
+                            | crate::downloads::DownloadStatus::Paused
+                    )),
+                    automatic: grabbed && item.map_or(true, |i| i.requested_by.is_none()),
+                    local_path,
+                    release,
+                }
+            };
+            let mut copies: Vec<KnownCopy> = releases.iter().zip(&paths)
+                .map(|(c, p)| copy(c.clone(), p, grabs.iter().any(|g| g.ftp_path == c.ftp_path)))
+                .filter(|c| c.on_disk || c.busy)
+                .collect();
+            for g in &grabs {
+                if releases.iter().any(|c| c.ftp_path == g.ftp_path) {
+                    continue;
+                }
+                // No longer on the server, or under another name: what it was
+                // is read from its file name.
+                let p = crate::parser::parse_media_path(&g.ftp_path, &g.filename);
+                let mut old = first.clone();
+                old.ftp_path = g.ftp_path.clone();
+                old.filename = g.filename.clone();
+                old.resolution = p.resolution;
+                old.release_type = p.release_type;
+                old.hdr = p.hdr;
+                old.codec = p.codec;
+                old.audio_codec = p.audio_codec;
+                old.size_bytes = None;
+                let Ok(local) = compute_local_path(
+                    &configs[0], &g.ftp_path, &g.filename, old.media_type.as_deref(), old.tmdb_genres.as_deref(),
+                ) else { continue };
+                let mut c = copy(old, &local.to_string_lossy(), true);
+                c.release.size_bytes = std::fs::metadata(&c.local_path).ok().map(|m| m.len() as i64);
+                copies.push(c);
             }
+            copies
+        };
+
+        let Some(pick) = choose(&releases, &tried, &paths, &copies, profile) else { continue };
+        let item = &releases[pick.index];
+        let config = &configs[pick.index];
+        let rel = &rels[pick.index];
+        let local_str = paths[pick.index].clone();
+        if !pick.replaces.is_empty() {
+            println!("[watchlist] auto-download: '{}' improves on {:?}", item.filename, pick.replaces);
+        }
+
+        if let Some(parent) = std::path::Path::new(&local_str).parent() {
+            std::fs::create_dir_all(parent).ok();
         }
 
         let (id, semaphore, cancel_flag) = {
             let mut q = queue.lock().unwrap();
-            q.add(
+            let added = q.add(
                 item.account_id,
                 item.ftp_path.clone(),
                 item.filename.clone(),
                 local_str.clone(),
                 item.media_title.clone(),
-            )
+            );
+            q.set_replaces(added.0, pick.replaces);
+            added
         };
 
         persist_download_state(&db, &queue);
 
         // Record the grab so this release is never auto-downloaded again, even
         // if the file is later moved/deleted or its computed path changes.
-        db.record_watchlist_grab(&rel, &item.ftp_path, item.tmdb_id, &item.filename).ok();
+        db.record_watchlist_grab(rel, &item.ftp_path, item.tmdb_id, &item.filename).ok();
 
         if let Some(ref w) = window {
             let q = queue.lock().unwrap();
@@ -7726,6 +7779,102 @@ mod download_job_tests {
         fn drop(&mut self) {
             std::fs::remove_dir_all(&self.dir).ok();
         }
+    }
+
+    const HD: &str = "Show (2024) S01E01 1080p WEB-DL.mkv";
+    const UHD: &str = "Show (2024) S01E01 2160p WEB-DL.mkv";
+
+    impl Rig {
+        fn follow(&self) {
+            self.db.set_config_for_tests("download_folder", &self.dir.to_string_lossy());
+            self.db.add_watchlist_item(0, 7, "tv", "Show", None, None, None, None, None, None,
+                None, Some(1), "all", true, 99).expect("follow");
+        }
+        /// A version of the episode shows up on the server and is indexed.
+        fn arrives(&self, name: &str, res: &str) {
+            let path = format!("/TV/{name}");
+            self.ftp.put(&path, film());
+            self.db.conn().unwrap().execute(
+                "INSERT INTO media_items (ftp_path, ftp_relative_path, filename, tmdb_id, tmdb_type, media_type, season, episode, resolution, release_type, size_bytes)
+                 VALUES (?1, substr(?1, 2), ?2, 7, 'tv', 'tv', 1, 1, ?3, 'WEB-DL', ?4)",
+                rusqlite::params![path, name, res, film().len() as i64],
+            ).expect("index");
+        }
+        async fn pass(&self) {
+            trigger_watchlist_auto_downloads(self.db.clone(), self.queue.clone(), None).await;
+            self.until("queue idle", || self.queue.lock().unwrap().items.iter()
+                .all(|i| i.status == DownloadStatus::Done && i.replaces.is_empty())).await;
+        }
+        fn on_disk(&self) -> Vec<String> {
+            fn walk(d: &std::path::Path, out: &mut Vec<String>) {
+                for e in std::fs::read_dir(d).unwrap().flatten() {
+                    if e.path().is_dir() { walk(&e.path(), out) } else { out.push(e.file_name().to_string_lossy().to_string()) }
+                }
+            }
+            let mut out = Vec::new();
+            walk(&self.dir, &mut out);
+            out.sort();
+            out
+        }
+        fn listed(&self) -> Vec<String> {
+            self.queue.lock().unwrap().items.iter().map(|i| i.filename.clone()).collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn following_downloads_one_version_when_both_are_there() {
+        let r = rig("follow-both", Behaviour::default(), 2).await;
+        r.follow();
+        r.arrives(HD, "1080P");
+        r.arrives(UHD, "2160P");
+        r.pass().await;
+        r.pass().await;
+        assert_eq!(r.on_disk(), [UHD]);
+    }
+
+    #[tokio::test]
+    async fn a_better_version_replaces_the_followed_copy_once_complete() {
+        let r = rig("follow-better", Behaviour::default(), 2).await;
+        r.follow();
+        r.arrives(HD, "1080P");
+        r.pass().await;
+        assert_eq!(r.on_disk(), [HD]);
+        r.arrives(UHD, "2160P");
+        r.pass().await;
+        assert_eq!(r.on_disk(), [UHD]);
+        assert_eq!(r.listed(), [UHD], "the old entry goes too, not to 'failed'");
+        r.pass().await;
+        assert_eq!(r.on_disk(), [UHD]);
+    }
+
+    #[tokio::test]
+    async fn a_better_version_that_fails_keeps_the_old_copy() {
+        let r = rig("follow-fails", Behaviour::default(), 2).await;
+        r.follow();
+        r.arrives(HD, "1080P");
+        r.pass().await;
+        r.arrives(UHD, "2160P");
+        r.db.conn().unwrap().execute(
+            "UPDATE media_items SET ftp_path = '/TV/missing/' || filename WHERE filename = ?1", [UHD]).expect("break");
+        trigger_watchlist_auto_downloads(r.db.clone(), r.queue.clone(), None).await;
+        r.until("failure", || r.queue.lock().unwrap().items.iter().any(|i| i.status == DownloadStatus::Error)).await;
+        assert_eq!(r.on_disk(), [HD]);
+    }
+
+    #[tokio::test]
+    async fn a_version_downloaded_by_hand_is_enough() {
+        let r = rig("follow-hand", Behaviour::default(), 2).await;
+        r.follow();
+        r.arrives(HD, "1080P");
+        r.arrives(UHD, "2160P");
+        let config = r.db.load_config().unwrap();
+        let local = compute_local_path(&config, &format!("/TV/{HD}"), HD, Some("tv"), None).unwrap();
+        std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+        let id = r.start(&format!("/TV/{HD}"), &local.to_string_lossy());
+        r.queue.lock().unwrap().set_requested_by(id, 0);
+        r.pass().await;
+        r.pass().await;
+        assert_eq!(r.on_disk(), [HD]);
     }
 
     #[tokio::test]

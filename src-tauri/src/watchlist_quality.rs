@@ -187,9 +187,150 @@ pub fn pick_best(group: &[WatchlistAutoItem], profile: &QualityProfile) -> Optio
     best.map(|(_, i)| i)
 }
 
+/// A copy of the film or episode that was already fetched or is on its way.
+pub struct KnownCopy {
+    pub release: WatchlistAutoItem,
+    pub local_path: String,
+    pub on_disk: bool,
+    /// Waiting, downloading or paused.
+    pub busy: bool,
+    /// Fetched by the auto-download, not picked by hand.
+    pub automatic: bool,
+}
+
+/// What to download for one film or episode.
+#[derive(Debug, PartialEq)]
+pub struct Pick {
+    pub index: usize,
+    /// Local copies the new one makes redundant.
+    pub replaces: Vec<String>,
+}
+
+fn has_several_episodes(item: &WatchlistAutoItem) -> bool {
+    crate::parser::parse_media_path(&item.ftp_path, &item.filename).episode_end.is_some()
+}
+
+/// Chooses the one release worth downloading, or `None` to leave things as
+/// they are. With nothing fetched yet it is the best one for the profile;
+/// afterwards, only a release not `tried` before that scores higher than the
+/// copy on disk, without ever lowering its resolution.
+///
+/// A copy picked by hand stays (it was somebody's choice), and so does a film
+/// or episode whose file is gone: it was watched and deleted, or moved.
+/// Files with several episodes are left alone, because replacing one would
+/// take the other episodes with it.
+pub fn choose(
+    group: &[WatchlistAutoItem],
+    tried: &[bool],
+    local_paths: &[String],
+    copies: &[KnownCopy],
+    profile: &QualityProfile,
+) -> Option<Pick> {
+    if copies.is_empty() && !tried.contains(&true) {
+        return pick_best(group, profile).map(|index| Pick { index, replaces: Vec::new() });
+    }
+    let held: Vec<&KnownCopy> = copies.iter().filter(|c| c.on_disk).collect();
+    if held.is_empty()
+        || copies.iter().any(|c| c.busy)
+        || held.iter().any(|c| !c.automatic || has_several_episodes(&c.release))
+    {
+        return None;
+    }
+    let improves = |i: usize, score: u32| {
+        !tried[i]
+            && !has_several_episodes(&group[i])
+            && held.iter().all(|c| {
+                c.local_path != local_paths[i]
+                    && resolution_score(group[i].resolution.as_deref())
+                        >= resolution_score(c.release.resolution.as_deref())
+                    && score_candidate(&c.release, profile).map_or(true, |s| score > s)
+            })
+    };
+    let mut best: Option<(u32, usize)> = None;
+    for (i, c) in group.iter().enumerate() {
+        if let Some(s) = score_candidate(c, profile) {
+            if improves(i, s) && best.map_or(true, |(b, _)| s > b) {
+                best = Some((s, i));
+            }
+        }
+    }
+    best.map(|(_, index)| Pick {
+        index,
+        replaces: held.iter().map(|c| c.local_path.clone()).collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn copy(release: WatchlistAutoItem) -> KnownCopy {
+        KnownCopy { local_path: format!("/dl/{}", release.filename), release, on_disk: true, busy: false, automatic: true }
+    }
+
+    fn choose_with(group: &[WatchlistAutoItem], tried: &[bool], copies: &[KnownCopy], p: &QualityProfile) -> Option<Pick> {
+        let paths: Vec<String> = group.iter().map(|g| format!("/dl/{}", g.filename)).collect();
+        choose(group, tried, &paths, copies, p)
+    }
+
+    fn hd() -> WatchlistAutoItem {
+        release("hd.mkv", "1080p", "WEB-DL", "", "", None, 4.0)
+    }
+    fn uhd() -> WatchlistAutoItem {
+        release("uhd.mkv", "2160p", "WEB-DL", "", "", None, 15.0)
+    }
+
+    #[test]
+    fn both_versions_at_once_download_only_the_best() {
+        let pick = choose_with(&[hd(), uhd()], &[false, false], &[], &fallback_profile());
+        assert_eq!(pick, Some(Pick { index: 1, replaces: vec![] }));
+    }
+
+    #[test]
+    fn a_better_version_that_arrives_later_replaces_the_copy() {
+        let pick = choose_with(&[hd(), uhd()], &[true, false], &[copy(hd())], &fallback_profile());
+        assert_eq!(pick, Some(Pick { index: 1, replaces: vec!["/dl/hd.mkv".into()] }));
+        // Also when the old one is no longer on the server.
+        let pick = choose_with(&[uhd()], &[false], &[copy(hd())], &fallback_profile());
+        assert_eq!(pick, Some(Pick { index: 0, replaces: vec!["/dl/hd.mkv".into()] }));
+    }
+
+    #[test]
+    fn worse_equal_or_rejected_versions_are_not_an_improvement() {
+        let any = fallback_profile();
+        assert_eq!(choose_with(&[hd(), uhd()], &[false, true], &[copy(uhd())], &any), None);
+        let twin = release("twin.mkv", "1080p", "WEB-DL", "", "", None, 4.0);
+        assert_eq!(choose_with(&[hd(), twin], &[true, false], &[copy(hd())], &any), None);
+        let small = profile(|p| p.max_size_gb = Some(8.0));
+        assert_eq!(choose_with(&[hd(), uhd()], &[true, false], &[copy(hd())], &small), None);
+    }
+
+    #[test]
+    fn a_profile_that_prefers_1080_never_swaps_in_either_direction() {
+        let p = profile(|p| p.preferred_resolution = Some("1080P".into()));
+        assert_eq!(choose_with(&[hd(), uhd()], &[true, false], &[copy(hd())], &p), None);
+        assert_eq!(choose_with(&[hd(), uhd()], &[false, true], &[copy(uhd())], &p), None);
+    }
+
+    #[test]
+    fn copies_by_hand_gone_busy_or_already_tried_are_left_alone() {
+        let any = fallback_profile();
+        let group = [hd(), uhd()];
+        let by_hand = KnownCopy { automatic: false, ..copy(hd()) };
+        assert_eq!(choose_with(&group, &[false, false], &[by_hand], &any), None);
+        let gone = KnownCopy { on_disk: false, ..copy(hd()) };
+        assert_eq!(choose_with(&group, &[true, false], &[gone], &any), None);
+        let busy = KnownCopy { on_disk: false, busy: true, ..copy(uhd()) };
+        assert_eq!(choose_with(&group, &[true, false], &[copy(hd()), busy], &any), None);
+        assert_eq!(choose_with(&group, &[true, true], &[copy(hd())], &any), None, "a failed improvement is not retried forever");
+        assert_eq!(choose_with(&group, &[true, false], &[], &any), None);
+    }
+
+    #[test]
+    fn files_with_several_episodes_are_never_replaced() {
+        let double = release("Show S01E01-E02 1080p.mkv", "1080p", "WEB-DL", "", "", None, 8.0);
+        assert_eq!(choose_with(&[uhd()], &[false], &[copy(double)], &fallback_profile()), None);
+    }
 
     const GB: i64 = 1024 * 1024 * 1024;
 
