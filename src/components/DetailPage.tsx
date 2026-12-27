@@ -389,7 +389,6 @@ export default function DetailPage({
         <button
           type="button"
           onClick={onClose}
-          aria-label={t(language, "common.cancel")}
           style={{
             display: "inline-flex",
             alignItems: "center",

@@ -1,3 +1,5 @@
+import { useIsMobile } from "../../hooks/useIsMobile";
+import LoadFailed from "../../components/LoadFailed";
 import { useState, useEffect } from "react";
 import {
   AlertTriangle,
@@ -46,6 +48,8 @@ interface UploadsTabProps {
   uploads: UploadItem[];
   /** The queue has been read: an empty one is really empty. */
   ready: boolean;
+  failed: boolean;
+  onReload: () => void;
   language: AppLanguage;
   /** Result of the FTP write probe done by the library (null = checking). */
   writeOk: boolean | null;
@@ -73,6 +77,8 @@ interface UploadsTabProps {
 export default function UploadsTab({
   uploads,
   ready,
+  failed,
+  onReload,
   language,
   writeOk,
   onCancel,
@@ -218,6 +224,7 @@ export default function UploadsTab({
     );
   };
 
+  const isMobile = useIsMobile();
   const shown = (n: number) => (ready ? n : undefined);
 
   return (
@@ -298,7 +305,8 @@ export default function UploadsTab({
       />
 
       <TransferBody>
-        <TransferStats
+        {/* On a phone the filter chips already carry the numbers. */}
+        {!isMobile && <TransferStats
           ready={ready}
           stats={[
             { icon: Loader2, label: es ? "Subiendo" : "Uploading", value: uploading, tone: "primary" },
@@ -309,9 +317,11 @@ export default function UploadsTab({
             { icon: Check, label: es ? "Completadas" : "Done", value: done, tone: "success" },
             { icon: X, label: es ? "Con error" : "Failed", value: errors, tone: "danger" },
           ]}
-        />
+        />}
 
-        {uploads.length === 0 && !ready ? (
+        {failed ? (
+          <LoadFailed language={language} onRetry={onReload} />
+        ) : uploads.length === 0 && !ready ? (
           <SkeletonRows label={t(language, "common.loading")} />
         ) : uploads.length === 0 ? (
           <TransferEmpty

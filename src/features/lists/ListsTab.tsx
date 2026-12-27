@@ -1,3 +1,4 @@
+import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useState } from "react";
 import { List as ListIcon, Plus, Settings as SettingsIcon } from "lucide-react";
 import Button from "../../components/ui/Button";
@@ -30,6 +31,8 @@ export default function ListsTab({
   language,
   accounts,
   accountsLoading,
+  accountsFailed,
+  onRetryAccounts,
   libraryKeys,
   onOpenTitle,
   onOpenSettings,
@@ -38,6 +41,9 @@ export default function ListsTab({
   /** FTP accounts signed in on their request server. */
   accounts: number[];
   accountsLoading: boolean;
+  /** Why they could not be read, or "". */
+  accountsFailed: string;
+  onRetryAccounts: () => void;
   /** "movie:603" of every title on the FTP. */
   libraryKeys: Set<string>;
   onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
@@ -69,6 +75,9 @@ export default function ListsTab({
     };
   }, []);
 
+  if (account == null && accountsFailed) {
+    return <LoadFailed language={language} detail={accountsFailed} onRetry={onRetryAccounts} />;
+  }
   if (account == null && accountsLoading) {
     return (
       <div className="lists-tab">
@@ -141,7 +150,8 @@ export default function ListsTab({
               )}
             </div>
           </header>
-          {error && (
+          {error && index === undefined && <LoadFailed language={language} detail={error} onRetry={() => void refresh()} />}
+          {error && index !== undefined && (
             <p role="alert" className="lists-note">
               {error}
             </p>

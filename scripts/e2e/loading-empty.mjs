@@ -11,6 +11,7 @@
 //   2. The menu keeps last time's sections while the server answers.
 //   3. An empty section says so without blaming filters nobody set; search and
 //      filters each offer their own way out.
+//   4. What could not be read says so, in Spanish, with a way to try again.
 
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -75,11 +76,15 @@ const API = {
 };
 const BARE = { "/api/uploads": { paused: false, queue_mode: false, items: [] }, "/api/peticiones/account": null, "/api/peticiones/accounts": [] };
 
+/** Answers for `over`: a proxy error, and no connection. */
+const FAIL = Symbol("502");
+const GONE = Symbol("offline");
+
 const browser = await chromium.launch({ executablePath: process.env.BOXTEAM_E2E_BROWSER || undefined });
 const pageErrors = [];
 async function open(path, over = {}, { delay = 0, width = 393, height = 852, last = [] } = {}) {
   const mobile = width < 768;
-  const page = await browser.newPage({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile, colorScheme: "dark" });
+  const page = await browser.newPage({ locale: "es-ES", viewport: { width, height }, isMobile: mobile, hasTouch: mobile, colorScheme: "dark" });
   page.setDefaultTimeout(8000);
   page.on("pageerror", (e) => pageErrors.push(e.message));
   await page.routeWebSocket(/\/api\/ws/, () => {});
@@ -87,6 +92,8 @@ async function open(path, over = {}, { delay = 0, width = 393, height = 852, las
   await page.route(/\/api\//, async (r) => {
     const at = new URL(r.request().url()).pathname;
     if (delay && !/auth|server-info|settings/.test(at)) await new Promise((k) => setTimeout(k, delay));
+    if (over[at] === FAIL) return r.fulfill({ status: 502, contentType: "text/html", body: "<h1>Bad Gateway</h1>" }).catch(() => {});
+    if (over[at] === GONE) return r.abort().catch(() => {});
     await r.fulfill({ contentType: "application/json", body: JSON.stringify(at in over ? over[at] : (API[at] ?? [])) }).catch(() => {});
   });
   await page.addInitScript((sections) => {
@@ -156,6 +163,50 @@ try {
     check("a library without files offers to refresh it", async () => {
       const page = await open("", { "/api/media": [] });
       await page.getByText("Tu biblioteca está vacía").waitFor();
+      await page.close();
+    }),
+  ]);
+  // Apart, so that not every page opens at once.
+  await Promise.all([
+    ...[
+      ["", "/api/media"],
+      ["watchlist", "/api/watchlist"],
+      ["descargas", "/api/downloads"],
+      ["subidas", "/api/uploads"],
+      ["listas", "/api/lists"],
+      ["peticiones", "/api/peticiones/accounts"],
+      ["listas", "/api/peticiones/accounts"],
+      ["estadisticas", "/api/peticiones/accounts"],
+    ].flatMap(([path, api]) =>
+      [FAIL, GONE].map((how) =>
+        check(`not read is not empty: /${path}, ${api} ${how.description}`, async () => {
+          const over = { [api]: how };
+          const page = await open(path, over, both);
+          await page.getByText("No se ha podido cargar").waitFor();
+          assert.ok(await page.getByRole("button", { name: "Reintentar" }).evaluate((el) => el.getBoundingClientRect().bottom < innerHeight - 60), "in sight");
+          const text = await page.locator("body").innerText();
+          assert.doesNotMatch(text, /Aún no|Todavía no|vacía|sin configurar|Conecta tu cuenta|Failed|Internal|Gateway/);
+          if (path) assert.equal(new URL(page.url()).pathname, `/${path}`);
+          await shot(page, `failed-${path || "library"}-${how.description}`);
+          delete over[api];
+          // The queues also come back by themselves, maybe before the click.
+          await page.getByRole("button", { name: "Reintentar" }).click({ timeout: 1000 }).catch(() => {});
+          await page.getByText("No se ha podido cargar").waitFor({ state: "detached" });
+          await page.close();
+        }),
+      ),
+    ),
+    check("Descubrir without titles says so", async () => {
+      const page = await open("descubrir", { "/api/discover": [] });
+      await page.getByText("Nada que descubrir aquí").waitFor();
+      await shot(page, "empty-discover");
+      await page.close();
+    }),
+    check("the start screen gives up waiting", async () => {
+      const page = await open("", { "/api/server-info": GONE });
+      await page.getByRole("button", { name: "Reintentar" }).waitFor();
+      await page.getByText("No se puede conectar con BoxTeam").waitFor();
+      await shot(page, "start-offline");
       await page.close();
     }),
   ]);

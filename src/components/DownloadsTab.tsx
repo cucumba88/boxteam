@@ -1,3 +1,4 @@
+import LoadFailed from "./LoadFailed";
 import AccountTag from "../features/accounts/AccountTag";
 import { useState } from "react";
 import {
@@ -237,6 +238,8 @@ export default function DownloadsTab({
   language,
   downloads,
   ready,
+  failed,
+  onReload,
   posterOf,
   cancelDownload,
   pauseDownload,
@@ -249,6 +252,8 @@ export default function DownloadsTab({
   downloads: DownloadItem[];
   /** The queue has been read: an empty one is really empty. */
   ready: boolean;
+  failed: boolean;
+  onReload: () => void;
   /** TMDB poster path of the title in the library, if it is still there. */
   posterOf: (item: DownloadItem) => string | null;
   cancelDownload: (id: number) => Promise<unknown>;
@@ -392,7 +397,9 @@ export default function DownloadsTab({
           ]}
         />}
 
-        {downloads.length === 0 && !ready ? (
+        {failed ? (
+          <LoadFailed language={language} onRetry={onReload} />
+        ) : downloads.length === 0 && !ready ? (
           <SkeletonRows label={t(language, "common.loading")} />
         ) : downloads.length === 0 ? (
           <TransferEmpty

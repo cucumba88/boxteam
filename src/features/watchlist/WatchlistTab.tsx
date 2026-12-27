@@ -1,3 +1,4 @@
+import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bookmark, Plus, Search, X } from "lucide-react";
 import { TransferEmpty } from "../transfers/TransferUI";
@@ -365,8 +366,10 @@ export default function WatchlistTab({
           padding: isMobile ? "16px 14px 6.5rem" : "1.5rem",
         }}
       >
-        {top}
-        {watchlist.loading || topLoading ? (
+        {!watchlist.failed && top}
+        {watchlist.failed ? (
+          <LoadFailed language={language} onRetry={() => void watchlist.refresh()} />
+        ) : watchlist.loading || topLoading ? (
           <SkeletonCards label={t(language, "common.loading")} columns="repeat(auto-fill, minmax(140px, 1fr))" gap="18px 14px" />
         ) : filtered.length === 0 ? (
           <TransferEmpty

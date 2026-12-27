@@ -92,24 +92,37 @@ export interface UsePeticionesLinksReturn {
   links: PeticionesStatus[];
   /** FTP accounts to take requests from. Same array while they don't change. */
   connected: number[];
+  /** Until they are read for the first time, failures included. */
   loading: boolean;
+  /** Why they could not be read; "" once they are. */
+  failed: string;
+  refresh: () => void;
 }
 
 /** The caller's accounts on every FTP, for the screens that show them all. */
 export function usePeticionesLinks(): UsePeticionesLinksReturn {
   const [links, setLinks] = useState<PeticionesStatus[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const again = useCallback(() => {
+    setFailed("");
+    setAttempt((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let alive = true;
     const refresh = () => {
       call<PeticionesStatus[]>("list_peticiones_accounts")
         .then((list) => {
-          if (alive) setLinks(list);
+          if (!alive) return;
+          setLinks(list);
+          setFailed("");
+          setLoading(false);
         })
-        .catch((e: unknown) => console.error("[peticiones] accounts failed:", errorMessage(e)))
-        .finally(() => {
-          if (alive) setLoading(false);
+        .catch((e: unknown) => {
+          console.error("[peticiones] accounts failed:", errorMessage(e));
+          if (alive) setFailed(errorMessage(e));
         });
     };
     refresh();
@@ -119,13 +132,19 @@ export function usePeticionesLinks(): UsePeticionesLinksReturn {
       alive = false;
       for (const name of events) window.removeEventListener(name, refresh);
     };
-  }, []);
+  }, [attempt]);
 
   const key = connectedLinks(links)
     .map((l) => l.account_id)
     .join(",");
   const connected = useMemo(() => (key ? key.split(",").map(Number) : []), [key]);
-  return { links, connected, loading };
+  // Tries again by itself: the menu depends on it.
+  useEffect(() => {
+    if (!loading || !failed) return;
+    const timer = window.setTimeout(() => setAttempt((n) => n + 1), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [loading, failed, attempt]);
+  return { links, connected, loading, failed: loading ? failed : "", refresh: again };
 }
 
 /** Lets the tab report a session that ended on the server. */

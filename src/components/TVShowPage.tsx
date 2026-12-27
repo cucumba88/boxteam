@@ -269,6 +269,11 @@ interface Props {
  * sectioned content. Seasons live in a segmented control across the top of
  * the episodes section; selecting one filters the list below.
  */
+function countEpisodes(n: number, language: AppLanguage): string {
+  if (language === "es") return `${n} ${n === 1 ? "episodio" : "episodios"}`;
+  return `${n} ${n === 1 ? "episode" : "episodes"}`;
+}
+
 export default function TVShowPage({
   show,
   allEpisodes,
@@ -503,7 +508,6 @@ export default function TVShowPage({
         <button
           type="button"
           onClick={onClose}
-          aria-label="Back"
           style={{
             display: "inline-flex",
             alignItems: "center",
@@ -929,11 +933,10 @@ export default function TVShowPage({
                         }}
                       >
                         ·{" "}
-                        {section.groups.reduce(
-                          (n, g) => n + g.episodes.length,
-                          0,
-                        )}{" "}
-                        {language === "es" ? "episodios" : "episodes"}
+                        {countEpisodes(
+                          section.groups.reduce((n, g) => n + g.episodes.length, 0),
+                          language,
+                        )}
                       </span>
                     </h3>
                   )}
@@ -1222,8 +1225,8 @@ function ReleaseGroupBlock({
             <>
               <Download size={13} strokeWidth={2.2} aria-hidden="true" />
               {language === "es"
-                ? `Descargar ${downloadable.length}`
-                : `Download ${downloadable.length}`}
+                ? `Descargar ${countEpisodes(downloadable.length, language)}`
+                : `Download ${countEpisodes(downloadable.length, language)}`}
             </>
           )}
         </button>

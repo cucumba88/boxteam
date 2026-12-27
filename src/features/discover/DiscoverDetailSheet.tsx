@@ -134,7 +134,9 @@ export default function DiscoverDetailSheet({
           borderRadius: isMobile ? "var(--radius-lg) var(--radius-lg) 0 0" : "var(--radius-lg)",
           width: "100%",
           maxWidth: isMobile ? "100%" : 680,
-          maxHeight: isMobile ? "90vh" : "88vh",
+          maxHeight: isMobile ? "90dvh" : "88vh",
+          boxSizing: "border-box",
+          paddingBottom: isMobile ? "env(safe-area-inset-bottom, 0px)" : undefined,
           overflowY: "auto",
           boxShadow: "0 24px 60px rgba(0,0,0,0.5)",
         }}

@@ -1,3 +1,4 @@
+import Button from "./components/ui/Button";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -127,7 +128,7 @@ function WebRouter() {
   }, []);
 
   if (user === null || bootstrapRequired === null || (user !== false && hasConfig === null)) {
-    return <LoadingScreen />;
+    return <LoadingScreen remote />;
   }
 
   if (bootstrapRequired && user === false) {
@@ -524,7 +525,14 @@ function menuItemStyle(active: boolean): React.CSSProperties {
   };
 }
 
-function LoadingScreen() {
+/** `remote`: over the network, so it can also never arrive. */
+function LoadingScreen({ remote = false }: { remote?: boolean }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!remote) return;
+    const timer = window.setTimeout(() => setLate(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [remote]);
   // The user's language lives in the config we haven't loaded yet, so go by
   // the browser/OS locale for this one line.
   const language =
@@ -571,14 +579,21 @@ function LoadingScreen() {
         aria-live="polite"
         style={{
           marginTop: -8,
+          padding: "0 24px",
+          textAlign: "center",
           fontSize: 13,
           color: "var(--color-text-muted)",
           fontFamily: "var(--font-sans)",
           opacity: 0.85,
         }}
       >
-        {t(language, "startup.starting")}
+        {late
+          ? language === "es" ? "No se puede conectar con BoxTeam. Lo seguimos intentando." : "Can't reach BoxTeam. Still trying."
+          : t(language, "startup.starting")}
       </div>
+      {late && (
+        <Button onClick={() => window.location.reload()}>{language === "es" ? "Reintentar" : "Try again"}</Button>
+      )}
     </div>
   );
 }

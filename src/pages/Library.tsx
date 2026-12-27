@@ -1,3 +1,4 @@
+import LoadFailed from "../components/LoadFailed";
 import AccountFilter from "../features/accounts/AccountFilter";
 import { accountOf, accountsByTitle, compareVersions, fileKey, titleGroupKey } from "../features/accounts/accountItems";
 import { checkWritableAccounts, useFtpAccounts } from "../features/accounts/accountsStore";
@@ -503,6 +504,8 @@ export default function Library({
     appendLog,
     clearLog,
     initialLoading,
+    loadError,
+    reloadLibrary,
     resetItems,
   } = useIndexing();
 
@@ -526,6 +529,8 @@ export default function Library({
   const {
     downloads,
     ready: downloadsReady,
+    failed: downloadsFailed,
+    refresh: refreshDownloads,
     cancelDownload,
     pauseDownload,
     clearCompleted,
@@ -584,6 +589,8 @@ export default function Library({
     queueMode: uploadQueueMode,
     setQueueMode: setUploadQueueMode,
     ready: uploadsReady,
+    failed: uploadsFailed,
+    refresh: refreshUploads,
     cancelUpload,
     retryUpload,
     retryGroup,
@@ -748,6 +755,9 @@ export default function Library({
   const [language, setLanguageState] = useState<AppLanguage>(
     () => readLanguagePref() ?? "es",
   );
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
   const setLanguage = useCallback((next: AppLanguage) => {
     setLanguageState(next);
     writeLanguagePref(next);
@@ -2263,7 +2273,7 @@ export default function Library({
         .map((tab) => ({
           id: tab.id,
           label: sectionTitle[tab.id],
-          count: onLibraryPage ? (initialLoading ? undefined : tabCounts[tab.id]) : tabCounts[tab.id] || undefined,
+          count: onLibraryPage ? (initialLoading || loadError ? undefined : tabCounts[tab.id]) : tabCounts[tab.id] || undefined,
         }))}
     />
   );
@@ -3157,6 +3167,8 @@ export default function Library({
               <UploadsTab
                 uploads={uploads}
                 ready={uploadsReady}
+                failed={uploadsFailed}
+                onReload={() => void refreshUploads().catch(() => {})}
                 language={language}
                 writeOk={ftpWriteState}
                 onCancel={cancelUpload}
@@ -3206,6 +3218,8 @@ export default function Library({
                 <ListsTab
                   language={language}
                   accountsLoading={peticiones.loading}
+                  accountsFailed={peticiones.failed}
+                  onRetryAccounts={peticiones.refresh}
                   accounts={peticiones.connected}
                   libraryKeys={discoverLibraryKeys}
                   onOpenTitle={handleOpenFromDiscover}
@@ -3220,6 +3234,8 @@ export default function Library({
                 <StatsTab
                   language={language}
                   accountsLoading={peticiones.loading}
+                  accountsFailed={peticiones.failed}
+                  onRetryAccounts={peticiones.refresh}
                   links={peticiones.links}
                   accounts={peticiones.connected}
                   showShare={showStatsShare}
@@ -3236,6 +3252,8 @@ export default function Library({
                 language={language}
                 downloads={downloads}
                 ready={downloadsReady}
+                failed={downloadsFailed}
+                onReload={() => void refreshDownloads()}
                 posterOf={downloadPoster}
                 cancelDownload={cancelDownload}
                 pauseDownload={pauseDownload}
@@ -3281,7 +3299,12 @@ export default function Library({
                   />
                 )}
 
-                {filtered.length === 0 && !progress && !initialLoading && (
+                {loadError && items.length === 0 && !initialLoading && (
+                  <div style={{ position: "absolute", inset: 0, overflowY: "auto" }}>
+                    <LoadFailed language={language} detail={loadError} onRetry={reloadLibrary} />
+                  </div>
+                )}
+                {!loadError && filtered.length === 0 && !progress && !initialLoading && (
                   <div style={{ position: "absolute", inset: 0, overflowY: "auto" }}>
                     <LibraryEmpty
                       language={language}

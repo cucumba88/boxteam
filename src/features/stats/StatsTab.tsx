@@ -1,3 +1,4 @@
+import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, RefreshCw, Send, Settings as SettingsIcon } from "lucide-react";
 import Button from "../../components/ui/Button";
@@ -36,6 +37,8 @@ export default function StatsTab({
   links,
   accounts,
   accountsLoading,
+  accountsFailed,
+  onRetryAccounts,
   showShare,
   onShareShown,
   onOpenTitle,
@@ -47,6 +50,9 @@ export default function StatsTab({
   /** FTP accounts signed in on theirs. */
   accounts: number[];
   accountsLoading: boolean;
+  /** Why they could not be read, or "". */
+  accountsFailed: string;
+  onRetryAccounts: () => void;
   /** Go to the switch of the group's totals. */
   showShare: boolean;
   onShareShown: () => void;
@@ -270,6 +276,7 @@ export default function StatsTab({
         }
       />
       <TransferBody>
+        {view === "group" && accountsFailed && <LoadFailed language={language} detail={accountsFailed} onRetry={onRetryAccounts} />}
         {problem && (
           <div role="alert" className="stats-error">
             {problem}
@@ -278,7 +285,7 @@ export default function StatsTab({
         {asking.map((id) => (
           <NamedQuestion key={id} es={es} group={accounts.length > 1 ? nameOf(id) : undefined} save={(named) => setNamed(id, named)} />
         ))}
-        {waiting ? <SkeletonStats label={es ? "Cargando estadísticas…" : "Loading statistics…"} /> : view === "group" ? groupView : view === "year" ? yearView : mineView}
+        {view === "group" && accountsFailed ? null : waiting ? <SkeletonStats label={es ? "Cargando estadísticas…" : "Loading statistics…"} /> : view === "group" ? groupView : view === "year" ? yearView : mineView}
       </TransferBody>
     </div>
   );

@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
 import Button from "../../components/ui/Button";
 import DiscoverCard, { DiscoverCardSkeleton, type QuickAction } from "./DiscoverCard";
 import { statusOf, type DiscoverIndex } from "./discoverState";
-import type { DiscoverItem, DiscoverProvider, DiscoverQuery } from "./types";
+import type { DiscoverItem, DiscoverKind, DiscoverProvider, DiscoverQuery } from "./types";
 import { useDiscoverRow, useNearViewport, type DiscoverRowState } from "./useDiscoverRow";
 
 interface DiscoverRowProps {
@@ -23,6 +23,8 @@ interface DiscoverRowProps {
   providers: Map<number, DiscoverProvider>;
   onOpen: (item: DiscoverItem) => void;
   onQuickAction: (item: DiscoverItem, action: QuickAction) => void;
+  /** Tells the page whether this row has anything to show. */
+  onEmpty?: (kind: DiscoverKind, empty: boolean) => void;
 }
 
 const SKELETONS = 8;
@@ -42,6 +44,7 @@ export default function DiscoverRow({
   providers,
   onOpen,
   onQuickAction,
+  onEmpty,
 }: DiscoverRowProps) {
   const [sectionRef, near] = useNearViewport<HTMLElement>();
   const own = useDiscoverRow(query, near && !preloaded);
@@ -75,6 +78,7 @@ export default function DiscoverRow({
   };
 
   const empty = !loading && !error && items.length === 0;
+  useEffect(() => onEmpty?.(query.kind, empty), [onEmpty, query.kind, empty]);
 
   // Like an empty shelf, an empty row just isn't shown (e.g. upcoming films
   // on one platform: TMDB only lists a film's platform once it's out).

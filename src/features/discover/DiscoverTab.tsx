@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Compass } from "lucide-react";
+import Button from "../../components/ui/Button";
+import { TransferEmpty } from "../transfers/TransferUI";
 import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { PROVIDER_BY_ID } from "../../utils/providers";
@@ -105,6 +108,16 @@ export default function DiscoverTab({
     setMedia(next);
     writePref(MEDIA_PREF_KEY, next);
   };
+  const [emptyRows, setEmptyRows] = useState<ReadonlySet<DiscoverKind>>(new Set());
+  const markEmpty = useCallback((kind: DiscoverKind, empty: boolean) => {
+    setEmptyRows((now) => {
+      if (now.has(kind) === empty) return now;
+      const next = new Set(now);
+      if (empty) next.add(kind);
+      else next.delete(kind);
+      return next;
+    });
+  }, []);
   const pickPlatform = (next: number | null) => {
     setPlatform(next);
     writePref(PLATFORM_PREF_KEY, next == null ? null : String(next));
@@ -363,9 +376,19 @@ export default function DiscoverTab({
           hint={isMobile ? undefined : row.hint}
           query={{ kind: row.kind, mediaType: media, provider: platform }}
           preloaded={row.kind === "recent" ? recent : undefined}
+          onEmpty={markEmpty}
           {...rowProps}
         />
       ))}
+
+      {rows.every((row) => emptyRows.has(row.kind)) && recs.rows.length === 0 && !recs.loading && (
+        <TransferEmpty
+          icon={Compass}
+          title={es ? "Nada que descubrir aquí" : "Nothing to discover here"}
+          body={platform == null ? (es ? "TMDB no ha devuelto títulos. Prueba más tarde." : "TMDB returned no titles. Try later.") : es ? "TMDB no tiene títulos de esta plataforma." : "TMDB has no titles for this platform."}
+          action={platform != null && <Button variant="primary" onClick={() => pickPlatform(null)}>{es ? "Ver todas las plataformas" : "See every platform"}</Button>}
+        />
+      )}
 
       <p style={{ margin: 0, padding: `0 ${pad}px`, fontSize: 11.5, color: "var(--color-text-muted)" }}>
         {es

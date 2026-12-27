@@ -231,7 +231,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1.5rem;
+  padding: calc(1.5rem + env(safe-area-inset-top, 0px)) 1.5rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
   z-index: var(--z-modal);
   overflow-y: auto;
 }
@@ -415,3 +415,12 @@ select {
   }
 }
 .settings-index::-webkit-scrollbar { display: none; }
+
+/* Phones: under 16px, iOS zooms the page in on every field it focuses. */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}

@@ -365,17 +365,34 @@ export async function call<T>(
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
+  }).catch((e: unknown) => {
+    console.error(`[transport] ${command}:`, e);
+    throw new Error(unreachableText());
   });
 
   if (!response.ok) {
-    const err = await response
-      .json()
-      .catch(() => ({ error: response.statusText }));
-    throw new Error(err.error ?? `HTTP ${response.status}`);
+    const err: { error?: string } | null = await response.json().catch(() => null);
+    throw new Error(err?.error ?? failedText(response.status));
   }
 
   const text = await response.text();
   return text ? (JSON.parse(text) as T) : (undefined as T);
+}
+
+// What the browser says ("Failed to fetch", "Internal Server Error") is
+// English and no use to a person. Library keeps <html lang> up to date.
+const inEnglish = () => document.documentElement.lang === "en";
+
+function unreachableText(): string {
+  return inEnglish()
+    ? "Can't reach BoxTeam. Check your connection and try again."
+    : "No hay conexión con BoxTeam. Comprueba tu conexión y vuelve a intentarlo.";
+}
+
+function failedText(status: number): string {
+  return inEnglish()
+    ? `The server could not answer (error ${status}). Try again in a moment.`
+    : `El servidor no ha podido responder (error ${status}). Vuelve a intentarlo en un momento.`;
 }
 
 /**
