@@ -44,6 +44,16 @@
 .preview-row > * {
   zoom: 0.6;
 }
+.preview-start {
+  height: 250px;
+}
+.preview-start > * {
+  zoom: 0.5;
+}
+.preview-start .preview-posters {
+  grid-auto-rows: auto;
+  gap: 16px;
+}
 .preview-app {
   display: flex;
   height: 230px;
@@ -61,6 +71,9 @@
 }
 
 @media (max-width: 767px) {
+  .preview-start {
+    height: 170px;
+  }
   .preview-posters {
     gap: 0 10px;
   }

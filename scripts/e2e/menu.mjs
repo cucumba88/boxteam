@@ -149,7 +149,7 @@ try {
   const settings = () => desk.locator(".shell-sidebar-footer").getByRole("button", { name: "Ajustes" }).click();
 
   await check("without touching anything the menu is the short one", async () => {
-    assert.deepEqual(await entries(), ["Biblioteca", "Descubrir", "Peticiones", "Listas", "Estadísticas", "Seguimiento", "Descargas"]);
+    assert.deepEqual(await entries(), ["Inicio", "Biblioteca", "Descubrir", "Peticiones", "Listas", "Estadísticas", "Seguimiento", "Descargas"]);
   });
   await settings();
   await openMenuSettings(desk);
@@ -159,7 +159,7 @@ try {
   });
   await mode(desk, "Completo");
   await check("full: every section, and the library page without tabs", async () => {
-    assert.deepEqual(await entries(), ["Biblioteca", "Películas", "Películas clásicas", "Series", "Series clásicas", "Documentales", "Descubrir", "Peticiones", "Listas", "Estadísticas", "Seguimiento", "Descargas"]);
+    assert.deepEqual(await entries(), ["Inicio", "Biblioteca", "Películas", "Películas clásicas", "Series", "Series clásicas", "Documentales", "Descubrir", "Peticiones", "Listas", "Estadísticas", "Seguimiento", "Descargas"]);
     await shot(desk, "desktop-full-settings");
     await entry("Películas").click();
     await desk.locator(".page-toolbar h1", { hasText: "Películas" }).waitFor();
@@ -180,11 +180,11 @@ try {
   await openMenuSettings(desk);
   await mode(desk, "A mi gusto");
   await check("custom starts from the menu on screen", async () => {
-    assert.equal((await entries()).length, 12);
+    assert.equal((await entries()).length, 13);
   });
   await check("what is taken out goes to «Más»; a kind, to Biblioteca", async () => {
     for (const name of ["Listas", "Estadísticas", "Series clásicas"]) await desk.getByRole("switch", { name: `Mostrar ${name} en el menú` }).click();
-    assert.deepEqual(await entries(), ["Biblioteca", "Películas", "Películas clásicas", "Series", "Documentales", "Descubrir", "Peticiones", "Seguimiento", "Descargas", "Más"]);
+    assert.deepEqual(await entries(), ["Inicio", "Biblioteca", "Películas", "Películas clásicas", "Series", "Documentales", "Descubrir", "Peticiones", "Seguimiento", "Descargas", "Más"]);
   });
   await check("the arrows sort, and keep the focus", async () => {
     const up = desk.getByRole("button", { name: "Subir Descargas" });
@@ -228,7 +228,7 @@ try {
   const lightBar = () => phone.locator('.mobile-tabbar-item[aria-current="page"] > span:first-of-type').allTextContents();
 
   await check("phone: the usual bar and «Más»", async () => {
-    assert.deepEqual(await bar(), ["Biblioteca", "Descubrir", "Peticiones", "Descargas", "Más"]);
+    assert.deepEqual(await bar(), ["Inicio", "Biblioteca", "Descubrir", "Descargas", "Más"]);
     await more();
     assert.ok(!(await rows()).includes("Películas"));
     await phone.locator(".more-sheet").getByRole("button", { name: "Ajustes" }).click();
@@ -250,7 +250,8 @@ try {
   await mode(phone, "A mi gusto");
   await check("phone, custom: the first four are the bar", async () => {
     await phone.getByRole("button", { name: "Subir Seguimiento" }).click();
-    assert.deepEqual(await bar(), ["Biblioteca", "Descubrir", "Peticiones", "Seguimiento", "Más"]);
+    await phone.getByRole("button", { name: "Subir Seguimiento" }).click();
+    assert.deepEqual(await bar(), ["Inicio", "Biblioteca", "Descubrir", "Seguimiento", "Más"]);
     for (let i = 0; i < 12 && !(await bar()).includes("P. clásicas"); i++) await phone.getByRole("button", { name: "Subir Películas clásicas" }).click();
     assert.equal((await bar())[3], "P. clásicas");
     const small = await phone.locator(".menu-editor-move").evaluateAll((all) => all.filter((el) => el.offsetWidth < 44 || el.offsetHeight < 44).length);
@@ -278,7 +279,9 @@ try {
     assert.equal(previews.length, 3);
     assert.ok(previews.every((p) => p.icons && p.lit && p.top === previews[0].top), JSON.stringify(previews));
     await hello.locator(".welcome-mode", { hasText: "Completo" }).click();
-    assert.equal((await items()).length, 12);
+    assert.equal((await items()).length, 13);
+    await next(hello);
+    await hello.locator(".welcome-mode", { hasText: "Inicio" }).click();
     await next(hello);
     await hello.getByLabel("Orden por defecto").selectOption("title-asc");
     await next(hello);
@@ -286,10 +289,10 @@ try {
     await next(hello);
     await hello.getByRole("switch", { name: "Mostrar tráilers" }).click();
     await hello.getByRole("button", { name: "Rosa" }).click();
-    for (let i = 0; i < 3; i += 1) await hello.locator(".welcome footer").getByRole("button", { name: "Atrás" }).click();
+    for (let i = 0; i < 4; i += 1) await hello.locator(".welcome footer").getByRole("button", { name: "Atrás" }).click();
     await hello.getByRole("button", { name: "Ahora no" }).click();
     const kept = await hello.evaluate(() => JSON.parse(localStorage.getItem("boxteam.prefs.v1")));
-    assert.deepEqual([kept.defaultSort.all, kept.showTrailers, kept.posterSize, kept.accent], ["added-desc", true, "medium", "violet"]);
+    assert.deepEqual([kept.defaultTab, kept.defaultSort.all, kept.showTrailers, kept.posterSize, kept.accent], ["all", "added-desc", true, "medium", "violet"]);
     assert.deepEqual(await items(), before);
     // Closing goes back in the history: let it end before loading again.
     await hello.waitForTimeout(400);
@@ -304,12 +307,18 @@ try {
     await hello.getByRole("button", { name: "Abrir el asistente" }).click();
     await hello.locator(".welcome-mode", { hasText: "A mi gusto" }).click();
     await next(hello);
-    await hello.getByText("Paso 2 de 7").waitFor();
+    await hello.getByText("Paso 2 de 8").waitFor();
     await hello.locator(".welcome").getByRole("switch", { name: "Mostrar Listas en el menú" }).click();
     await shot(hello, "welcome-desktop-order");
     await next(hello);
     const box = hello.locator(".welcome");
-    await box.getByLabel("Al abrir, empezar en").selectOption("discover");
+    await box.locator(".welcome-mode", { hasText: "Inicio" }).click();
+    await box.getByText("Qué sale en Inicio").click();
+    await box.getByRole("switch", { name: "Mostrar Para ti en Inicio" }).click();
+    await hello.locator(".welcome-body").evaluate((el) => el.scrollTo(0, 0));
+    await shot(hello, "welcome-desktop-start");
+    await box.getByLabel("O empezar en otra sección").selectOption("discover");
+    await next(hello);
     await box.getByLabel("Orden por defecto").selectOption("title-asc");
     await box.getByRole("group", { name: "Vista de Biblioteca" }).getByText("Archivos").click();
     await box.getByRole("group", { name: "Vista de Series" }).getByText("Episodios").click();
@@ -328,7 +337,7 @@ try {
     await shot(hello, "welcome-desktop-posters");
     await next(hello);
     await box.getByRole("button", { name: "English" }).click();
-    await box.getByText("Step 5 of 7").waitFor();
+    await box.getByText("Step 6 of 8").waitFor();
     await box.getByRole("button", { name: "Español" }).click();
     await box.getByRole("button", { name: "Claro" }).click();
     await box.getByRole("button", { name: "Turquesa" }).click();
@@ -399,6 +408,9 @@ try {
     assert.ok(await inside());
     await shot(pocket, "welcome-phone-order");
     await next(pocket);
+    await shot(pocket, "welcome-phone-start");
+    assert.ok(await inside());
+    await next(pocket);
     await shot(pocket, "welcome-phone-library");
     assert.ok(await inside());
     await next(pocket);
@@ -412,7 +424,7 @@ try {
     await next(pocket);
     await shot(pocket, "welcome-phone-exclude");
     assert.ok(await inside());
-    for (const step of [6, 5, 4, 3, 2, 1].map((n) => `Paso ${n} de 7`)) {
+    for (const step of [7, 6, 5, 4, 3, 2, 1].map((n) => `Paso ${n} de 8`)) {
       await pocket.goBack();
       await pocket.getByText(step).waitFor();
       await pocket.waitForTimeout(100);

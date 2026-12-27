@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { personalChanged } from "../lib/personalChanged";
+import { DEFAULT_HOME, homeOf, type HomePrefs } from "../features/home/homeBlocks";
 import { GENRE_MAP } from "./genres";
 import { PROVIDER_BY_ID } from "./providers";
 import type { SortableTab, TabId } from "./tabs";
@@ -57,6 +58,8 @@ export interface UserPrefs {
   excluded: Excluded;
   /** Descubrir without the titles that are already in the library. */
   hideOwned: boolean;
+  /** What «Inicio» shows. */
+  home: HomePrefs;
 }
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -79,11 +82,13 @@ export const DEFAULT_PREFS: UserPrefs = {
   tastes: { genres: [], platforms: [] },
   excluded: { genres: [], kinds: [] },
   hideOwned: false,
+  home: DEFAULT_HOME,
 };
 
 const STORAGE_KEY = "boxteam.prefs.v1";
 
 const VALID_TABS: TabId[] = [
+  "home",
   "all",
   "movie",
   "classic",
@@ -198,6 +203,7 @@ export function readPrefs(): UserPrefs {
         kinds: kindsOf(parsed.excluded?.kinds),
       },
       hideOwned: parsed.hideOwned === true,
+      home: homeOf(parsed.home),
     };
   } catch {
     return DEFAULT_PREFS;

@@ -125,7 +125,7 @@ async function desktop() {
   await check("desktop: seven entries that fit in 640 px", async () => {
     await side("Peticiones").waitFor();
     await side("Transferencias").waitFor();
-    assert.deepEqual(await texts(items), ["Biblioteca", "Descubrir", "Peticiones", "Listas", "Estadísticas", "Seguimiento", "Transferencias"]);
+    assert.deepEqual(await texts(items), ["Inicio", "Biblioteca", "Descubrir", "Peticiones", "Listas", "Estadísticas", "Seguimiento", "Transferencias"]);
     const extra = await page.locator(".shell-sidebar").evaluate((el) => el.scrollHeight - el.clientHeight);
     assert.ok(extra <= 0, `${extra}px don't fit`);
     await shot("library");
@@ -180,11 +180,11 @@ async function phone() {
   const go = (name) => bar.filter({ hasText: name }).click();
 
   await check("phone: the bar and what «Más» holds", async () => {
-    await bar.filter({ hasText: "Peticiones" }).waitFor();
-    assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Biblioteca", "Descubrir", "Peticiones", "Descargas", "Más"]);
+    await bar.filter({ hasText: "Inicio" }).waitFor();
+    assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Inicio", "Biblioteca", "Descubrir", "Descargas", "Más"]);
     assert.deepEqual(await lit(), ["Biblioteca"]);
     await go("Más");
-    assert.deepEqual(await texts(sheet.locator(".more-sheet-label")), ["Mi cuenta", "Seguimiento", "Listas", "Estadísticas", "Subidas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
+    assert.deepEqual(await texts(sheet.locator(".more-sheet-label")), ["Mi cuenta", "Peticiones", "Seguimiento", "Listas", "Estadísticas", "Subidas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
     await shot("more");
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "detached" });
@@ -309,13 +309,13 @@ async function bare() {
   const phonePage = await open(393, 852, BARE);
   await check("no requests nor uploads: phone", async () => {
     const bar = phonePage.locator(".mobile-tabbar button");
-    assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Biblioteca", "Descubrir", "Seguimiento", "Descargas", "Más"]);
+    assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Inicio", "Biblioteca", "Descubrir", "Descargas", "Más"]);
     await bar.last().click();
-    assert.deepEqual(await texts(phonePage.locator(".more-sheet-label")), ["Mi cuenta", "Estadísticas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
+    assert.deepEqual(await texts(phonePage.locator(".more-sheet-label")), ["Mi cuenta", "Seguimiento", "Estadísticas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
   });
   const desk = await open(1280, 800, BARE);
   await check("no requests nor uploads: desktop", async () => {
-    assert.deepEqual(await texts(desk.locator(".shell-sidebar-section .shell-sidebar-item-label")), ["Biblioteca", "Descubrir", "Seguimiento", "Estadísticas", "Descargas"]);
+    assert.deepEqual(await texts(desk.locator(".shell-sidebar-section .shell-sidebar-item-label")), ["Inicio", "Biblioteca", "Descubrir", "Seguimiento", "Estadísticas", "Descargas"]);
     await desk.locator(".shell-sidebar button", { hasText: "Descargas" }).click();
     assert.equal(await desk.locator(".page-toolbar h1").innerText(), "Descargas");
     assert.equal(await desk.locator(".section-tab").count(), 0);

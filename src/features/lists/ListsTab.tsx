@@ -17,16 +17,9 @@ import { ListForm } from "./ListDialogs";
 import ListPage from "./ListPage";
 import { People } from "./People";
 import { describeList, type ListItem, type SharedList } from "./types";
+import { lastList, type OpenList } from "./lastOpenList";
 import { useListIndex } from "./useLists";
 import "./lists.css";
-
-interface Open {
-  accountId: number;
-  id: number;
-}
-
-/** The list last open, to come back to it after opening one of its titles. */
-let lastOpen: Open | null = null;
 
 /** «Listas»: what the group wants to watch, made and voted together. */
 export default function ListsTab({
@@ -53,7 +46,7 @@ export default function ListsTab({
 }) {
   const es = language === "es";
   const ftpAccounts = useFtpAccounts();
-  const [open, setOpenState] = useState(lastOpen);
+  const [open, setOpenState] = useState(lastList.open);
   const [chosen, setChosen] = useState<number | null>(open?.accountId ?? null);
   const [creating, setCreating] = useState(false);
   const scroller = useScrollMemory(open ? `list:${open.accountId}:${open.id}` : "lists");
@@ -63,8 +56,8 @@ export default function ListsTab({
   const { value: index, error, refresh } = useListIndex(account);
   const peticiones = usePeticiones(accounts);
 
-  const setOpen = (next: Open | null) => {
-    lastOpen = next;
+  const setOpen = (next: OpenList | null) => {
+    lastList.open = next;
     setOpenState(next);
   };
 

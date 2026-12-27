@@ -4,7 +4,7 @@ import { DEFAULT_MENU, type MenuMode, type MenuPrefs } from "./menuPrefs";
 /** The kinds of the library: tabs inside «Biblioteca». */
 export const LIBRARY_TABS: TabId[] = ["all", "movie", "classic", "tv", "classic_tv", "documentary"];
 const TRANSFER_TABS: TabId[] = ["downloads", "uploads"];
-const MENU_ORDER: TabId[] = [...LIBRARY_TABS, "discover", "peticiones", "lists", "stats", "watchlist", ...TRANSFER_TABS];
+const MENU_ORDER: TabId[] = ["home", ...LIBRARY_TABS, "discover", "peticiones", "lists", "stats", "watchlist", ...TRANSFER_TABS];
 
 /** How many sections fit in the phone bar, next to «Más». */
 export const BAR_SIZE = 4;
@@ -88,7 +88,7 @@ export function sidebarGroups(visible: TabId[], menu: MenuPrefs = DEFAULT_MENU):
   const withRequests = visible.includes("peticiones");
   const transfers = shown(TRANSFER_TABS);
   const groups: NavGroup[] = [
-    { id: "main", entries: [library(kinds), ...[...kinds, ...shown(["discover"])].map(single)] },
+    { id: "main", entries: [...shown(["home"]).map(single), library(kinds), ...[...kinds, ...shown(["discover"])].map(single)] },
     // Without a request server there is no group: statistics are just yours.
     { id: "group", entries: withRequests ? shown(["peticiones", "lists", "stats"]).map(single) : [] },
     {
@@ -111,10 +111,9 @@ export function mobileNav(visible: TabId[], menu: MenuPrefs = DEFAULT_MENU): { b
     bar = order.slice(0, BAR_SIZE);
     more = order.slice(BAR_SIZE);
   } else {
-    // Without requests their place goes to the watchlist.
-    bar = ["all", "discover", visible.includes("peticiones") ? "peticiones" : "watchlist", "downloads"];
+    bar = ["home", "all", "discover", "downloads"];
     const kinds = menu.mode === "full" ? LIBRARY_TABS.filter(isKind) : [];
-    const order: TabId[] = [...kinds, "watchlist", "lists", "stats", "uploads"];
+    const order: TabId[] = [...kinds, "peticiones", "watchlist", "lists", "stats", "uploads"];
     more = order.filter((id) => visible.includes(id) && !bar.includes(id));
   }
   // «Biblioteca» keeps its tabs on the phone, so it stays lit in any kind

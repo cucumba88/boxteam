@@ -83,6 +83,15 @@ function Posters({ language, samples }: { language: AppLanguage; samples: MediaI
   );
 }
 
+/** What opening the app would show. */
+export function StartPreview({ children }: { children: ReactNode }) {
+  return <Preview className="preview-start">{children}</Preview>;
+}
+
+export function LibraryPreview(props: { language: AppLanguage; samples: MediaItem[] }) {
+  return <StartPreview><Posters {...props} /></StartPreview>;
+}
+
 /** One row of the library, with their own titles. */
 export function PosterPreview(props: { language: AppLanguage; samples: MediaItem[] }) {
   if (props.samples.length === 0) return null;

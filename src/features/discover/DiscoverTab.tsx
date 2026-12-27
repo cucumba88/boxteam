@@ -3,23 +3,20 @@ import { useScrollMemory } from "../../hooks/useScrollMemory";
 import { Compass, EyeOff } from "lucide-react";
 import Button from "../../components/ui/Button";
 import { TransferEmpty } from "../transfers/TransferUI";
-import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { PROVIDER_BY_ID } from "../../utils/providers";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { usePrefs, writePrefs } from "../../utils/userPrefs";
-import PeticionAskModal from "../peticiones/PeticionAskModal";
 import { usePeticiones } from "../peticiones/usePeticiones";
 import type { UseWatchlistReturn } from "../watchlist/useWatchlist";
-import type { QuickAction } from "./DiscoverCard";
-import DiscoverDetailSheet from "./DiscoverDetailSheet";
 import DiscoverHero from "./DiscoverHero";
 import DiscoverRow from "./DiscoverRow";
 import PlatformBadge from "./PlatformBadge";
-import { buildIndex, personalRow, statusOf, todayIso, yearOf } from "./discoverState";
+import { personalRow, statusOf } from "./discoverState";
 import { DISCOVER_PLATFORMS, TMDB_POSTER, type DiscoverItem, type DiscoverKind, type DiscoverMediaFilter } from "./types";
 import { extraSeeds, recommendationHint, recommendationTitle } from "./recommendations";
-import { useDiscoverProviders, useDiscoverRow } from "./useDiscoverRow";
+import { useDiscoverRow } from "./useDiscoverRow";
+import { useDiscoverTitles } from "./useDiscoverTitles";
 import { useRecommendations } from "./useRecommendations";
 
 const MEDIA_PREF_KEY = "boxteam.discover.media";
@@ -83,18 +80,11 @@ export default function DiscoverTab({
   const [media, setMedia] = useState<DiscoverMediaFilter>(readMediaPref);
   const [platform, setPlatform] = useState<number | null>(readPlatformPref);
   const scroller = useScrollMemory("discover", `${media}:${platform}`);
-  const [openItem, setOpenItem] = useState<DiscoverItem | null>(null);
-  const [asking, setAsking] = useState<DiscoverItem | null>(null);
-  const today = useMemo(() => todayIso(), []);
   const peticionesConnected = peticionesAccounts.length > 0;
   const peticiones = usePeticiones(peticionesAccounts);
   const recent = useDiscoverRow({ kind: "recent", mediaType: media, provider: platform }, true);
-  const tmdbProviders = useDiscoverProviders();
-
-  const index = useMemo(
-    () => buildIndex(libraryKeys, peticionesConnected ? peticiones.requests : [], watchlist.items),
-    [libraryKeys, peticionesConnected, peticiones.requests, watchlist.items],
-  );
+  const { rowProps, dialogs } = useDiscoverTitles({ language, libraryKeys, watchlist, peticiones, peticionesAccounts, onOpenInLibrary, onOpenPeticionesSettings });
+  const { index, providers: tmdbProviders } = rowProps;
 
   const extra = useMemo(
     () => extraSeeds(peticionesConnected ? peticiones.requests : [], watchlist.items),
@@ -137,52 +127,6 @@ export default function DiscoverTab({
   const fresh = useMemo(() => personalRow(recent.items, prefs, libraryKeys), [recent.items, prefs, libraryKeys]);
   const heroItem = fresh.find((i) => i.backdrop_path) ?? fresh[0] ?? null;
   const pad = isMobile ? 14 : 24;
-
-  const follow = useCallback(
-    async (item: DiscoverItem) => {
-      await watchlist.add({
-        tmdb_id: item.id,
-        tmdb_type: item.media_type,
-        title: item.title,
-        poster: item.poster_path ?? undefined,
-        overview: item.overview ?? undefined,
-        release_date: item.release_date ?? undefined,
-        year: yearOf(item.release_date) ?? undefined,
-        scope: "all",
-        auto_download: false,
-      });
-    },
-    [watchlist],
-  );
-
-  // The sheet shows the change itself (button + badge): no toast, which on
-  // a phone would cover the sheet's buttons.
-  const unfollow = useCallback(
-    async (watchlistId: number) => {
-      await watchlist.remove(watchlistId);
-    },
-    [watchlist],
-  );
-
-  // The poster's round button. Stopping following needs a confirmation,
-  // which lives in the sheet, so "following" opens it.
-  const quickAction = useCallback(
-    (item: DiscoverItem, action: QuickAction) => {
-      if (action === "library") onOpenInLibrary(item);
-      else if (action === "request") setAsking(item);
-      else if (action === "following") setOpenItem(item);
-      else {
-        follow(item)
-          .then(() =>
-            pushToast({ kind: "success", title: es ? "Siguiendo" : "Following", subject: item.title }),
-          )
-          .catch(() =>
-            pushToast({ kind: "error", title: es ? "No se ha podido seguir" : "Couldn't follow", subject: item.title }),
-          );
-      }
-    },
-    [es, follow, onOpenInLibrary],
-  );
 
   const segment = (value: DiscoverMediaFilter, label: string) => {
     const active = media === value;
@@ -264,19 +208,6 @@ export default function DiscoverTab({
       hint: platform == null ? (es ? "De todos los tiempos" : "All time") : es ? "Lo mejor de la plataforma" : "Best on this platform",
     },
   ];
-
-  const rowProps = {
-    index,
-    today,
-    es,
-    isMobile,
-    canRequest: peticionesConnected,
-    providers: tmdbProviders,
-    onOpen: setOpenItem,
-    onQuickAction: quickAction,
-  };
-
-  const openStatus = openItem ? statusOf(openItem, index) : null;
 
   return (
     // The section area doesn't scroll by itself: like the other tabs,
@@ -402,13 +333,13 @@ export default function DiscoverTab({
         item={heroItem}
         status={heroItem ? statusOf(heroItem, index) : null}
         loading={recent.loading}
-        today={today}
-        es={es}
         isMobile={isMobile}
-        canRequest={peticionesConnected}
+        today={rowProps.today}
+        es={es}
+        canRequest={rowProps.canRequest}
         providers={tmdbProviders}
-        onOpen={setOpenItem}
-        onQuickAction={quickAction}
+        onOpen={rowProps.onOpen}
+        onQuickAction={rowProps.onQuickAction}
       />
 
       {rows.map((row) => (
@@ -438,60 +369,7 @@ export default function DiscoverTab({
           : "Data from TMDB. Platform availability is for Spain."}
       </p>
 
-      {openItem && openStatus && (
-        <DiscoverDetailSheet
-          item={openItem}
-          status={openStatus}
-          es={es}
-          canRequest={peticionesConnected}
-          onClose={() => setOpenItem(null)}
-          onOpenInLibrary={(item) => {
-            setOpenItem(null);
-            onOpenInLibrary(item);
-          }}
-          onRequest={(item) => {
-            setOpenItem(null);
-            setAsking(item);
-          }}
-          onOpenPeticionesSettings={() => {
-            setOpenItem(null);
-            onOpenPeticionesSettings();
-          }}
-          onFollow={follow}
-          onUnfollow={unfollow}
-        />
-      )}
-
-      {asking && (
-        <PeticionAskModal
-          language={language}
-          search={peticiones.search}
-          seasons={peticiones.seasons}
-          accounts={peticionesAccounts}
-          onAsk={peticiones.ask}
-          initial={{
-            id: asking.id,
-            title: asking.title,
-            release_date: asking.release_date ?? undefined,
-            poster_path: asking.poster_path ?? undefined,
-            vote_average: asking.vote_average ?? undefined,
-            media_type: asking.media_type,
-          }}
-          onDone={(result) => {
-            pushToast({
-              kind: "success",
-              title:
-                result.outcome === "created"
-                  ? es ? "Petición enviada" : "Request sent"
-                  : result.outcome === "updated"
-                    ? es ? "Cambios guardados" : "Changes saved"
-                    : es ? "Voto añadido" : "Vote added",
-              subject: result.request.title,
-            });
-          }}
-          onClose={() => setAsking(null)}
-        />
-      )}
+      {dialogs}
     </div>
   );
 }

@@ -67,6 +67,12 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
+.welcome-modes.is-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.welcome-home {
+  margin-top: 12px;
+}
 /* The previews start level, whatever the text over them. */
 .welcome-mode {
   position: relative;
@@ -125,7 +131,8 @@
   .welcome-body {
     padding: 2px 18px 18px;
   }
-  .welcome-modes {
+  .welcome-modes,
+  .welcome-modes.is-two {
     grid-template-columns: minmax(0, 1fr);
   }
   .welcome-mode > button {
