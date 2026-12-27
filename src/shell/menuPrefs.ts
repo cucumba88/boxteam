@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { onStored, personalChanged } from "../lib/personalChanged";
 import { TABS, type TabId } from "../utils/tabs";
 
 // ── The menu of this device ────────────────────────────────────────────────
@@ -65,13 +66,11 @@ export function setMenu(patch: Partial<MenuPrefs>): void {
     // Storage off: the menu still changes until the app is closed.
   }
   publish(next);
+  personalChanged();
 }
 
 if (typeof window !== "undefined") {
-  // Changed in another tab of the browser.
-  window.addEventListener("storage", (event) => {
-    if (event.key === STORAGE_KEY) publish(read());
-  });
+  onStored(STORAGE_KEY, () => publish(read()));
 }
 
 export function useMenu(): MenuPrefs {

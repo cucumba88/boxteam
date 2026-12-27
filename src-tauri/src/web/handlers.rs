@@ -2260,6 +2260,27 @@ pub async fn set_stats_share_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// GET /personal — the caller's own interface settings.
+pub async fn personal_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::personal::Values>> {
+    crate::personal::get(&state.db, user.id).map(Json).map_err(ApiError::from)
+}
+
+/// PUT /personal — only the ones given change.
+pub async fn set_personal_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(values): Json<crate::personal::Values>,
+) -> ApiResult<StatusCode> {
+    if !crate::personal::valid(&values) {
+        return Err(ApiError::bad_request("Unknown or oversized setting"));
+    }
+    crate::personal::set(&state.db, user.id, &values).map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// GET /plex — the caller's own Plex account (never its session).
 pub async fn plex_account_handler(
     AuthUser(user): AuthUser,

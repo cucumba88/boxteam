@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useScrollMemory } from "../../hooks/useScrollMemory";
-import { Compass } from "lucide-react";
+import { Compass, EyeOff } from "lucide-react";
 import Button from "../../components/ui/Button";
 import { TransferEmpty } from "../transfers/TransferUI";
 import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { PROVIDER_BY_ID } from "../../utils/providers";
 import type { AppLanguage } from "../../utils/mediaLanguage";
-import { usePrefs } from "../../utils/userPrefs";
+import { usePrefs, writePrefs } from "../../utils/userPrefs";
 import PeticionAskModal from "../peticiones/PeticionAskModal";
 import { usePeticiones } from "../peticiones/usePeticiones";
 import type { UseWatchlistReturn } from "../watchlist/useWatchlist";
@@ -16,7 +16,7 @@ import DiscoverDetailSheet from "./DiscoverDetailSheet";
 import DiscoverHero from "./DiscoverHero";
 import DiscoverRow from "./DiscoverRow";
 import PlatformBadge from "./PlatformBadge";
-import { buildIndex, statusOf, tastesFirst, todayIso, yearOf } from "./discoverState";
+import { buildIndex, personalRow, statusOf, todayIso, yearOf } from "./discoverState";
 import { DISCOVER_PLATFORMS, TMDB_POSTER, type DiscoverItem, type DiscoverKind, type DiscoverMediaFilter } from "./types";
 import { extraSeeds, recommendationHint, recommendationTitle } from "./recommendations";
 import { useDiscoverProviders, useDiscoverRow } from "./useDiscoverRow";
@@ -126,13 +126,15 @@ export default function DiscoverTab({
     writePref(PLATFORM_PREF_KEY, next == null ? null : String(next));
   };
 
-  const { tastes } = usePrefs();
+  const prefs = usePrefs();
+  const { tastes, hideOwned } = prefs;
+  const narrowed = hideOwned || prefs.excluded.genres.length > 0 || prefs.excluded.kinds.length > 0;
   const hasTastes = tastes.genres.length > 0 || tastes.platforms.length > 0;
   const platforms = useMemo(
     () => [...DISCOVER_PLATFORMS].sort((a, b) => Number(tastes.platforms.includes(b)) - Number(tastes.platforms.includes(a))),
     [tastes],
   );
-  const fresh = useMemo(() => tastesFirst(recent.items, tastes), [recent.items, tastes]);
+  const fresh = useMemo(() => personalRow(recent.items, prefs, libraryKeys), [recent.items, prefs, libraryKeys]);
   const heroItem = fresh.find((i) => i.backdrop_path) ?? fresh[0] ?? null;
   const pad = isMobile ? 14 : 24;
 
@@ -323,6 +325,32 @@ export default function DiscoverTab({
           {segment("movie", es ? "Películas" : "Movies")}
           {segment("tv", es ? "Series" : "Series")}
         </div>
+        <button
+          type="button"
+          aria-pressed={hideOwned}
+          aria-label={es ? "Ocultar lo que ya tengo" : "Hide what I have"}
+          title={es ? "Ocultar lo que ya tengo" : "Hide what I have"}
+          onClick={() => writePrefs({ hideOwned: !hideOwned })}
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
+            minHeight: isMobile ? 44 : 40,
+            minWidth: 44,
+            padding: isMobile ? 0 : "0 16px",
+            borderRadius: "var(--radius-full)",
+            border: `1px solid ${hideOwned ? "var(--color-primary)" : "var(--color-border)"}`,
+            background: hideOwned ? "color-mix(in srgb, var(--color-primary) 22%, var(--color-surface))" : "var(--color-surface)",
+            color: hideOwned ? "var(--color-text)" : "var(--color-text-muted)",
+            fontSize: 13.5,
+            fontWeight: 650,
+            cursor: "pointer",
+          }}
+        >
+          <EyeOff size={17} aria-hidden="true" />
+          {!isMobile && (es ? "Ocultar lo que ya tengo" : "Hide what I have")}
+        </button>
       </div>
 
       <div
@@ -346,7 +374,8 @@ export default function DiscoverTab({
         })}
       </div>
 
-      {recs.loading && recsSeen && (
+      {/* These rows are all about what is on the FTP. */}
+      {!hideOwned && recs.loading && recsSeen && (
         <DiscoverRow
           title={es ? "Para ti" : "For you"}
           query={{ kind: "library", mediaType: media, provider: platform }}
@@ -354,7 +383,7 @@ export default function DiscoverTab({
           {...rowProps}
         />
       )}
-      {recs.rows.map((row) => {
+      {!hideOwned && recs.rows.map((row) => {
         const poster = row.seed.poster_path || extra.get(row.seed.key)?.poster;
         return (
           <DiscoverRow
@@ -394,12 +423,12 @@ export default function DiscoverTab({
         />
       ))}
 
-      {rows.every((row) => emptyRows.has(row.kind)) && recs.rows.length === 0 && !recs.loading && (
+      {rows.every((row) => emptyRows.has(row.kind)) && (hideOwned || (recs.rows.length === 0 && !recs.loading)) && (
         <TransferEmpty
           icon={Compass}
           title={es ? "Nada que descubrir aquí" : "Nothing to discover here"}
-          body={platform == null ? (es ? "TMDB no ha devuelto títulos. Prueba más tarde." : "TMDB returned no titles. Try later.") : es ? "TMDB no tiene títulos de esta plataforma." : "TMDB has no titles for this platform."}
-          action={platform != null && <Button variant="primary" onClick={() => pickPlatform(null)}>{es ? "Ver todas las plataformas" : "See every platform"}</Button>}
+          body={narrowed ? (es ? "Lo que hay ya lo tienes o lo has excluido en Ajustes." : "You already have what there is, or left it out in Settings.") : platform == null ? (es ? "TMDB no ha devuelto títulos. Prueba más tarde." : "TMDB returned no titles. Try later.") : es ? "TMDB no tiene títulos de esta plataforma." : "TMDB has no titles for this platform."}
+          action={hideOwned ? <Button variant="primary" onClick={() => writePrefs({ hideOwned: false })}>{es ? "Ver también lo que ya tengo" : "Show what I have too"}</Button> : platform != null && <Button variant="primary" onClick={() => pickPlatform(null)}>{es ? "Ver todas las plataformas" : "See every platform"}</Button>}
         />
       )}
 

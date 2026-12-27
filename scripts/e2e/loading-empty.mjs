@@ -98,6 +98,8 @@ async function open(path, over = {}, { delay = 0, width = 393, height = 852, las
   });
   await page.addInitScript((sections) => {
     (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1"));
+    // Not a new device: those wait for the account's settings.
+    localStorage.setItem("boxteam.synced.v1", "{}");
     localStorage.setItem("boxteam.cuenta.telegramLater", "1");
     for (const s of sections) localStorage.setItem(`boxteam:nav-${s}`, "1");
   }, last);

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { syncAtStart } from "./personalSync";
 import { isTauri, getToken, setToken, clearToken, apiBase } from "./transport";
 
 export interface WebUser {
@@ -48,9 +49,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     try {
-      const response = await fetch(`${apiBase}/auth/me`, {
-        headers: { Authorization: `Bearer ${tok}` },
-      });
+      const [response] = await Promise.all([
+        fetch(`${apiBase}/auth/me`, {
+          headers: { Authorization: `Bearer ${tok}` },
+        }),
+        syncAtStart(),
+      ]);
       if (response.ok) {
         const u = await response.json();
         setUser(u);
@@ -98,6 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!otpResp.ok)
           throw new Error(otpData.error ?? "OTP verification failed");
         setToken(otpData.token);
+        await syncAtStart();
         setTokenState(otpData.token);
         setUser(otpData.user);
         return {};
@@ -106,6 +111,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     setToken(data.token);
+    await syncAtStart();
     setTokenState(data.token);
     setUser(data.user);
     return {};
@@ -136,6 +142,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error ?? "OTP verification failed");
     setToken(data.token);
+    await syncAtStart();
     setTokenState(data.token);
     setUser(data.user);
   };
@@ -157,6 +164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error("Invite acceptance did not return a session");
     }
     setToken(data.token);
+    await syncAtStart();
     setTokenState(data.token);
     setUser(data.user);
   };

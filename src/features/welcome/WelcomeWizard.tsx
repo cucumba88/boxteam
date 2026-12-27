@@ -17,12 +17,12 @@ import { SORTABLE_TABS, TABS, type TabId } from "../../utils/tabs";
 import { usePrefs, writePrefs, type SortKey, type UserPrefs } from "../../utils/userPrefs";
 import { t } from "../../utils/i18n";
 import { MENU_MODES, MenuOrder, modeHint } from "../settings/MenuEditor";
-import { AccentField, Choice, PosterFields, Switch, TasteFields } from "../settings/PersonalFields";
+import { AccentField, Choice, ExcludeFields, PosterFields, Switch, SyncField, TasteFields } from "../settings/PersonalFields";
 import { AppPreview, BarPreview, MenuPreview, type MenuLook } from "../settings/Previews";
 import { finishWelcome } from "./welcomeState";
 import "./welcome.css";
 
-type Step = "menu" | "order" | "library" | "posters" | "look" | "tastes";
+type Step = "menu" | "order" | "library" | "posters" | "look" | "tastes" | "exclude";
 type View = "grouped" | "files";
 type SortByTab = UserPrefs["defaultSort"];
 const VIEWS: View[] = ["grouped", "files"];
@@ -63,7 +63,7 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
   const titleId = useId();
   const panel = useRef<HTMLDivElement | null>(null);
 
-  const steps = (["menu", "order", "library", "posters", "look", "tastes"] as const).filter(
+  const steps = (["menu", "order", "library", "posters", "look", "tastes", "exclude"] as const).filter(
     (id) => (id !== "order" || menu.mode === "custom") && (id !== "tastes" || visible.includes("discover")),
   );
   const at = steps.findIndex((id) => id === step);
@@ -223,6 +223,11 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
               <TasteFields language={language} />
             </div>
           )}
+          {step === "exclude" && (
+            <div className="pf-fields">
+              <ExcludeFields language={language} />
+            </div>
+          )}
           {step === "look" && (
             <div className="pf-fields">
               <AppPreview language={language} samples={samples} look={previewMenu(menu)} />
@@ -245,6 +250,7 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
                 checked={prefs.showTrailers}
                 onChange={(showTrailers) => writePrefs({ showTrailers })}
               />
+              <SyncField language={language} />
             </div>
           )}
           {at === steps.length - 1 && <p className="welcome-later">{t(language, "welcome.later")}</p>}

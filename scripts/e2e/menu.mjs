@@ -291,6 +291,8 @@ try {
     const kept = await hello.evaluate(() => JSON.parse(localStorage.getItem("boxteam.prefs.v1")));
     assert.deepEqual([kept.defaultSort.all, kept.showTrailers, kept.posterSize, kept.accent], ["added-desc", true, "medium", "violet"]);
     assert.deepEqual(await items(), before);
+    // Closing goes back in the history: let it end before loading again.
+    await hello.waitForTimeout(400);
     await hello.reload();
     await hello.waitForSelector("[data-alpha] img");
     await hello.waitForTimeout(600);
@@ -302,7 +304,7 @@ try {
     await hello.getByRole("button", { name: "Abrir el asistente" }).click();
     await hello.locator(".welcome-mode", { hasText: "A mi gusto" }).click();
     await next(hello);
-    await hello.getByText("Paso 2 de 6").waitFor();
+    await hello.getByText("Paso 2 de 7").waitFor();
     await hello.locator(".welcome").getByRole("switch", { name: "Mostrar Listas en el menú" }).click();
     await shot(hello, "welcome-desktop-order");
     await next(hello);
@@ -326,7 +328,7 @@ try {
     await shot(hello, "welcome-desktop-posters");
     await next(hello);
     await box.getByRole("button", { name: "English" }).click();
-    await box.getByText("Step 5 of 6").waitFor();
+    await box.getByText("Step 5 of 7").waitFor();
     await box.getByRole("button", { name: "Español" }).click();
     await box.getByRole("button", { name: "Claro" }).click();
     await box.getByRole("button", { name: "Turquesa" }).click();
@@ -336,6 +338,8 @@ try {
     await box.getByRole("button", { name: "Terror" }).click();
     await box.getByRole("button", { name: "Netflix" }).click();
     await shot(hello, "welcome-desktop-tastes");
+    await next(hello);
+    await shot(hello, "welcome-desktop-exclude");
     await next(hello);
     assert.equal(await hello.locator(".welcome").count(), 0);
     assert.ok((await items()).includes("Más"));
@@ -405,7 +409,10 @@ try {
     await next(pocket);
     await shot(pocket, "welcome-phone-tastes");
     assert.ok(await inside());
-    for (const step of ["Paso 5 de 6", "Paso 4 de 6", "Paso 3 de 6", "Paso 2 de 6", "Paso 1 de 6"]) {
+    await next(pocket);
+    await shot(pocket, "welcome-phone-exclude");
+    assert.ok(await inside());
+    for (const step of [6, 5, 4, 3, 2, 1].map((n) => `Paso ${n} de 7`)) {
       await pocket.goBack();
       await pocket.getByText(step).waitFor();
       await pocket.waitForTimeout(100);
