@@ -415,6 +415,28 @@ try {
     await page.waitForURL(/\/peliculas/);
   });
 
+  await check("opens at once with the titles of last time, and keeps them if TMDB fails", async () => {
+    discoverDelay = 3000;
+    failKind = "recent";
+    await page.goto(`http://localhost:${port}/descubrir`);
+    await page.getByTestId("discover-hero").waitFor({ timeout: 2500 });
+    await card("movie", 100).waitFor({ timeout: 500 });
+    // «Para ti» is personal, so it is not kept on the device.
+    const busy = await page.locator('[data-testid="discover-scroller"] [aria-busy="true"] h2').allTextContents();
+    assert.deepEqual(busy.filter((t) => t !== "Para ti"), [], "no skeletons");
+    await page.waitForTimeout(3200);
+    assert.ok(await card("movie", 100).isVisible());
+    assert.equal(await page.getByRole("alert").count(), 0);
+    // A platform never opened has nothing to show yet.
+    failKind = null;
+    await page.locator('[data-platform-chip="337"]').click();
+    await page.locator('[data-testid="discover-scroller"] [aria-busy="true"]').first().waitFor();
+    assert.equal(await card("movie", 100).count(), 0, "never the titles of another platform");
+    await page.locator('[data-platform-chip="all"]').click();
+    await card("movie", 100).waitFor({ timeout: 500 });
+    discoverDelay = 0;
+  });
+
   await check("a recommendation opens in the library, to choose the version", async () => {
     await page.goto(`http://localhost:${port}/descubrir`);
     await quick("movie", 910).click();
