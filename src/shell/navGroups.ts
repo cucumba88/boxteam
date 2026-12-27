@@ -51,6 +51,12 @@ export function startCustom(from: MenuMode, menu: MenuPrefs): Partial<MenuPrefs>
   return { mode: "custom", order: MENU_ORDER, hidden: from === "full" ? [] : MENU_ORDER.filter(isKind) };
 }
 
+/** What changes when one of the three menus is chosen. */
+export function pickMode(mode: MenuMode, menu: MenuPrefs): Partial<MenuPrefs> {
+  if (mode === menu.mode) return {};
+  return mode === "custom" ? startCustom(menu.mode, menu) : { mode };
+}
+
 /** `id` one place up or down among the `shown` ones; the rest stay put. */
 export function moveInOrder(order: TabId[], shown: TabId[], id: TabId, by: 1 | -1): TabId[] {
   const inView = order.filter((other) => shown.includes(other));

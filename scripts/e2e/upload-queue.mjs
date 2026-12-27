@@ -204,7 +204,7 @@ async function openPage(role) {
     return json(STATIC[path] ?? []);
   });
   page.setDefaultTimeout(6000);
-  await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+  await page.addInitScript(() => (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1")));
   return { page, calls, errors };
 }
 

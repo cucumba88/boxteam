@@ -3,38 +3,42 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import Toggle from "../../components/Toggle";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { setMenu, useMenu, type MenuMode } from "../../shell/menuPrefs";
-import { BAR_SIZE, desktopOrder, isKind, moveInOrder, phoneOrder, startCustom } from "../../shell/navGroups";
+import { BAR_SIZE, desktopOrder, isKind, moveInOrder, phoneOrder, pickMode } from "../../shell/navGroups";
+import { navName } from "../../shell/navNames";
+import Button from "../../components/ui/Button";
+import { openWelcome } from "../welcome/welcomeState";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { TABS, type TabId } from "../../utils/tabs";
 import { t } from "../../utils/i18n";
 import "./menuEditor.css";
 
-const MODES = [
+export const MENU_MODES = [
   { id: "compact", label: "menu.compact", hint: "menu.compactHint", phoneHint: "menu.compactHintPhone" },
   { id: "full", label: "menu.full", hint: "menu.fullHint", phoneHint: "menu.fullHintPhone" },
   { id: "custom", label: "menu.custom", hint: "menu.customHint", phoneHint: "menu.customHintPhone" },
 ] as const satisfies readonly { id: MenuMode; label: string; hint: string; phoneHint: string }[];
 
-interface MenuEditorProps {
+interface MenuOrderProps {
   language: AppLanguage;
   /** The sections this install shows. */
   visible: TabId[];
+}
+
+interface MenuEditorProps extends MenuOrderProps {
   /** Why «Subidas» is missing, for those who could have it. */
   uploadsNote?: string;
 }
 
-/** Ajustes › Menú: short, everything in sight, or section by section. */
-export default function MenuEditor({ language, visible, uploadsNote }: MenuEditorProps) {
+/** «A mi gusto»: the sections, to sort and (on the desktop) take out. */
+export function MenuOrder({ language, visible }: MenuOrderProps) {
   const menu = useMenu();
   const isMobile = useIsMobile();
   const list = useRef<HTMLDivElement | null>(null);
   const [moved, setMoved] = useState("");
 
-  const name = (id: TabId) =>
-    t(language, id === "all" ? "nav.library" : (TABS.find((tab) => tab.id === id)!.labelKey as "nav.all"));
+  const name = (id: TabId) => navName(language, id);
   const order = isMobile ? phoneOrder(visible, menu) : desktopOrder(menu);
   const rows = order.filter((id) => visible.includes(id));
-  const mode = MODES.find((entry) => entry.id === menu.mode)!;
 
   const move = (id: TabId, by: 1 | -1) => {
     const next = moveInOrder(order, rows, id, by);
@@ -96,40 +100,45 @@ export default function MenuEditor({ language, visible, uploadsNote }: MenuEdito
   };
 
   return (
+    <div ref={list} className="menu-editor-lists">
+      {isMobile ? (
+        <>
+          <h4>{t(language, "menu.inBar")}</h4>
+          <ul>{rows.slice(0, BAR_SIZE).map((id, i) => row(id, i))}</ul>
+          <h4>{t(language, "menu.inMore")}</h4>
+          <ul>{rows.slice(BAR_SIZE).map((id, i) => row(id, BAR_SIZE + i))}</ul>
+        </>
+      ) : (
+        <ul>{rows.map(row)}</ul>
+      )}
+      <span className="menu-editor-live" aria-live="polite">{moved}</span>
+    </div>
+  );
+}
+
+/** Ajustes › Menú: short, everything in sight, or section by section. */
+export default function MenuEditor({ language, visible, uploadsNote }: MenuEditorProps) {
+  const menu = useMenu();
+  const isMobile = useIsMobile();
+  const mode = MENU_MODES.find((entry) => entry.id === menu.mode)!;
+
+  return (
     <div className="menu-editor">
       <div className="view-switch menu-editor-modes" role="group" aria-label={t(language, "menu.title")}>
-        {MODES.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={menu.mode === id}
-            onClick={() => menu.mode !== id && setMenu(id === "custom" ? startCustom(menu.mode, menu) : { mode: id })}
-          >
+        {MENU_MODES.map(({ id, label }) => (
+          <button key={id} type="button" aria-pressed={menu.mode === id} onClick={() => setMenu(pickMode(id, menu))}>
             {t(language, label)}
           </button>
         ))}
       </div>
       <p className="menu-editor-hint">{t(language, isMobile ? mode.phoneHint : mode.hint)}</p>
-      {menu.mode === "custom" && (
-        <div ref={list} className="menu-editor-lists">
-          {isMobile ? (
-            <>
-              <h4>{t(language, "menu.inBar")}</h4>
-              <ul>{rows.slice(0, BAR_SIZE).map((id, i) => row(id, i))}</ul>
-              <h4>{t(language, "menu.inMore")}</h4>
-              <ul>{rows.slice(BAR_SIZE).map((id, i) => row(id, BAR_SIZE + i))}</ul>
-            </>
-          ) : (
-            <ul>{rows.map(row)}</ul>
-          )}
-          <span className="menu-editor-live" aria-live="polite">{moved}</span>
-        </div>
-      )}
+      {menu.mode === "custom" && <MenuOrder language={language} visible={visible} />}
       {uploadsNote && (
         <p className="menu-editor-hint">
           <strong>{t(language, "nav.uploads")}:</strong> {uploadsNote}
         </p>
       )}
+      <Button size="sm" className="menu-editor-again" onClick={openWelcome}>{t(language, "welcome.again")}</Button>
     </div>
   );
 }

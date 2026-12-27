@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TABS, type TabId } from "../utils/tabs";
 import { DEFAULT_MENU, parseMenu, type MenuPrefs } from "./menuPrefs";
-import { isKind, mobileNav, moveInOrder, phoneOrder, sidebarGroups, startCustom, type NavEntry } from "./navGroups";
+import { isKind, mobileNav, moveInOrder, phoneOrder, pickMode, sidebarGroups, startCustom, type NavEntry } from "./navGroups";
 
 const all = TABS.map((tab) => tab.id);
 const without = (...ids: TabId[]) => all.filter((id) => !ids.includes(id));
@@ -53,6 +53,12 @@ describe("custom menu", () => {
     const full = sidebarGroups(all, custom(startCustom("full", DEFAULT_MENU)))[0].entries;
     expect(full).toHaveLength(all.length);
     expect(names(mobileNav(all, custom()).bar)).toEqual(names(mobileNav(all).bar));
+  });
+
+  it("choosing the one already on changes nothing", () => {
+    expect(pickMode("full", FULL)).toEqual({});
+    expect(pickMode("compact", FULL)).toEqual({ mode: "compact" });
+    expect(pickMode("custom", FULL).hidden).toEqual([]);
   });
 
   it("keeps what was chosen when coming back to it", () => {

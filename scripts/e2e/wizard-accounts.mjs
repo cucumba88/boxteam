@@ -163,7 +163,7 @@ const openWeb = async (role) => {
       return json({ error: String(error) }, 500);
     }
   });
-  await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+  await page.addInitScript(() => (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1")));
   await page.goto(`http://127.0.0.1:${port}/`);
   await page.getByPlaceholder("192.168.1.100").fill("ftp1.example.invalid");
   await page.locator('input[autocomplete="username"]').fill("usuario");

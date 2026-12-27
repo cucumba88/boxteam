@@ -107,7 +107,7 @@ await page.route(/\/api\//, (route) => {
   if (path === "/api/media/badges") return json({});
   return json(STATIC[path] ?? []);
 });
-await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+await page.addInitScript(() => (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1")));
 
 const shot = async (name) => {
   if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });

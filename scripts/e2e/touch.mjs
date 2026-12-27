@@ -102,7 +102,7 @@ async function open(path, over = {}, { delay = 0, width = 393, height = 852, las
     await r.fulfill({ contentType: "application/json", body: JSON.stringify(at in over ? over[at] : (API[at] ?? [])) }).catch(() => {});
   });
   await page.addInitScript((sections) => {
-    localStorage.setItem("boxteam_web_token", "e2e");
+    (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1"));
     localStorage.setItem("boxteam.cuenta.telegramLater", "1");
     for (const s of sections) localStorage.setItem(`boxteam:nav-${s}`, "1");
   }, last);

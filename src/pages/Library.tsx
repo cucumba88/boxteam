@@ -43,6 +43,9 @@ import SectionTabs from "../shell/SectionTabs";
 import ViewSwitch, { type ViewMode } from "../shell/ViewSwitch";
 import { isKind, isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry } from "../shell/navGroups";
 import { useMenu } from "../shell/menuPrefs";
+import { navName } from "../shell/navNames";
+import WelcomeWizard from "../features/welcome/WelcomeWizard";
+import { useWelcomeOpen } from "../features/welcome/welcomeState";
 import { rememberVisible, wasVisible } from "../shell/rememberedNav";
 import "../shell/navigation.css";
 import Button from "../components/ui/Button";
@@ -578,6 +581,7 @@ export default function Library({
   );
   const prefs = usePrefs();
   const menu = useMenu();
+  const welcomeOpen = useWelcomeOpen();
   // Capture a stable snapshot of prefs at mount so the initial state lookups
   // below match the values we'll read in switchTab / popstate. `usePrefs`
   // keeps the live ref updated; we only need a one-shot read at mount.
@@ -2053,10 +2057,9 @@ export default function Library({
   };
   const entryView = (entry: NavEntry) => {
     const def = TABS.find((tab) => tab.id === entry.tabs[0])!;
-    const group = { library: "nav.library", transfers: "nav.transfers", more: "nav.more" } as const;
     return {
       id: entry.id,
-      label: entry.id === "library" || entry.id === "transfers" || entry.id === "more" ? t(language, group[entry.id]) : t(language, def.labelKey as never),
+      label: navName(language, entry.id),
       icon: entry.id === "transfers" ? ArrowDownUp : entry.id === "more" ? Ellipsis : def.icon,
       active: !showSettings && !showUsers && entry.tabs.includes(activeTab),
       count: entry.id === "library" ? tabCounts.all : entry.tabs.reduce((sum, id) => sum + (tabCounts[id] ?? 0), 0),
@@ -3560,7 +3563,9 @@ export default function Library({
           </div>,
           document.body,
         )}
-      <TelegramLinkPrompt language={language} links={peticiones.links} />
+      {welcomeOpen && !initialLoading && !peticiones.loading && <WelcomeWizard language={language} visible={visibleTabIds} />}
+      {/* One question at a time: its own offer waits for the welcome. */}
+      <TelegramLinkPrompt language={language} links={peticiones.links} auto={!welcomeOpen} />
     </AppShell>
   );
 }

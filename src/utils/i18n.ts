@@ -27,6 +27,34 @@ const messages = {
   "nav.classicsShort": { es: "P. clásicas", en: "Classics" },
   "nav.classicTvShort": { es: "S. clásicas", en: "Classic TV" },
 
+  "welcome.step": { es: "Paso {step} de {total}", en: "Step {step} of {total}" },
+  "welcome.menuTitle": { es: "¿Cómo quieres el menú?", en: "How do you want the menu?" },
+  "welcome.menuText": {
+    es: "Ahora puedes elegirlo en cada dispositivo. Son un par de preguntas.",
+    en: "You can now choose it on each device. It's just a couple of questions.",
+  },
+  "welcome.customHint": {
+    es: "Tú eliges qué secciones salen y en qué orden. Lo haces en el paso siguiente.",
+    en: "You choose which sections show and in what order, in the next step.",
+  },
+  "welcome.orderTitle": { es: "Ordena tu menú", en: "Sort your menu" },
+  "welcome.orderText": {
+    es: "Usa las flechas para ordenar y quita lo que no uses. Lo que quites sigue en «Más» o dentro de Biblioteca.",
+    en: "Use the arrows to sort, and take out what you don't use. It stays in More or inside Library.",
+  },
+  "welcome.startTitle": { es: "Últimos detalles", en: "Last details" },
+  "welcome.startText": { es: "Con qué se abre BoxTeam y con qué aspecto.", en: "What BoxTeam opens with, and how it looks." },
+  "welcome.startSection": { es: "Al abrir, empezar en", en: "Start in" },
+  "welcome.later": {
+    es: "Podrás cambiarlo cuando quieras en Ajustes › General.",
+    en: "You can change it whenever you like in Settings › General.",
+  },
+  "welcome.skip": { es: "Ahora no", en: "Not now" },
+  "welcome.back": { es: "Atrás", en: "Back" },
+  "welcome.next": { es: "Siguiente", en: "Next" },
+  "welcome.done": { es: "Listo", en: "Done" },
+  "welcome.again": { es: "Abrir el asistente", en: "Open the assistant" },
+
   "menu.title": { es: "Menú", en: "Menu" },
   "menu.description": {
     es: "Qué secciones ves en el menú de este dispositivo y en qué orden.",

@@ -261,7 +261,7 @@ await page.route(/\/api\//, (route) => {
   if (/^\/api\/watchlist\/\d+\/seasons$/.test(path)) return json([]);
   return json(STATIC[path] ?? []);
 });
-await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+await page.addInitScript(() => (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1")));
 
 const results = [];
 let n = 0;

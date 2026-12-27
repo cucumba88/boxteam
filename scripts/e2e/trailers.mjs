@@ -124,7 +124,7 @@ await page.route(new RegExp(`localhost:${port}/api/`), (r) => {
   return json(STATIC[url.pathname] ?? []);
 });
 page.setDefaultTimeout(8000);
-await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+await page.addInitScript(() => (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1")));
 
 const shot = async (name) => {
   if (shots) await page.screenshot({ path: join(shots, `${name}${mobile ? "-mobile" : ""}.png`) });

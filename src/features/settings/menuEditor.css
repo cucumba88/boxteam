@@ -3,7 +3,8 @@
   display: grid;
   gap: 12px;
 }
-.menu-editor-modes {
+.menu-editor-modes,
+.menu-editor-again {
   justify-self: start;
 }
 .menu-editor-modes button {

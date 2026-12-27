@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// End-to-end checks of Ajustes › Menú (compact, full, custom) in web mode,
+// End-to-end checks of the welcome and Ajustes › Menú in web mode,
 // on a desktop and a phone-sized screen, against a mocked API.
 //
 // Usage:
@@ -82,7 +82,7 @@ const executablePath = process.env.BOXTEAM_E2E_BROWSER;
 const browser = await playwright.chromium.launch(executablePath ? { executablePath } : {});
 
 const pageErrors = [];
-const open = async (options) => {
+const open = async (options, welcome = false) => {
   const context = await browser.newContext({ colorScheme: "dark", ...options });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -97,7 +97,10 @@ const open = async (options) => {
     const body = path === "/api/media" ? media : path === "/api/media/badges" ? {} : (STATIC[path] ?? []);
     return route.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
   });
-  await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+  await page.addInitScript((skip) => {
+    localStorage.setItem("boxteam_web_token", "e2e");
+    if (skip) localStorage.setItem("boxteam.welcome.v1", "1");
+  }, !welcome);
   await page.goto(`http://localhost:${port}/`);
   await page.waitForSelector("[data-alpha] img", { timeout: 20_000 });
   return page;
@@ -243,6 +246,63 @@ try {
     const cut = await phone.locator(".mobile-tabbar-item > span").evaluateAll((all) => all.filter((el) => el.scrollWidth > el.parentElement.clientWidth || el.offsetHeight > 20).map((el) => el.textContent));
     assert.deepEqual(cut, []);
     await shot(phone, "phone-custom-settings");
+  });
+  // ── Welcome ──
+  const next = (page) => page.locator(".welcome footer .ui-btn--primary").click();
+  const hello = await open({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 }, true);
+  const items = () => hello.locator(".shell-sidebar-nav .shell-sidebar-item-label").allTextContents();
+  await check("welcome: «Ahora no» leaves everything as it was, for good", async () => {
+    await hello.locator(".welcome").waitFor();
+    const before = await items();
+    await shot(hello, "welcome-desktop-menu");
+    await hello.locator(".welcome-mode", { hasText: "Completo" }).click();
+    assert.equal((await items()).length, 12);
+    await hello.getByRole("button", { name: "Ahora no" }).click();
+    assert.deepEqual(await items(), before);
+    await hello.reload();
+    await hello.waitForSelector("[data-alpha] img");
+    await hello.waitForTimeout(600);
+    assert.equal(await hello.locator(".welcome").count(), 0);
+  });
+  await check("welcome: again from Ajustes, custom adds a step, and all is kept", async () => {
+    await hello.locator(".shell-sidebar-footer").getByRole("button", { name: "Ajustes" }).click();
+    await openMenuSettings(hello);
+    await hello.getByRole("button", { name: "Abrir el asistente" }).click();
+    await hello.locator(".welcome-mode", { hasText: "A mi gusto" }).click();
+    await next(hello);
+    await hello.getByText("Paso 2 de 3").waitFor();
+    await hello.locator(".welcome").getByRole("switch", { name: "Mostrar Listas en el menú" }).click();
+    await shot(hello, "welcome-desktop-order");
+    await next(hello);
+    await hello.locator(".welcome").getByRole("button", { name: "Descubrir" }).click();
+    await hello.locator(".welcome").getByRole("button", { name: "Claro" }).click();
+    await shot(hello, "welcome-desktop-start");
+    await next(hello);
+    assert.equal(await hello.locator(".welcome").count(), 0);
+    assert.ok((await items()).includes("Más"));
+    assert.equal(await hello.evaluate(() => document.documentElement.dataset.theme), "light");
+    assert.equal(await hello.evaluate(() => JSON.parse(localStorage.getItem("boxteam.prefs.v1")).defaultTab), "discover");
+  });
+  const pocket = await open({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, true);
+  await check("welcome, phone: fits, and back goes step by step", async () => {
+    await pocket.locator(".welcome").waitFor();
+    await shot(pocket, "welcome-phone-menu");
+    const inside = () => pocket.locator(".welcome footer").evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
+    assert.ok(await inside());
+    await pocket.locator(".welcome-mode", { hasText: "A mi gusto" }).click();
+    await next(pocket);
+    assert.ok(await inside());
+    await shot(pocket, "welcome-phone-order");
+    await next(pocket);
+    await shot(pocket, "welcome-phone-start");
+    for (const step of ["Paso 2 de 3", "Paso 1 de 3"]) {
+      await pocket.goBack();
+      await pocket.getByText(step).waitFor();
+      await pocket.waitForTimeout(100);
+    }
+    await pocket.goBack();
+    await pocket.locator(".welcome").waitFor({ state: "detached" });
+    await pocket.waitForSelector("[data-alpha] img");
   });
   await check("no page errors", async () => assert.deepEqual(pageErrors, []));
 } finally {

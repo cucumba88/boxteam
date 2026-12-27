@@ -86,7 +86,7 @@ try {
       if (path === "/api/settings" && req.method() !== "GET") saved.push(req.postDataJSON());
       return route.fulfill({ body: JSON.stringify(answers[path] ?? []), contentType: "application/json" });
     });
-    await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+    await page.addInitScript(() => (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1")));
     await page.goto(`http://localhost:${port}/ajustes`);
     // Not the bell, which has the same name.
     await page.getByRole("button", { name: /^Avisos/ }).nth(1).click();
