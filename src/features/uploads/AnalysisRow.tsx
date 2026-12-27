@@ -19,6 +19,15 @@ import { isTvType } from "../../utils/mediaKind";
 import Toggle from "../../components/Toggle";
 import FilenameBuilder from "./FilenameBuilder";
 import FtpDirPicker from "./FtpDirPicker";
+import PeticionField from "./PeticionField";
+import { usePeticionMark } from "./usePeticionMark";
+import {
+  episodesInName,
+  isUhd,
+  type EpisodeRef,
+  type PeticionMark,
+} from "./peticionMatch";
+import type { Peticion } from "../peticiones/types";
 import {
   buildSeasonFolderName,
   planSeasonFolder,
@@ -345,6 +354,14 @@ interface AnalysisRowProps {
   onFolderRenameChange?: (path: string, rename: SeasonFolderRename | null) => void;
   /** A single episode marked by hand as the last one of its season. */
   onSeasonFinaleChange?: (path: string, seasonFinale: boolean) => void;
+  /** Open requests of that account; null = it has no request server. */
+  peticiones: Peticion[] | null;
+  /** Resolution that will be queued. */
+  resolution: string | null;
+  /** Episodes of the same show in the rows before this one. */
+  earlierEpisodes: EpisodeRef[];
+  /** The request this upload answers, or null. */
+  onPeticionChange: (path: string, mark: PeticionMark | null) => void;
 }
 
 const MEDIA_TYPES: MediaType[] = ["movie", "classic", "tv", "classic_tv", "documentary"];
@@ -377,6 +394,10 @@ export default function AnalysisRow({
   onEpisodePlanChange,
   onFolderRenameChange,
   onSeasonFinaleChange,
+  peticiones,
+  resolution,
+  earlierEpisodes,
+  onPeticionChange,
   accountId,
 }: AnalysisRowProps) {
   const { path, filename, info, error } = result;
@@ -840,6 +861,32 @@ export default function AnalysisRow({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [episodePlan]);
+
+  /** Episodes of this season that go up with this row or before it. */
+  const peticionEpisodes = [
+    ...(isDirectory
+      ? episodePlan.flatMap((ep) => episodesInName(ep.filename))
+      : [
+          ...episodesInName(filename),
+          ...(isSingleEpisode ? [{ season, episode }] : []),
+        ]),
+    ...earlierEpisodes,
+  ]
+    .filter((e) => e.season === season)
+    .map((e) => e.episode);
+  const peticionMark = usePeticionMark({
+    accountId,
+    requests: peticiones ?? [],
+    target: {
+      mediaType: isTv ? "tv" : "movie",
+      tmdbId: tmdbSelected?.id ?? null,
+      season: isTv ? season : null,
+      uhd: isUhd(resolution),
+    },
+    wholeSeason: isDirectory || !isSingleEpisode,
+    episodes: peticionEpisodes,
+    onChange: (mark) => onPeticionChange(path, mark),
+  });
 
   // TMDB search state
   const [tmdbQuery, setTmdbQuery] = useState(() => {
@@ -2022,6 +2069,8 @@ export default function AnalysisRow({
                 />
               )}
           </div>
+
+          {peticiones && <PeticionField state={peticionMark} />}
 
           {/* TV season episode plan — shows the flat upload structure with renamed filenames */}
           {isTv && (

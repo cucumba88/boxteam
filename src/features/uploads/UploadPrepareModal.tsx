@@ -17,6 +17,8 @@ import {
   Loader2,
 } from "lucide-react";
 import AnalysisRow from "./AnalysisRow";
+import { episodesInName, type PeticionMark } from "./peticionMatch";
+import { useUploadPeticiones } from "./useUploadPeticiones";
 import type { SeasonFolderRename } from "./seasonFolder";
 import type {
   AnalysisResult,
@@ -65,6 +67,8 @@ interface FileEntry {
   folderRename?: SeasonFolderRename | null;
   /** Marked by hand as the last episode of its season. */
   seasonFinale?: boolean;
+  /** The request this upload answers. */
+  peticion?: PeticionMark | null;
 }
 
 export default function UploadPrepareModal({
@@ -80,6 +84,7 @@ export default function UploadPrepareModal({
     (accounts.find((a) => a.id === pickedAccount) ??
       accounts.find((a) => a.is_default) ??
       accounts[0])?.id ?? MAIN_ACCOUNT;
+  const peticiones = useUploadPeticiones(accountId);
   const [step, setStep] = useState<Step>("select");
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [analysisResults, setAnalysisResults] = useState<
@@ -286,6 +291,12 @@ export default function UploadPrepareModal({
     );
   };
 
+  const handlePeticionChange = (path: string, peticion: PeticionMark | null) => {
+    setFiles((prev) =>
+      prev.map((f) => (f.path === path ? { ...f, peticion } : f)),
+    );
+  };
+
   const handleEpisodePlanChange = (
     path: string,
     plan: { localPath: string; filename: string }[],
@@ -396,6 +407,7 @@ export default function UploadPrepareModal({
               mediaType,
               videoEncoder: encoder,
               bitDepth,
+              peticion: f.peticion ?? null,
             });
           }
         } else {
@@ -421,6 +433,7 @@ export default function UploadPrepareModal({
             videoEncoder: encoder,
             bitDepth,
             seasonFinale: f.seasonFinale ?? false,
+            peticion: f.peticion ?? null,
           });
         }
       }
@@ -720,7 +733,7 @@ export default function UploadPrepareModal({
                 </div>
               )}
 
-              {files.map((f) => {
+              {files.map((f, idx) => {
                 const result = analysisResults.get(f.path) ?? {
                   path: f.path,
                   filename: f.filename,
@@ -742,6 +755,24 @@ export default function UploadPrepareModal({
                     onEpisodePlanChange={handleEpisodePlanChange}
                     onFolderRenameChange={handleFolderRenameChange}
                     onSeasonFinaleChange={handleSeasonFinaleChange}
+                    peticiones={peticiones}
+                    resolution={
+                      f.quality?.resolution ||
+                      result.info?.resolution ||
+                      f.suggestion?.detected_resolution ||
+                      null
+                    }
+                    earlierEpisodes={files
+                      .slice(0, idx)
+                      .filter(
+                        (o) => o.tmdbMatch && o.tmdbMatch.id === f.tmdbMatch?.id,
+                      )
+                      .flatMap((o) =>
+                        o.episodePlan?.length
+                          ? o.episodePlan.flatMap((ep) => episodesInName(ep.filename))
+                          : episodesInName(o.customFilename),
+                      )}
+                    onPeticionChange={handlePeticionChange}
                   />
                 );
               })}

@@ -1552,6 +1552,14 @@ const messages = {
     es: "Al subir el último episodio de una temporada, el bot responde al aviso con una tarjeta «Final de temporada». Lo detecta con TMDB y también puedes marcarlo tú al preparar la subida.",
     en: "When the last episode of a season is uploaded, the bot replies to the announcement with a “Final de temporada” card. It's detected with TMDB, and you can also mark it yourself when preparing the upload.",
   },
+  "settings.telegramRequestDone": {
+    es: "Avisar de las peticiones cumplidas",
+    en: "Announce fulfilled requests",
+  },
+  "settings.telegramRequestDoneDesc": {
+    es: "Al subir algo que alguien había pedido, el bot responde al aviso con una tarjeta «Petición cumplida» y el nombre de quien lo pidió. Lo detecta con la lista de peticiones y también puedes marcarlo tú al preparar la subida.",
+    en: "When something from a request is uploaded, the bot replies to the announcement with a “Petición cumplida” card and the name of who asked for it. It's detected with the request list, and you can also mark it yourself when preparing the upload.",
+  },
   "settings.preferencesTitle": { es: "Preferencias", en: "Preferences" },
   "settings.preferencesDescription": {
     es: "Elige la pestaña inicial, el orden por defecto de cada pestaña y la vista predeterminada de Películas y Series.",
