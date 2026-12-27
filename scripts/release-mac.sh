@@ -55,3 +55,10 @@ shopt -s nullglob
 node scripts/release-assets.mjs upload "$TAG" "$OUT"/* "$BUNDLE"/dmg/*.dmg
 node scripts/release-assets.mjs updater-manifest "$TAG"
 rm -rf "$OUT"
+
+# The Telegram announcement waits for this installer. If the release was
+# published before it arrived, nothing else will trigger it: ask for it now
+# (it is never posted twice). While it is a draft, publishing it does.
+if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)" = "false" ]; then
+  gh workflow run telegram-release.yml --repo "$GITHUB_REPOSITORY" -f release_tag="$TAG" -f dry_run=false
+fi
