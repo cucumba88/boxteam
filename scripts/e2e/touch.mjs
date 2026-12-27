@@ -255,7 +255,7 @@ try {
     ].map(([name, at, method, api]) =>
       check(`pulling down refreshes ${name}`, async () => {
         const page = await open(at, extra, both);
-        await (at ? page.locator(".mobile-tabbar") : page.locator("[data-alpha] img").first()).waitFor();
+        await page.locator({ peticiones: ".peticion-vote", descargas: ".transfer-compact-main" }[at] ?? "[data-alpha] img").first().waitFor();
         await page.waitForTimeout(600);
         const asked = page.waitForRequest((r) => r.method() === method && new URL(r.url()).pathname === api);
         const release = await drag(page, 420, 620);
@@ -276,6 +276,20 @@ try {
       assert.match(await button.innerText(), /^Descargar T01 · .*1080p · 1 episodio$/);
       assert.ok(await button.evaluate((el) => el.getBoundingClientRect().bottom < innerHeight - 50 && el.getBoundingClientRect().right < innerWidth));
       await shot(page, "series");
+      await page.close();
+    }),
+    check("a title opened from the palette stays open, and back returns", async () => {
+      const page = await open("", extra, { ...both, width: 1280, height: 800 });
+      await ready(page);
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.locator(".cmdk-input").fill("Título 12");
+      await settle(page);
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(500);
+      assert.equal(path(page), "/peliculas/112");
+      await page.goBack();
+      await settle(page);
+      assert.equal(path(page), "/");
       await page.close();
     }),
     check("the film page on desktop has the button up front, with its version", async () => {

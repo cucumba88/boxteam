@@ -100,8 +100,8 @@ export default function CommandPalette({
     const item = filtered[index];
     if (!item) return;
     onClose();
-    // Defer so close-state propagates before whatever the action does.
-    requestAnimationFrame(() => item.onSelect());
+    // At once: going to a page takes the place of the palette in the history.
+    item.onSelect();
   }
 
   function onKeyDown(event: React.KeyboardEvent) {
