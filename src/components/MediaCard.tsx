@@ -146,12 +146,14 @@ function OverlayBadge({
       style={{
         ...badgeSurface(tone, releaseColor, { iconOnly, compact }),
         maxWidth: "100%",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
         ...style,
       }}
     >
-      {children}
+      {/* An ellipsis needs a block: in the flex box itself, a long label was
+          cut on both sides. */}
+      {typeof children !== "string" ? children : (
+        <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", lineHeight: 1.3 }}>{children}</span>
+      )}
     </span>
   );
 }
@@ -474,7 +476,8 @@ function MediaCard({
                   }
                   title={qualityText}
                 >
-                  {qualityText}
+                  {/* Three posters per row leave no room for the full name. */}
+                  {compact ? qualityText.replace("WEB-DL Micro", "Micro") : qualityText}
                 </OverlayBadge>
               )}
             </div>
