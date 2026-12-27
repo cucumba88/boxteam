@@ -40,7 +40,10 @@ npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
 
 # Without both architectures, one group of Macs would get an update that
 # doesn't open.
-lipo "$BUNDLE/macos/BoxTeam.app/Contents/MacOS/boxteam" -verify_arch arm64 x86_64
+# (One call per architecture: some versions of lipo take only one.)
+for arch in arm64 x86_64; do
+  lipo "$BUNDLE/macos/BoxTeam.app/Contents/MacOS/boxteam" -verify_arch "$arch"
+done
 
 OUT="$(mktemp -d)"
 cp "$BUNDLE/macos/BoxTeam.app.tar.gz" "$OUT/BoxTeam_${VERSION}_universal.app.tar.gz"
