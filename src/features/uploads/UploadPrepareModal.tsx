@@ -1017,7 +1017,7 @@ function SelectStep({
             padding: "22px 16px",
             background:
               hoveredSide === "files"
-                ? "rgba(124,110,247,0.07)"
+                ? "color-mix(in srgb, var(--color-primary) 7%, transparent)"
                 : "transparent",
             border: "none",
             cursor: "pointer",

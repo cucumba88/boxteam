@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { GENRE_MAP } from "./genres";
+import { PROVIDER_BY_ID } from "./providers";
 import type { SortableTab, TabId } from "./tabs";
 
 export type SortKey =
@@ -8,6 +10,28 @@ export type SortKey =
   | "title-asc"
   | "year-desc";
 
+export const POSTER_SIZES = ["small", "medium", "large"] as const;
+export type PosterSize = (typeof POSTER_SIZES)[number];
+
+/** The app's colour; `index.css` has the values. */
+export const ACCENTS = ["violet", "blue", "teal", "green", "orange", "pink"] as const;
+export type Accent = (typeof ACCENTS)[number];
+
+/** What goes under a poster; all off = only the cover. */
+export interface PosterInfo {
+  title: boolean;
+  year: boolean;
+  rating: boolean;
+  /** Size and languages: only where they fit. */
+  extra: boolean;
+}
+
+/** Descubrir starts with these. TMDB ids (genres as films have them). */
+export interface Tastes {
+  genres: number[];
+  platforms: number[];
+}
+
 export interface UserPrefs {
   defaultTab: TabId;
   defaultSort: Record<SortableTab, SortKey>;
@@ -15,6 +39,10 @@ export interface UserPrefs {
   defaultTvView: "shows" | "episodes";
   /** Trailer button on detail pages; off = no trailer lookups at all. */
   showTrailers: boolean;
+  posterSize: PosterSize;
+  posterInfo: PosterInfo;
+  accent: Accent;
+  tastes: Tastes;
 }
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -31,6 +59,10 @@ export const DEFAULT_PREFS: UserPrefs = {
   defaultMovieView: "grouped",
   defaultTvView: "shows",
   showTrailers: true,
+  posterSize: "medium",
+  posterInfo: { title: true, year: true, rating: true, extra: true },
+  accent: "violet",
+  tastes: { genres: [], platforms: [] },
 };
 
 const STORAGE_KEY = "boxteam.prefs.v1";
@@ -65,6 +97,20 @@ function isSortKey(value: unknown): value is SortKey {
 
 function isTabId(value: unknown): value is TabId {
   return typeof value === "string" && VALID_TABS.includes(value as TabId);
+}
+
+function oneOf<T extends string>(options: readonly T[], value: unknown, fallback: T): T {
+  return options.includes(value as T) ? (value as T) : fallback;
+}
+
+function posterInfo(raw: unknown): PosterInfo {
+  const stored = (raw && typeof raw === "object" ? raw : {}) as Partial<PosterInfo>;
+  const on = (key: keyof PosterInfo) => stored[key] !== false;
+  return { title: on("title"), year: on("year"), rating: on("rating"), extra: on("extra") };
+}
+
+function idsOf(raw: unknown, known: (id: number) => boolean): number[] {
+  return Array.isArray(raw) ? raw.filter((id): id is number => typeof id === "number" && known(id)) : [];
 }
 
 export function readPrefs(): UserPrefs {
@@ -118,6 +164,13 @@ export function readPrefs(): UserPrefs {
         typeof parsed.showTrailers === "boolean"
           ? parsed.showTrailers
           : DEFAULT_PREFS.showTrailers,
+      posterSize: oneOf(POSTER_SIZES, parsed.posterSize, DEFAULT_PREFS.posterSize),
+      posterInfo: posterInfo(parsed.posterInfo),
+      accent: oneOf(ACCENTS, parsed.accent, DEFAULT_PREFS.accent),
+      tastes: {
+        genres: idsOf(parsed.tastes?.genres, (id) => id in GENRE_MAP),
+        platforms: idsOf(parsed.tastes?.platforms, (id) => PROVIDER_BY_ID.has(id)),
+      },
     };
   } catch {
     return DEFAULT_PREFS;
@@ -142,16 +195,6 @@ export function writePrefs(patch: Partial<UserPrefs>): UserPrefs {
     // ignore quota / unavailable storage
   }
   return next;
-}
-
-export function resetPrefs(): UserPrefs {
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-    window.dispatchEvent(new Event("boxteam-prefs-changed"));
-  } catch {
-    // ignore
-  }
-  return DEFAULT_PREFS;
 }
 
 export function usePrefs(): UserPrefs {

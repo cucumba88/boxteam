@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildIndex, cardDate, episodeLabel, libraryKeys, mediaKey, relativeDay, releaseChip, shortDate, statusOf, yearOf } from "./discoverState";
+import { buildIndex, cardDate, episodeLabel, libraryKeys, mediaKey, relativeDay, releaseChip, shortDate, statusOf, tastesFirst, yearOf } from "./discoverState";
 import { extraSeeds, recommendationHint, recommendationTitle } from "./recommendations";
 import type { Peticion } from "../peticiones/types";
 import type { WatchlistItem } from "../watchlist/types";
@@ -110,5 +110,20 @@ describe("recommendations", () => {
     expect(recommendationTitle(row([], false, ""), seeds, true)).toBe("Porque pediste Y");
     expect(recommendationHint(row([28, 36], true), "es")).toBe("Acción e historia, ya en el FTP");
     expect(recommendationHint(row([], true), "es")).toMatch(/parecidos/);
+  });
+});
+
+describe("tastesFirst", () => {
+  const list = [
+    { ...item(1, "movie"), genres: [35] },
+    { ...item(2, "movie"), genres: [27] },
+    { ...item(3, "tv"), providers: [8] },
+    { ...item(4, "tv"), genres: [27], providers: [8] },
+  ];
+  it("changes nothing without tastes", () => {
+    expect(tastesFirst(list, { genres: [], platforms: [] })).toBe(list);
+  });
+  it("puts both first, then one, then the rest in their order", () => {
+    expect(tastesFirst(list, { genres: [27], platforms: [8] }).map((i) => i.id)).toEqual([4, 2, 3, 1]);
   });
 });

@@ -93,7 +93,7 @@ pub fn parse_extra(raw: &str) -> Result<Vec<String>, ()> {
 }
 
 /// Series have joint genres (Action & Adventure): split, so they match films.
-fn plain_genres(ids: Vec<i64>) -> Vec<i64> {
+pub(crate) fn plain_genres(ids: Vec<i64>) -> Vec<i64> {
     let mut out = Vec::new();
     for id in ids {
         let split: &[i64] = match id {
@@ -154,6 +154,7 @@ fn library(c: &Connection) -> rusqlite::Result<HashMap<String, LibraryItem>> {
                 season: None,
                 episode: None,
                 new_series: false,
+                genres: Vec::new(),
             },
         })
     })?;

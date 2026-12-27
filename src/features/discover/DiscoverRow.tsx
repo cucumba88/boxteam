@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
 import Button from "../../components/ui/Button";
+import { POSTER_LAYOUT } from "../../lib/posterSize";
+import { usePrefs } from "../../utils/userPrefs";
 import DiscoverCard, { DiscoverCardSkeleton, type QuickAction } from "./DiscoverCard";
-import { statusOf, type DiscoverIndex } from "./discoverState";
+import { statusOf, tastesFirst, type DiscoverIndex } from "./discoverState";
 import type { DiscoverItem, DiscoverKind, DiscoverProvider, DiscoverQuery } from "./types";
 import { useDiscoverRow, useNearViewport, type DiscoverRowState } from "./useDiscoverRow";
 
@@ -48,11 +50,14 @@ export default function DiscoverRow({
 }: DiscoverRowProps) {
   const [sectionRef, near] = useNearViewport<HTMLElement>();
   const own = useDiscoverRow(query, near && !preloaded);
-  const { items, loading, error, retry } = preloaded ?? own;
+  const { items: found, loading, error, retry } = preloaded ?? own;
+  const { posterSize, tastes } = usePrefs();
+  // The rows of what's on the FTP are already about them.
+  const items = useMemo(() => (query.kind === "library" ? found : tastesFirst(found, tastes)), [found, query.kind, tastes]);
   const scroller = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: false });
   const [hovered, setHovered] = useState(false);
-  const cardWidth = isMobile ? 124 : 172;
+  const cardWidth = POSTER_LAYOUT[posterSize][isMobile ? "phoneRow" : "row"];
   const gap = isMobile ? 10 : 14;
   const pad = isMobile ? 14 : 24;
 

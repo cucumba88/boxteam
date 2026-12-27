@@ -24,7 +24,7 @@ export interface DiscoverItem {
   episode?: number | null;
   /** Series premiering (S01E01) in the upcoming row. */
   new_series?: boolean;
-  /** Only in the rows of what's on the FTP. */
+  /** As films have them: a series' joint genres come split. */
   genres?: number[];
 }
 
