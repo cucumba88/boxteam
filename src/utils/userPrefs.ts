@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { personalChanged } from "../lib/personalChanged";
 import { GENRE_MAP } from "./genres";
 import { PROVIDER_BY_ID } from "./providers";
 import type { SortableTab, TabId } from "./tabs";
@@ -32,6 +33,16 @@ export interface Tastes {
   platforms: number[];
 }
 
+/** Kinds of the library, as `media_type` names them. */
+export const LIBRARY_KINDS = ["movie", "classic", "tv", "classic_tv", "documentary"] as const;
+export type LibraryKind = (typeof LIBRARY_KINDS)[number];
+
+/** Left out of Biblioteca and Descubrir; searching still finds them. */
+export interface Excluded {
+  genres: number[];
+  kinds: LibraryKind[];
+}
+
 export interface UserPrefs {
   defaultTab: TabId;
   defaultSort: Record<SortableTab, SortKey>;
@@ -43,6 +54,9 @@ export interface UserPrefs {
   posterInfo: PosterInfo;
   accent: Accent;
   tastes: Tastes;
+  excluded: Excluded;
+  /** Descubrir without the titles that are already in the library. */
+  hideOwned: boolean;
 }
 
 export const DEFAULT_PREFS: UserPrefs = {
@@ -63,6 +77,8 @@ export const DEFAULT_PREFS: UserPrefs = {
   posterInfo: { title: true, year: true, rating: true, extra: true },
   accent: "violet",
   tastes: { genres: [], platforms: [] },
+  excluded: { genres: [], kinds: [] },
+  hideOwned: false,
 };
 
 const STORAGE_KEY = "boxteam.prefs.v1";
@@ -111,6 +127,12 @@ function posterInfo(raw: unknown): PosterInfo {
 
 function idsOf(raw: unknown, known: (id: number) => boolean): number[] {
   return Array.isArray(raw) ? raw.filter((id): id is number => typeof id === "number" && known(id)) : [];
+}
+
+/** Never all of them: that would leave an empty library. */
+function kindsOf(value: unknown): LibraryKind[] {
+  const kinds = Array.isArray(value) ? LIBRARY_KINDS.filter((kind) => value.includes(kind)) : [];
+  return kinds.length < LIBRARY_KINDS.length ? kinds : [];
 }
 
 export function readPrefs(): UserPrefs {
@@ -171,6 +193,11 @@ export function readPrefs(): UserPrefs {
         genres: idsOf(parsed.tastes?.genres, (id) => id in GENRE_MAP),
         platforms: idsOf(parsed.tastes?.platforms, (id) => PROVIDER_BY_ID.has(id)),
       },
+      excluded: {
+        genres: idsOf(parsed.excluded?.genres, (id) => id in GENRE_MAP),
+        kinds: kindsOf(parsed.excluded?.kinds),
+      },
+      hideOwned: parsed.hideOwned === true,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -191,6 +218,7 @@ export function writePrefs(patch: Partial<UserPrefs>): UserPrefs {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     // Notify same-tab listeners — the `storage` event only fires cross-tab.
     window.dispatchEvent(new Event("boxteam-prefs-changed"));
+    personalChanged();
   } catch {
     // ignore quota / unavailable storage
   }
@@ -217,7 +245,7 @@ export function usePrefs(): UserPrefs {
 // ── Interface language (ES/EN switch) ───────────────────────────────────
 // Kept per browser, apart from the server-wide `default_language` in
 // Settings, which only applies until the user picks a language here.
-const LANGUAGE_KEY = "boxteam.language";
+export const LANGUAGE_KEY = "boxteam.language";
 
 export function readLanguagePref(): "es" | "en" | null {
   try {
@@ -231,6 +259,7 @@ export function readLanguagePref(): "es" | "en" | null {
 export function writeLanguagePref(language: "es" | "en"): void {
   try {
     localStorage.setItem(LANGUAGE_KEY, language);
+    personalChanged();
   } catch {
     // ignore quota / unavailable storage
   }

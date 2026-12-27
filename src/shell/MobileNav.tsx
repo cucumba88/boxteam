@@ -89,6 +89,23 @@ interface MoreSheetProps {
   onClose: () => void;
 }
 
+/** The sections in «Más»; the welcome draws its previews with it too. */
+export function MoreSections({ items }: { items: MobileNavItem[] }) {
+  return items.map(({ icon: Icon, ...item }) => (
+      <button
+        key={item.id}
+        type="button"
+        className="more-sheet-row"
+        aria-current={item.active ? "page" : undefined}
+        onClick={item.onSelect}
+      >
+        <Icon size={20} strokeWidth={2} aria-hidden="true" />
+        <span className="more-sheet-label">{item.label}</span>
+        {!!item.count && <span className="more-sheet-count">{item.count}</span>}
+      </button>
+    ));
+}
+
 /** «Más»: account, the sections that don't fit in the bar, users, settings, language and theme. */
 export function MoreSheet({ language, items, settingsActive, onOpenSettings, onLanguageChange, account, usersActive, onClose }: MoreSheetProps) {
   useBackClose(onClose);
@@ -125,19 +142,7 @@ export function MoreSheet({ language, items, settingsActive, onOpenSettings, onL
             <ChevronRight size={18} strokeWidth={2} aria-hidden="true" />
           </button>
         )}
-        {items.map(({ icon: Icon, ...item }) => (
-          <button
-            key={item.id}
-            type="button"
-            className="more-sheet-row"
-            aria-current={item.active ? "page" : undefined}
-            onClick={item.onSelect}
-          >
-            <Icon size={20} strokeWidth={2} aria-hidden="true" />
-            <span className="more-sheet-label">{item.label}</span>
-            {!!item.count && <span className="more-sheet-count">{item.count}</span>}
-          </button>
-        ))}
+        <MoreSections items={items} />
         {account?.onUsers && (
           <button
             type="button"

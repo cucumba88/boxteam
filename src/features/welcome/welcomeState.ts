@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { onStored, personalChanged } from "../../lib/personalChanged";
 
 // The welcome of v0.30: asks once per device how the menu, the start and the
 // theme should be. Per device because that is where those choices are kept.
@@ -32,7 +33,11 @@ export function finishWelcome(): void {
     // Closed until the app is opened again.
   }
   set(false);
+  personalChanged();
 }
+
+// Answered on another device: the same person is not asked twice.
+if (typeof window !== "undefined") onStored(STORAGE_KEY, () => set(pending()));
 
 export function useWelcomeOpen(): boolean {
   return useSyncExternalStore(

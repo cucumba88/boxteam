@@ -262,11 +262,21 @@ try {
   // ── Welcome ──
   const next = (page) => page.locator(".welcome footer .ui-btn--primary").click();
   const hello = await open({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 }, true);
-  const items = () => hello.locator(".shell-sidebar-nav .shell-sidebar-item-label").allTextContents();
+  const items = () => hello.locator(".shell-sidebar > .shell-sidebar-nav .shell-sidebar-item-label").allTextContents();
   await check("welcome: «Ahora no» leaves everything as it was, for good", async () => {
     await hello.locator(".welcome").waitFor();
     const before = await items();
     await shot(hello, "welcome-desktop-menu");
+    // The previews are the real menu: level, with icons, Biblioteca lit.
+    const previews = await hello.locator(".welcome-mode .preview").evaluateAll((all) =>
+      all.map((el) => ({
+        top: Math.round(el.getBoundingClientRect().top),
+        icons: el.querySelectorAll(".shell-sidebar-item svg").length > 5,
+        lit: el.querySelector(".shell-sidebar-item.active")?.textContent.startsWith("Biblioteca"),
+      })),
+    );
+    assert.equal(previews.length, 3);
+    assert.ok(previews.every((p) => p.icons && p.lit && p.top === previews[0].top), JSON.stringify(previews));
     await hello.locator(".welcome-mode", { hasText: "Completo" }).click();
     assert.equal((await items()).length, 12);
     await next(hello);
@@ -281,6 +291,8 @@ try {
     const kept = await hello.evaluate(() => JSON.parse(localStorage.getItem("boxteam.prefs.v1")));
     assert.deepEqual([kept.defaultSort.all, kept.showTrailers, kept.posterSize, kept.accent], ["added-desc", true, "medium", "violet"]);
     assert.deepEqual(await items(), before);
+    // Closing goes back in the history: let it end before loading again.
+    await hello.waitForTimeout(400);
     await hello.reload();
     await hello.waitForSelector("[data-alpha] img");
     await hello.waitForTimeout(600);
@@ -292,7 +304,7 @@ try {
     await hello.getByRole("button", { name: "Abrir el asistente" }).click();
     await hello.locator(".welcome-mode", { hasText: "A mi gusto" }).click();
     await next(hello);
-    await hello.getByText("Paso 2 de 6").waitFor();
+    await hello.getByText("Paso 2 de 7").waitFor();
     await hello.locator(".welcome").getByRole("switch", { name: "Mostrar Listas en el menú" }).click();
     await shot(hello, "welcome-desktop-order");
     await next(hello);
@@ -303,6 +315,11 @@ try {
     await box.getByRole("group", { name: "Vista de Series" }).getByText("Episodios").click();
     await box.getByText("Un orden distinto en cada sección").click();
     await box.locator("details label").filter({ has: hello.getByText("Series", { exact: true }) }).locator("select").selectOption("year-desc");
+    const boxes = await hello.locator(".pf-each select").evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).map(({ top, bottom, left }) => ({ top, bottom, left })));
+    assert.ok(boxes.every((a) => boxes.every((b) => a === b || a.left !== b.left || Math.abs(a.top - b.top) > a.bottom - a.top + 10)), "the lists stick together");
+    await hello.locator(".welcome-body").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await shot(hello, "welcome-desktop-sorts");
+    await hello.locator(".welcome summary").click();
     await shot(hello, "welcome-desktop-library");
     await next(hello);
     await box.getByRole("button", { name: "Grandes" }).click();
@@ -311,7 +328,7 @@ try {
     await shot(hello, "welcome-desktop-posters");
     await next(hello);
     await box.getByRole("button", { name: "English" }).click();
-    await box.getByText("Step 5 of 6").waitFor();
+    await box.getByText("Step 5 of 7").waitFor();
     await box.getByRole("button", { name: "Español" }).click();
     await box.getByRole("button", { name: "Claro" }).click();
     await box.getByRole("button", { name: "Turquesa" }).click();
@@ -321,6 +338,8 @@ try {
     await box.getByRole("button", { name: "Terror" }).click();
     await box.getByRole("button", { name: "Netflix" }).click();
     await shot(hello, "welcome-desktop-tastes");
+    await next(hello);
+    await shot(hello, "welcome-desktop-exclude");
     await next(hello);
     assert.equal(await hello.locator(".welcome").count(), 0);
     assert.ok((await items()).includes("Más"));
@@ -390,7 +409,10 @@ try {
     await next(pocket);
     await shot(pocket, "welcome-phone-tastes");
     assert.ok(await inside());
-    for (const step of ["Paso 5 de 6", "Paso 4 de 6", "Paso 3 de 6", "Paso 2 de 6", "Paso 1 de 6"]) {
+    await next(pocket);
+    await shot(pocket, "welcome-phone-exclude");
+    assert.ok(await inside());
+    for (const step of [6, 5, 4, 3, 2, 1].map((n) => `Paso ${n} de 7`)) {
       await pocket.goBack();
       await pocket.getByText(step).waitFor();
       await pocket.waitForTimeout(100);
@@ -418,6 +440,9 @@ try {
     await hello.locator(".pf-colors").getByRole("button", { name: "Naranja" }).click();
     await hello.getByRole("button", { name: "Medianos" }).click();
     await shot(hello, "settings-look");
+    await hello.getByRole("button", { name: /^Preferencias/ }).last().click();
+    await hello.locator("#settings-field-1").scrollIntoViewIfNeeded();
+    await shot(hello, "settings-prefs");
     assert.equal(await hello.evaluate(() => document.documentElement.dataset.accent), "orange");
   });
   await check("no page errors", async () => assert.deepEqual(pageErrors, []));

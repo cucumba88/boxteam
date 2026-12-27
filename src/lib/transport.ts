@@ -21,8 +21,12 @@ export function setToken(token: string): void {
   localStorage.setItem(TOKEN_KEY, token);
 }
 
+/** What the account had last time (`personalSync`): goes with the session. */
+export const SYNCED_KEY = "boxteam.synced.v1";
+
 export function clearToken(): void {
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(SYNCED_KEY);
 }
 
 /** FTP account of a request-server call; without one the backend uses the main. */
@@ -281,6 +285,8 @@ export const WEB_ROUTES: Record<
   get_download_stats: ["GET", "/stats/downloads"],
   get_group_stats: (a) => ["GET", `/stats/group${onFtp(a)}`],
   set_stats_named: (a) => ["PUT", `/stats/named${onFtp(a)}`, { named: a.named }],
+  get_personal: ["GET", "/personal"],
+  set_personal: (a) => ["PUT", "/personal", a.values],
   get_stats_share: ["GET", "/stats/share"],
   set_stats_share: (a) => ["PUT", "/stats/share", { enabled: a.enabled }],
   plex_missing_season: (a) => ["GET", `/plex/missing-season/${a.tmdbId}`],

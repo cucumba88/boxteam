@@ -8,7 +8,7 @@ import { accountOf, accountsByTitle, compareVersions, fileKey, titleGroupKey } f
 import { checkWritableAccounts, useFtpAccounts } from "../features/accounts/accountsStore";
 import { useAccountFilter } from "../features/accounts/useAccountFilter";
 import { MAIN_ACCOUNT } from "../features/accounts/types";
-import { matchesHdrFilter } from "../utils/techTags";
+import { matchesHdrFilter, uhdBadge } from "../utils/techTags";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FTP_CONFIG_SAVED_EVENT } from "../components/FtpPermissionsPanel";
 import { createPortal } from "react-dom";
@@ -41,8 +41,8 @@ import { MobileTabBar, MoreSheet, type WebAccount } from "../shell/MobileNav";
 import PhoneSort from "../shell/PhoneSort";
 import SectionTabs from "../shell/SectionTabs";
 import ViewSwitch, { type ViewMode } from "../shell/ViewSwitch";
-import { isKind, isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry } from "../shell/navGroups";
-import { useMenu } from "../shell/menuPrefs";
+import { isKind, isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry, type NavGroup } from "../shell/navGroups";
+import { useMenu, type MenuPrefs } from "../shell/menuPrefs";
 import { navName } from "../shell/navNames";
 import WelcomeWizard from "../features/welcome/WelcomeWizard";
 import { useWelcomeOpen } from "../features/welcome/welcomeState";
@@ -117,6 +117,8 @@ import PeticionesTab from "../features/peticiones/PeticionesTab";
 import TelegramLinkPrompt from "../features/peticiones/TelegramLinkPrompt";
 import TelegramReminder, { useTelegramPending } from "../features/peticiones/TelegramReminder";
 import { openTelegramLink } from "../features/peticiones/telegramPrompt";
+import { onStored, personalChanged } from "../lib/personalChanged";
+import { withoutExcluded } from "../utils/exclusions";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
 import { usePeticionesLinks } from "../features/peticiones/usePeticionesAccount";
 import { usePeticionesOpenCount } from "../features/peticiones/usePeticionesOpenCount";
@@ -160,7 +162,9 @@ import {
   type TabId,
 } from "../utils/tabs";
 import {
+  LANGUAGE_KEY,
   readLanguagePref,
+  type LibraryKind,
   usePrefs,
   readPrefs,
   writeLanguagePref,
@@ -581,6 +585,9 @@ export default function Library({
     [accountItems, accounts],
   );
   const prefs = usePrefs();
+  const { excluded } = prefs;
+  // Without what this person left out. Searching looks in everything.
+  const shownItems = useMemo(() => withoutExcluded(accountItems, excluded), [accountItems, excluded]);
   const menu = useMenu();
   const welcomeOpen = useWelcomeOpen();
   // Capture a stable snapshot of prefs at mount so the initial state lookups
@@ -726,10 +733,12 @@ export default function Library({
   useEffect(() => {
     try {
       localStorage.setItem("boxteam-all-view", allView);
+      personalChanged();
     } catch {
       /* storage unavailable — view just won't persist */
     }
   }, [allView]);
+  useEffect(() => onStored("boxteam-all-view", () => setAllView(localStorage.getItem("boxteam-all-view") === "files" ? "files" : "grouped")), []);
   const [jumpRequest, setJumpRequest] = useState<JumpRequest | undefined>(
     undefined,
   );
@@ -765,6 +774,7 @@ export default function Library({
     setLanguageState(next);
     writeLanguagePref(next);
   }, []);
+  useEffect(() => onStored(LANGUAGE_KEY, () => setLanguageState(readLanguagePref() ?? "es")), []);
   const ratingOrder = useRatingOrder();
   const ratingsRefresh = useRatingsRefresh();
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -1320,10 +1330,15 @@ export default function Library({
       TABS.filter(
         (tab) =>
           (tab.id !== "uploads" || uploadsTabVisible) &&
+          !excluded.kinds.includes(tab.id as LibraryKind) &&
           ((tab.id !== "peticiones" && tab.id !== "lists") || peticionesTabVisible),
       ),
-    [uploadsTabVisible, peticionesTabVisible],
+    [uploadsTabVisible, peticionesTabVisible, excluded.kinds],
   );
+  useEffect(() => {
+    if (excluded.kinds.includes(activeTab as LibraryKind)) switchTab("all");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, excluded.kinds]);
   useEffect(() => {
     if ((activeTab === "peticiones" || activeTab === "lists") && !peticiones.loading && !peticionesTabVisible) {
       switchTab("all");
@@ -1342,7 +1357,7 @@ export default function Library({
       classic_tv: [],
       documentary: [],
     };
-    for (const item of accountItems) {
+    for (const item of shownItems) {
       for (const id of ["movie", "classic", "tv", "classic_tv", "documentary"] as const) {
         if (tabFilter(item, id)) byTab[id].push(item);
       }
@@ -1350,14 +1365,14 @@ export default function Library({
     return {
       // Match the header count: grouped view counts titles, the files view
       // counts files.
-      all: allView === "grouped" ? deduplicateByTitle(accountItems, defaultAccount).length : accountItems.length,
+      all: allView === "grouped" ? deduplicateByTitle(shownItems, defaultAccount).length : shownItems.length,
       movie: deduplicateByTitle(byTab.movie, defaultAccount).length,
       classic: deduplicateByTitle(byTab.classic, defaultAccount).length,
       tv: deduplicateByTitle(byTab.tv, defaultAccount).length,
       classic_tv: deduplicateByTitle(byTab.classic_tv, defaultAccount).length,
       documentary: deduplicateByTitle(byTab.documentary, defaultAccount).length,
     };
-  }, [accountItems, allView, defaultAccount]);
+  }, [shownItems, allView, defaultAccount]);
 
   const tabCounts = useMemo(
     () =>
@@ -1398,9 +1413,10 @@ export default function Library({
     [visibleTabs, downloads, uploads, libraryTabCounts, watchlist.items.length, peticionesOpen],
   );
 
+  const hasSearch = filters.search.trim() !== "";
   const tabItems = useMemo(
-    () => accountItems.filter((item) => tabFilter(item, activeTab)),
-    [activeTab, accountItems],
+    () => (hasSearch ? accountItems : shownItems).filter((item) => tabFilter(item, activeTab)),
+    [activeTab, accountItems, shownItems, hasSearch],
   );
 
   const tabItemsForDisplay = useMemo(() => {
@@ -1417,7 +1433,6 @@ export default function Library({
   // Folded search text per item, built once per library change (and only
   // once someone searches) instead of folding five fields of every item on
   // every keystroke.
-  const hasSearch = filters.search.trim() !== "";
   const searchHaystacks = useMemo(() => {
     if (!hasSearch) return null;
     const map = new Map<number, string>();
@@ -2100,14 +2115,15 @@ export default function Library({
     showZero: showZero[entry.id] ?? (isLibraryTab(entry.tabs[0]) && !initialLoading),
     children: entry.children?.map(menuItem),
   });
-  const sidebarSections: SidebarSection[] = menuGroups.map((group) => ({
-    id: group.id,
-    label: groupLabels[group.id],
-    items: group.entries.map(menuItem),
-  }));
-  const phoneNav = mobileNav(visibleTabIds, menu);
+  const sectionsOf = (groups: NavGroup[]): SidebarSection[] =>
+    groups.map((group) => ({
+      id: group.id,
+      label: groupLabels[group.id],
+      items: group.entries.map(menuItem),
+    }));
+  const sidebarSections = sectionsOf(menuGroups);
   // Totals are noise in the bar: only pending transfers get a badge there.
-  const barItems = phoneNav.bar.map((entry) => {
+  const barItem = (entry: NavEntry) => {
     const view = entryView(entry);
     const short = entry.id === "classic" ? "nav.classicsShort" : entry.id === "classic_tv" ? "nav.classicTvShort" : null;
     return {
@@ -2115,8 +2131,22 @@ export default function Library({
       label: short ? t(language, short) : view.label,
       count: isTransferTab(entry.tabs[0]) ? view.count : undefined,
     };
-  });
-  const moreItems = phoneNav.more.map(entryView);
+  };
+  const phoneItems = (prefs: MenuPrefs) => {
+    const { bar, more } = mobileNav(visibleTabIds, prefs);
+    return { bar: bar.map(barItem), more: more.map(entryView) };
+  };
+  const { bar: barItems, more: moreItems } = phoneItems(menu);
+  /** What the welcome shows of a menu before it is chosen. */
+  const previewMenu = (prefs: MenuPrefs) => ({ sections: sectionsOf(sidebarGroups(visibleTabIds, prefs)), ...phoneItems(prefs) });
+  // Their own posters, so that Ajustes and the welcome show the real thing.
+  const samplesOpen = showSettings || welcomeOpen;
+  const samples = useMemo(() => {
+    if (!samplesOpen) return [];
+    const withPoster = shownItems.filter((item) => item.tmdb_poster).slice(0, 400);
+    const uhd = withPoster.find((item) => uhdBadge(item.resolution, item.hdr));
+    return deduplicateByTitle(uhd ? [uhd, ...withPoster] : withPoster, defaultAccount).slice(0, 10);
+  }, [samplesOpen, shownItems, defaultAccount]);
 
   // ─── Command palette items ────────────────────────────────────────────
   // Library item search for the palette, in its own memo: folding 4 000
@@ -3046,6 +3076,7 @@ export default function Library({
               canUpload={uploadsTabVisible}
               visibleTabs={visibleTabIds}
               uploadsNote={uploadsNote}
+              samples={samples}
               focusSection={settingsFocus}
               uploadQueueMode={uploadQueueMode}
               onUploadQueueModeChange={canSeeUploads ? (on) => void setUploadQueueMode(on) : undefined}
@@ -3581,6 +3612,8 @@ export default function Library({
           onAllView={setAllView}
           onLanguage={setLanguage}
           onDone={applyPrefs}
+          previewMenu={previewMenu}
+          samples={samples}
         />
       )}
       {/* One question at a time: its own offer waits for the welcome. */}

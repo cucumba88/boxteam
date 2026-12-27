@@ -60,6 +60,13 @@ const messages = {
   "welcome.postersText": { es: "Cómo de grandes y qué quieres ver debajo. En Descubrir solo cambia el tamaño.", en: "How big, and what you want to see under them. In Discover only the size changes." },
   "welcome.tastesTitle": { es: "Tus gustos", en: "Your tastes" },
   "welcome.tastesText": { es: "Marca lo que más te gusta y Descubrir empezará por ahí. Puedes dejarlo vacío.", en: "Pick what you like most and Discover will start with it. You can leave it empty." },
+  "welcome.excludeTitle": { es: "Lo que no te interesa", en: "What you don't want" },
+  "welcome.excludeText": { es: "Lo que marques deja de salir en Biblioteca y en Descubrir. Si lo buscas, aparece.", en: "What you pick is left out of Library and Discover. Searching still finds it." },
+  "personal.kinds": { es: "Secciones", en: "Sections" },
+  "personal.hideOwned": { es: "Ocultar lo que ya tengo", en: "Hide what I have" },
+  "personal.hideOwnedHint": { es: "Descubrir solo enseña lo que falta en la biblioteca.", en: "Discover only shows what the library is missing." },
+  "personal.sync": { es: "Mismos ajustes en todos mis dispositivos", en: "Same settings on all my devices" },
+  "personal.syncHint": { es: "Se guardan con tu usuario. Si lo quitas, este dispositivo va por su cuenta.", en: "They are kept with your user. Turn it off and this device goes its own way." },
   "personal.accent": { es: "Color", en: "Colour" },
   "personal.accent.violet": { es: "Morado", en: "Purple" },
   "personal.accent.blue": { es: "Azul", en: "Blue" },
@@ -76,7 +83,6 @@ const messages = {
   "personal.posterInfo.year": { es: "Año", en: "Year" },
   "personal.posterInfo.rating": { es: "Nota", en: "Rating" },
   "personal.posterInfo.extra": { es: "Tamaño e idiomas", en: "Size and languages" },
-  "personal.sampleTitle": { es: "Título", en: "Title" },
   "personal.genres": { es: "Géneros", en: "Genres" },
   "personal.platforms": { es: "Plataformas", en: "Platforms" },
   "welcome.skip": { es: "Ahora no", en: "Not now" },
@@ -96,6 +102,10 @@ const messages = {
   "menu.compactHint": {
     es: "Lo justo: Películas, Series y las demás van dentro de Biblioteca; Descargas y Subidas, dentro de Transferencias.",
     en: "Just the essentials: Movies, TV Shows and the rest are inside Library; Downloads and Uploads, inside Transfers.",
+  },
+  "menu.compactHintShort": {
+    es: "Lo justo: Películas, Series y las demás van dentro de Biblioteca.",
+    en: "Just the essentials: Movies, Series and the rest go inside Library.",
   },
   "menu.compactHintPhone": {
     es: "La barra de siempre. Películas, Series y las demás van dentro de Biblioteca.",

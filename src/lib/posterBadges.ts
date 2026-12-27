@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { onStored, personalChanged } from "./personalChanged";
 
 // ── "Marcar pósters 4K" preference ─────────────────────────────────────────
 // Per device (localStorage), on by default. Same live-store approach as the
@@ -31,6 +32,14 @@ export function setMark4kPosters(value: boolean): void {
     }
   }
   for (const fn of listeners) fn();
+  personalChanged();
+}
+
+if (typeof window !== "undefined") {
+  onStored(STORAGE_KEY, () => {
+    current = read();
+    for (const fn of listeners) fn();
+  });
 }
 
 /** React hook: true when 4K posters get the gold badge. */

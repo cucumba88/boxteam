@@ -12,6 +12,7 @@ mod parser;
 #[cfg(test)]
 mod perf_bench;
 mod peticiones;
+mod personal;
 mod plex;
 mod finale_card;
 mod request_card;

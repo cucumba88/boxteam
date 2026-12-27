@@ -1,4 +1,5 @@
 import { useState, useEffect, useContext, createContext } from "react";
+import { onStored, personalChanged } from "../lib/personalChanged";
 
 export type ThemeMode = "dark" | "light" | "system";
 type ResolvedTheme = "dark" | "light";
@@ -53,8 +54,12 @@ export function useThemeProvider(): ThemeContextValue {
     return () => mq.removeEventListener("change", handler);
   }, [theme]);
 
+  useEffect(() => onStored(STORAGE_KEY, () => setThemeState(readStoredTheme())), []);
+
   const setTheme = (next: ThemeMode) => {
     setThemeState(next);
+    // Stored by the effect above, before the sync looks.
+    personalChanged();
   };
 
   return { theme, resolvedTheme, setTheme };

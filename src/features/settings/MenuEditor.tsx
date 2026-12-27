@@ -18,6 +18,12 @@ export const MENU_MODES = [
   { id: "custom", label: "menu.custom", hint: "menu.customHint", phoneHint: "menu.customHintPhone" },
 ] as const satisfies readonly { id: MenuMode; label: string; hint: string; phoneHint: string }[];
 
+/** Without uploads there is no «Transferencias» to talk about. */
+export function modeHint({ id, hint, phoneHint }: (typeof MENU_MODES)[number], isMobile: boolean, visible: TabId[]) {
+  if (isMobile) return phoneHint;
+  return id === "compact" && !visible.includes("uploads") ? "menu.compactHintShort" : hint;
+}
+
 interface MenuOrderProps {
   language: AppLanguage;
   /** The sections this install shows. */
@@ -131,7 +137,7 @@ export default function MenuEditor({ language, visible, uploadsNote }: MenuEdito
           </button>
         ))}
       </div>
-      <p className="menu-editor-hint">{t(language, isMobile ? mode.phoneHint : mode.hint)}</p>
+      <p className="menu-editor-hint">{t(language, modeHint(mode, isMobile, visible))}</p>
       {menu.mode === "custom" && <MenuOrder language={language} visible={visible} />}
       {uploadsNote && (
         <p className="menu-editor-hint">

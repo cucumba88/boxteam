@@ -1,0 +1,77 @@
+/* The app's own menu and posters, in small. */
+.preview {
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+  border-radius: 12px;
+  background: var(--color-bg);
+  text-align: left;
+  user-select: none;
+}
+.preview > * {
+  zoom: 0.72;
+}
+.preview .shell-sidebar-nav {
+  overflow: hidden;
+}
+.preview .mobile-tabbar {
+  position: static;
+  height: auto;
+  padding-bottom: 4px;
+  box-shadow: none;
+}
+.preview-more {
+  padding: 4px 16px;
+  border-radius: 20px 20px 0 0;
+  background: var(--color-surface);
+}
+.preview-more .more-sheet-row {
+  min-height: 46px;
+}
+
+/* One row: the next ones are cut off. */
+.preview-posters {
+  display: grid;
+  grid-template-rows: auto;
+  grid-auto-rows: 0;
+  gap: 0 16px;
+  overflow: hidden;
+  padding: 16px;
+}
+.preview-posters > * {
+  min-width: 0;
+  overflow: hidden;
+}
+.preview-row > * {
+  zoom: 0.6;
+}
+.preview-app {
+  display: flex;
+  height: 230px;
+}
+.preview-app > * {
+  zoom: 0.6;
+}
+.preview-app .shell-sidebar-nav {
+  flex: 0 0 230px;
+  border-right: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
+}
+.preview-app .preview-posters {
+  flex: 1;
+  align-content: start;
+}
+
+@media (max-width: 767px) {
+  .preview-posters {
+    gap: 0 10px;
+  }
+  .preview-app {
+    flex-direction: column;
+    height: 190px;
+  }
+  .preview-app .preview-posters {
+    min-height: 0;
+  }
+  .preview-app .mobile-tabbar {
+    flex: none;
+  }
+}

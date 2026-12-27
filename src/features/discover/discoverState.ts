@@ -1,6 +1,7 @@
 import type { Peticion } from "../peticiones/types";
 import type { WatchlistItem } from "../watchlist/types";
-import type { Tastes } from "../../utils/userPrefs";
+import { discoverWithoutExcluded } from "../../utils/exclusions";
+import type { Tastes, UserPrefs } from "../../utils/userPrefs";
 import type { DiscoverItem, DiscoverKind, DiscoverMediaType, DiscoverStatus } from "./types";
 
 /** TMDB ids are only unique per type: a film and a show can share one. */
@@ -132,6 +133,13 @@ export function releaseChip(item: DiscoverItem, today: string, es: boolean): str
 export function todayIso(now = new Date()): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+
+/** A row as this person wants it: without what they left out or, if they say
+ *  so, already have, and their tastes first. */
+export function personalRow(items: DiscoverItem[], prefs: Pick<UserPrefs, "excluded" | "hideOwned" | "tastes">, library: Set<string>): DiscoverItem[] {
+  const wanted = discoverWithoutExcluded(items, prefs.excluded);
+  return tastesFirst(prefs.hideOwned ? wanted.filter((item) => !library.has(mediaKey(item.media_type, item.id))) : wanted, prefs.tastes);
 }
 
 /** Titles of their favourite genres and platforms first; the ones that match

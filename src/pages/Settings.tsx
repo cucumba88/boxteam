@@ -87,7 +87,8 @@ import {
   type SettingsGroupId,
 } from "../features/settings/settingsNav";
 import ApiKeysGuideLink from "../components/ApiKeysGuideLink";
-import { AccentField, PosterFields, TasteFields } from "../features/settings/PersonalFields";
+import { AccentField, ExcludeFields, PosterFields, SyncField, TasteFields } from "../features/settings/PersonalFields";
+import type { MediaItem } from "../hooks/useIndexing";
 import MenuEditor from "../features/settings/MenuEditor";
 import SettingsNavMenu, {
   type SettingsIndexEntry,
@@ -475,8 +476,8 @@ function SettingsSlot({
 // so the watchlist add flow can reuse them when no profile exists yet.
 
 /** What «Restablecer valores» puts back: this card, not Apariencia. */
-const { defaultTab, defaultSort, defaultMovieView, defaultTvView, showTrailers, tastes } = DEFAULT_PREFS;
-const RESET = { defaultTab, defaultSort, defaultMovieView, defaultTvView, showTrailers, tastes };
+const { defaultTab, defaultSort, defaultMovieView, defaultTvView, showTrailers, tastes, excluded, hideOwned } = DEFAULT_PREFS;
+const RESET = { defaultTab, defaultSort, defaultMovieView, defaultTvView, showTrailers, tastes, excluded, hideOwned };
 
 function PreferencesSection({ language }: { language: AppLanguage }) {
   const prefs = usePrefs();
@@ -507,7 +508,7 @@ function PreferencesSection({ language }: { language: AppLanguage }) {
   return (
     <SectionCard
       group="general"
-      keywords="pestaña inicial orden vista predeterminada tráiler trailer youtube gustos géneros plataformas favoritas descubrir default tab sort view tastes genres platforms discover"
+      keywords="pestaña inicial orden vista predeterminada tráiler trailer youtube gustos géneros plataformas favoritas descubrir excluir ocultar no me interesa sincronizar dispositivos default tab sort view tastes genres platforms discover exclude hide sync devices"
       icon={SlidersHorizontal}
       title={t(language, "settings.preferencesTitle")}
       description={t(language, "settings.preferencesDescription")}
@@ -541,7 +542,7 @@ function PreferencesSection({ language }: { language: AppLanguage }) {
               display: "grid",
               gridTemplateColumns:
                 "repeat(auto-fit, minmax(200px, 1fr))",
-              gap: 10,
+              gap: "16px 20px",
             }}
           >
             {sortableTabIds.map((tab) => (
@@ -650,6 +651,15 @@ function PreferencesSection({ language }: { language: AppLanguage }) {
             <div style={subtextStyle}>{t(language, "welcome.tastesText")}</div>
           </div>
           <TasteFields language={language} />
+        </div>
+
+        <div className="pf-fields">
+          <div>
+            <span style={labelStyle}>{t(language, "welcome.excludeTitle")}</span>
+            <div style={subtextStyle}>{t(language, "welcome.excludeText")}</div>
+          </div>
+          <ExcludeFields language={language} />
+          <SyncField language={language} />
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end" }}>
@@ -953,6 +963,7 @@ export default function Settings({
   canUpload = false,
   visibleTabs,
   uploadsNote,
+  samples,
   focusSection = null,
   uploadQueueMode,
   onUploadQueueModeChange,
@@ -967,6 +978,8 @@ export default function Settings({
   onUploadQueueModeChange?: (on: boolean) => void;
   /** FTP write probe passed: shows the Telegram bot setup guide. */
   canUpload?: boolean;
+  /** Titles of the library, for the poster options. */
+  samples: MediaItem[];
   /** The sections this install shows, for Ajustes › Menú. */
   visibleTabs: TabId[];
   /** Why «Subidas» is missing, for those who could have it. */
@@ -1973,7 +1986,7 @@ export default function Settings({
               </div>
               <div className="pf-fields" style={{ marginTop: 18 }}>
                 <AccentField language={language} />
-                <PosterFields language={language} />
+                <PosterFields language={language} samples={samples} />
               </div>
             </SectionCard>
 
