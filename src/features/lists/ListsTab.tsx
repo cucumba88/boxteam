@@ -1,3 +1,4 @@
+import { useScrollMemory } from "../../hooks/useScrollMemory";
 import { useBackClose } from "../../lib/backClose";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useState } from "react";
@@ -55,6 +56,7 @@ export default function ListsTab({
   const [open, setOpenState] = useState(lastOpen);
   const [chosen, setChosen] = useState<number | null>(open?.accountId ?? null);
   const [creating, setCreating] = useState(false);
+  const scroller = useScrollMemory(open ? `list:${open.accountId}:${open.id}` : "lists");
   const [asking, setAsking] = useState<ListItem | null>(null);
   const [downloaded, setDownloaded] = useState<Set<string>>(new Set());
   const account = chosen != null && accounts.includes(chosen) ? chosen : (accounts[0] ?? null);
@@ -116,7 +118,7 @@ export default function ListsTab({
   };
 
   return (
-    <div className="lists-tab">
+    <div ref={scroller} className="lists-tab">
       {open && open.accountId === account ? (
         <ListPage
           key={open.id}

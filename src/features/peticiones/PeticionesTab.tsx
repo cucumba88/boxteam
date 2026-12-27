@@ -1,3 +1,4 @@
+import { useScrollMemory } from "../../hooks/useScrollMemory";
 import PullToRefresh from "../../components/PullToRefresh";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState } from "react";
@@ -132,6 +133,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   const [votingKey, setVotingKey] = useState<string | null>(null);
   const votingOn = votingKey != null ? pet.requests.find((r) => requestKey(r) === votingKey) ?? null : null;
   const [query, setQuery] = useState("");
+  const scroller = useScrollMemory("peticiones", `${filter}:${sort}:${query}`);
 
   const onAsked = (result: AskResult) => {
     const title = result.request.title;
@@ -234,6 +236,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   return (
     <PullToRefresh language={language} onRefresh={() => pet.refresh()}>
     <div
+      ref={scroller}
       data-peticiones-pane
       // Same reserved scrollbar space as the library: same card size in both.
       className="media-grid-scroller"

@@ -255,7 +255,6 @@ await check("one that is there opens its page, and Listas comes back to the list
   await rows.first().locator(".lists-title").click();
   await page.waitForURL(/\/peliculas\/1/);
   await page.goBack();
-  await page.goBack();
   await rows.first().waitFor();
   await button("Listas").click();
 });

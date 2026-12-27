@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useScrollMemory } from "../../hooks/useScrollMemory";
 import { Compass } from "lucide-react";
 import Button from "../../components/ui/Button";
 import { TransferEmpty } from "../transfers/TransferUI";
@@ -80,6 +81,7 @@ export default function DiscoverTab({
   const isMobile = useIsMobile();
   const [media, setMedia] = useState<DiscoverMediaFilter>(readMediaPref);
   const [platform, setPlatform] = useState<number | null>(readPlatformPref);
+  const scroller = useScrollMemory("discover", `${media}:${platform}`);
   const [openItem, setOpenItem] = useState<DiscoverItem | null>(null);
   const [asking, setAsking] = useState<DiscoverItem | null>(null);
   const today = useMemo(() => todayIso(), []);
@@ -270,6 +272,7 @@ export default function DiscoverTab({
     // The section area doesn't scroll by itself: like the other tabs,
     // Descubrir is its own vertical scroller.
     <div
+      ref={scroller}
       data-testid="discover-scroller"
       style={{
         height: "100%",

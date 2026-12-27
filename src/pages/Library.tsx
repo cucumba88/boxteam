@@ -49,6 +49,7 @@ import CommandPalette, {
 } from "../shell/CommandPalette";
 import { useCommandKey } from "../shell/usePlatform";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { forgetScroll, useScrollMemory } from "../hooks/useScrollMemory";
 import { useIndexing, MediaItem } from "../hooks/useIndexing";
 import { useDownload } from "../hooks/useDownload";
 import DuplicateDownloadDialog from "../features/mediaServers/DuplicateDownloadDialog";
@@ -246,26 +247,24 @@ function tabFilter(item: MediaItem, tab: TabId): boolean {
 function EpisodeListView({
   items,
   onSelect,
+  section,
   resetKey,
   language,
 }: {
   items: MediaItem[];
   onSelect: (item: MediaItem) => void;
+  section: string;
   resetKey: string;
   language: AppLanguage;
 }) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const attach = useScrollMemory(section, resetKey);
   // On phones the 3-column row squeezed the title to nothing; there the
   // quality moves under the filename and only size + chevron stay right.
   const compact = useIsMobile();
 
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-  }, [resetKey]);
-
   return (
     <div
-      ref={scrollRef}
+      ref={attach}
       style={{
         height: "100%",
         overflowY: "auto",
@@ -729,19 +728,10 @@ export default function Library({
     start: number;
     end: number;
   }>({ start: 0, end: 0 });
-  // Ref, not state — updated by the grid on every scroll tick. Keeping
-  // this out of React state avoids re-rendering the entire Library tree
-  // every time the user moves the scroll by one row (kills perf on iOS).
-  const firstVisibleIndexRef = useRef(0);
   // Active rail letter — updated by the grid only when the bucket actually
   // changes (~once per row of scroll), so this state change fires a few
   // times per second of scrolling instead of every frame.
   const [activeLetter, setActiveLetter] = useState<string | null>(null);
-  // Saved grid scroll position so that closing a detail / TV-show takeover
-  // returns the user to roughly the same row instead of snapping to the top.
-  // Set by handleCardSelect, cleared by switchTab and after the grid consumes
-  // it via onInitialScrollConsumed.
-  const [restoreGridIndex, setRestoreGridIndex] = useState(0);
   // After a rail click we lock the highlight to the clicked letter so the
   // user always sees their click confirmed. Auto-clears after 1.5s — long
   // enough to cover the smooth-scroll animation, short enough that genuine
@@ -872,6 +862,14 @@ export default function Library({
     if (hide) switchTab("all");
   }, [ftpWriteState, uploadsTabVisible, activeTab, webUser, canSeeUploads, uploadsReady, uploadQueueMode]);
 
+  /** How each section was being seen when it was left, for "back". */
+  const leftViewsRef = useRef(new Map<TabId, { movie: "grouped" | "files"; tv: "shows" | "episodes" }>());
+  const activeTabRef = useRef(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+    leftViewsRef.current.set(activeTab, { movie: movieView, tv: tvView });
+  }, [activeTab, movieView, tvView]);
+
   // Sync activeTab with browser back/forward in web mode.
   useEffect(() => {
     if (isTauri()) return;
@@ -915,8 +913,12 @@ export default function Library({
         ? prefs.defaultSort[tab]
         : "added-desc";
       setFilters(filtersFromSearchParams(fallbackSort));
-      setMovieView(prefs.defaultMovieView);
-      setTvView(prefs.defaultTvView);
+      // Back in the same section, or in one left before: as it was.
+      if (tab !== activeTabRef.current) {
+        const left = leftViewsRef.current.get(tab);
+        setMovieView(left?.movie ?? prefs.defaultMovieView);
+        setTvView(left?.tv ?? prefs.defaultTvView);
+      }
       setFilterDrawerOpen(false);
       setMoreOpen(false);
     };
@@ -1041,14 +1043,15 @@ export default function Library({
     if (entry) await watchlist.remove(entry.id);
   };
 
-  const switchTab = (tab: TabId) => {
+  const switchTab = (tab: TabId, push = true) => {
     // Close any takeovers first — Settings / user-management paint on top
     // of the library content, so without this the new tab would render
     // underneath and the click would look like a no-op.
     if (showSettings) setShowSettings(false);
     if (showUsers && onLeaveUsers) onLeaveUsers();
+    forgetScroll(tab);
     setActiveTab(tab);
-    if (!isTauri()) {
+    if (push && !isTauri()) {
       pushPath(TAB_SLUGS[tab]);
     }
     setSelected(null);
@@ -1071,17 +1074,11 @@ export default function Library({
       pinTimerRef.current = null;
     }
     setActiveLetter(null);
-    firstVisibleIndexRef.current = 0;
     setVisibleRange({ start: 0, end: 0 });
-    setRestoreGridIndex(0);
   };
 
   const handleCardSelect = useCallback(
     (item: MediaItem) => {
-      // Remember the grid's current scroll position so we can return to the
-      // same row when the user closes the detail / TV-show takeover. Captured
-      // before any state mutation that triggers re-render.
-      setRestoreGridIndex(firstVisibleIndexRef.current);
       const isTV = isShowItem(item);
       if (isTV) {
         setTvShow(item);
@@ -1116,7 +1113,9 @@ export default function Library({
     if (isTauri()) return;
     const tabSlug = TAB_SLUGS[activeTab];
     if (window.location.pathname !== tabSlug) {
-      pushPath(tabSlug);
+      // With its filters: coming back here later has to find the same list.
+      const defaultSort = isSortableTab(activeTab) ? prefs.defaultSort[activeTab] : "added-desc";
+      pushPath(tabSlug + filtersToSearchParams(filters, defaultSort));
     }
   };
 
@@ -1129,7 +1128,9 @@ export default function Library({
       found?.media_type === "documentary" || found?.media_type === "classic" || found?.media_type === "classic_tv"
         ? found.media_type
         : mediaType === "movie" ? "movie" : "tv";
-    switchTab(targetTab);
+    // The title's page is the step to undo: "back" returns here, and not to a
+    // list that was never on screen.
+    switchTab(targetTab, !found);
     if (found) handleCardSelect(found);
   };
 
@@ -1617,9 +1618,6 @@ export default function Library({
   const handleVisibleRangeChange = useCallback((start: number, end: number) => {
     setVisibleRange({ start, end });
   }, []);
-  const handleFirstVisibleIndexChange = useCallback((idx: number) => {
-    firstVisibleIndexRef.current = idx;
-  }, []);
   // Only setState the active letter when the alpha rail is actually shown.
   // Otherwise every row crossed during scroll triggers a useless re-render
   // (especially bad on the All tab with sort = "Recently added" where every
@@ -1631,9 +1629,6 @@ export default function Library({
   }, [showAlphaRail]);
   const handleActiveLetterChange = useCallback((letter: string) => {
     if (showAlphaRailRef.current) setActiveLetter(letter);
-  }, []);
-  const handleInitialScrollConsumed = useCallback(() => {
-    setRestoreGridIndex(0);
   }, []);
 
   // Visible-window items drive badge fetching — only request badges for what
@@ -2194,6 +2189,7 @@ export default function Library({
       key={viewResetKey}
       items={filtered}
       onSelect={handleCardSelect}
+      section={activeTab}
       resetKey={viewResetKey}
       language={language}
     />
@@ -2207,6 +2203,7 @@ export default function Library({
         onToggleCheck={toggleCheck}
         onCardSelect={handleCardSelect}
         onDownload={guardedDownload}
+        section={activeTab}
         resetKey={viewResetKey}
         language={language}
         badgeMap={badgeMap}
@@ -2225,10 +2222,7 @@ export default function Library({
         }
         jumpRequest={jumpRequest}
         onVisibleRangeChange={handleVisibleRangeChange}
-        onFirstVisibleIndexChange={handleFirstVisibleIndexChange}
         onActiveLetterChange={handleActiveLetterChange}
-        initialScrollIndex={restoreGridIndex}
-        onInitialScrollConsumed={handleInitialScrollConsumed}
       />
       {showAlphaRail && alphaIndex && (
         <AlphaJumpRail

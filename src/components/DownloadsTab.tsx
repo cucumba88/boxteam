@@ -1,3 +1,4 @@
+import { useScrollMemory } from "../hooks/useScrollMemory";
 import LoadFailed from "./LoadFailed";
 import AccountTag from "../features/accounts/AccountTag";
 import { useState } from "react";
@@ -264,6 +265,7 @@ export default function DownloadsTab({
   deleteDownload: (id: number) => Promise<unknown>;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const scroller = useScrollMemory("downloads", filter);
   const isMobile = useIsMobile();
   const es = language === "es";
   // Deleting a download also deletes its file, and clearing drops the
@@ -342,6 +344,7 @@ export default function DownloadsTab({
 
   return (
     <div
+      ref={scroller}
       style={{
         height: "100%",
         overflowY: "auto",

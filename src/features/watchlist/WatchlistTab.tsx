@@ -1,3 +1,4 @@
+import { useScrollMemory } from "../../hooks/useScrollMemory";
 import { pushPath } from "../../lib/backClose";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -69,6 +70,7 @@ export default function WatchlistTab({
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [selected, setSelected] = useState<WatchlistItem | null>(null);
+  const scroller = useScrollMemory("watchlist", `${typeFilter}:${statusFilter}:${search}`);
   const isMobile = useIsMobile();
 
   const effectiveCheckedIds = checkedIds ?? new Set<number>();
@@ -360,6 +362,7 @@ export default function WatchlistTab({
           tab feels like the library tabs. On mobile the 6.5rem bottom
           padding lets the last row clear the bottom tab bar. */}
       <div
+        ref={scroller}
         style={{
           flex: 1,
           overflowY: "auto",
