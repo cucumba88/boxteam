@@ -180,11 +180,11 @@ async function phone() {
   const go = (name) => bar.filter({ hasText: name }).click();
 
   await check("phone: the bar and what «Más» holds", async () => {
-    await bar.filter({ hasText: "Inicio" }).waitFor();
-    assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Inicio", "Biblioteca", "Descubrir", "Descargas", "Más"]);
+    await bar.filter({ hasText: "Peticiones" }).waitFor();
+    assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Biblioteca", "Descubrir", "Peticiones", "Descargas", "Más"]);
     assert.deepEqual(await lit(), ["Biblioteca"]);
     await go("Más");
-    assert.deepEqual(await texts(sheet.locator(".more-sheet-label")), ["Mi cuenta", "Peticiones", "Seguimiento", "Listas", "Estadísticas", "Subidas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
+    assert.deepEqual(await texts(sheet.locator(".more-sheet-label")), ["Mi cuenta", "Inicio", "Seguimiento", "Listas", "Estadísticas", "Subidas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
     await shot("more");
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "detached" });
@@ -309,9 +309,9 @@ async function bare() {
   const phonePage = await open(393, 852, BARE);
   await check("no requests nor uploads: phone", async () => {
     const bar = phonePage.locator(".mobile-tabbar button");
-    assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Inicio", "Biblioteca", "Descubrir", "Descargas", "Más"]);
+    assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Biblioteca", "Descubrir", "Seguimiento", "Descargas", "Más"]);
     await bar.last().click();
-    assert.deepEqual(await texts(phonePage.locator(".more-sheet-label")), ["Mi cuenta", "Seguimiento", "Estadísticas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
+    assert.deepEqual(await texts(phonePage.locator(".more-sheet-label")), ["Mi cuenta", "Inicio", "Estadísticas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
   });
   const desk = await open(1280, 800, BARE);
   await check("no requests nor uploads: desktop", async () => {

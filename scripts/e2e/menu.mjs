@@ -228,7 +228,7 @@ try {
   const lightBar = () => phone.locator('.mobile-tabbar-item[aria-current="page"] > span:first-of-type').allTextContents();
 
   await check("phone: the usual bar and «Más»", async () => {
-    assert.deepEqual(await bar(), ["Inicio", "Biblioteca", "Descubrir", "Descargas", "Más"]);
+    assert.deepEqual(await bar(), ["Biblioteca", "Descubrir", "Peticiones", "Descargas", "Más"]);
     await more();
     assert.ok(!(await rows()).includes("Películas"));
     await phone.locator(".more-sheet").getByRole("button", { name: "Ajustes" }).click();
@@ -251,7 +251,7 @@ try {
   await check("phone, custom: the first four are the bar", async () => {
     await phone.getByRole("button", { name: "Subir Seguimiento" }).click();
     await phone.getByRole("button", { name: "Subir Seguimiento" }).click();
-    assert.deepEqual(await bar(), ["Inicio", "Biblioteca", "Descubrir", "Seguimiento", "Más"]);
+    assert.deepEqual(await bar(), ["Biblioteca", "Descubrir", "Peticiones", "Seguimiento", "Más"]);
     for (let i = 0; i < 12 && !(await bar()).includes("P. clásicas"); i++) await phone.getByRole("button", { name: "Subir Películas clásicas" }).click();
     assert.equal((await bar())[3], "P. clásicas");
     const small = await phone.locator(".menu-editor-move").evaluateAll((all) => all.filter((el) => el.offsetWidth < 44 || el.offsetHeight < 44).length);

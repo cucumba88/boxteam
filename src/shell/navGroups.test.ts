@@ -42,7 +42,24 @@ describe("full menu", () => {
   it("keeps the phone bar and lists the kinds in «Más»", () => {
     const { bar, more } = mobileNav(all, FULL);
     expect(names(bar)).toEqual(names(mobileNav(all).bar));
-    expect(names(more)).toEqual([...all.filter(isKind), "peticiones", "watchlist", "lists", "stats", "uploads"]);
+    expect(names(more)).toEqual(["home", ...all.filter(isKind), "watchlist", "lists", "stats", "uploads"]);
+  });
+});
+
+describe("«Inicio» on the phone", () => {
+  it("only takes a place in the bar when it is the first page", () => {
+    expect(names(mobileNav(all).bar)).toEqual(["library", "discover", "peticiones", "downloads"]);
+    expect(names(mobileNav(without("peticiones")).bar)).toEqual(["library", "discover", "watchlist", "downloads"]);
+    expect(names(mobileNav(all).more)[0]).toBe("home");
+    const chosen = mobileNav(all, DEFAULT_MENU, true);
+    expect(names(chosen.bar)).toEqual(["home", "library", "discover", "downloads"]);
+    expect(names(chosen.more)[0]).toBe("peticiones");
+    expect(names(mobileNav(all, custom(), true).bar)).toEqual(names(chosen.bar));
+  });
+
+  it("leaves alone a bar sorted by hand", () => {
+    const menu = custom({ phoneOrder: ["all", "peticiones", "lists", "stats", "home"] });
+    expect(names(mobileNav(all, menu, true).bar)).toEqual(["library", "peticiones", "lists", "stats"]);
   });
 });
 
@@ -80,7 +97,7 @@ describe("custom menu", () => {
     expect(bar[1].tabs).not.toContain("movie");
     expect(more).toHaveLength(all.length - 4);
     // Uploads gone for now: the next one takes its place, and it comes back.
-    expect(names(mobileNav(without("uploads"), menu).bar)).toEqual(["library", "movie", "stats", "home"]);
+    expect(names(mobileNav(without("uploads"), menu).bar)).toEqual(["library", "movie", "stats", "discover"]);
   });
 
   it("moves over the sections this install doesn't show", () => {

@@ -6,6 +6,7 @@ import Button from "../../components/ui/Button";
 import { openWelcome } from "../welcome/welcomeState";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { TABS, type TabId } from "../../utils/tabs";
+import { usePrefs } from "../../utils/userPrefs";
 import { t } from "../../utils/i18n";
 import OrderRow, { useMoved } from "./OrderRow";
 import "./menuEditor.css";
@@ -37,10 +38,11 @@ interface MenuEditorProps extends MenuOrderProps {
 export function MenuOrder({ language, visible }: MenuOrderProps) {
   const menu = useMenu();
   const isMobile = useIsMobile();
+  const startsHome = usePrefs().defaultTab === "home";
   const { list, live, announce } = useMoved(language);
 
   const name = (id: TabId) => navName(language, id);
-  const order = isMobile ? phoneOrder(visible, menu) : desktopOrder(menu);
+  const order = isMobile ? phoneOrder(visible, menu, startsHome) : desktopOrder(menu);
   const rows = order.filter((id) => visible.includes(id));
 
   const move = (id: TabId, by: 1 | -1) => {

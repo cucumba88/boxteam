@@ -224,6 +224,7 @@ try {
     assert.equal(new Set(lefts).size, 1);
     const small = await phone.locator(".home button").evaluateAll((all) => all.filter((el) => el.offsetHeight < 44 && el.offsetHeight > 0 && !el.closest("[data-discover-card]") && !el.closest('[data-home="foryou"]')).map((el) => el.innerText));
     assert.deepEqual(small, []);
+    assert.deepEqual(await phone.locator(".mobile-tabbar-item > span").allInnerTexts().then((all) => all.filter((x) => /[a-z]/i.test(x))), ["Inicio", "Biblioteca", "Descubrir", "Descargas", "Más"]);
     assert.deepEqual(await phone.locator('.mobile-tabbar-item[aria-current="page"]').allInnerTexts(), ["Inicio"]);
     await phone.waitForTimeout(500);
     await shot(phone, "phone");
@@ -235,6 +236,18 @@ try {
     await phone.getByRole("button", { name: "Personalizar" }).click();
     await phone.locator(".home-editor").waitFor();
     await shot(phone, "phone-edit");
+  });
+
+  await check("phone: without choosing it, the bar stays as it was and Inicio is in «Más»", async () => {
+    const page = await open(PHONE);
+    await page.waitForSelector("[data-alpha] img");
+    const bar = page.locator(".mobile-tabbar-item");
+    await bar.filter({ hasText: "Peticiones" }).waitFor();
+    assert.equal(await bar.filter({ hasText: "Inicio" }).count(), 0);
+    await bar.filter({ hasText: "Más" }).click();
+    await page.locator(".more-sheet").getByRole("button", { name: "Inicio" }).click();
+    await page.locator(".home").waitFor();
+    await page.close();
   });
 
   // Alone: no request server, no downloads, nothing new.

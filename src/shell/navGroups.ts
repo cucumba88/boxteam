@@ -39,8 +39,8 @@ function complete(saved: TabId[], base: TabId[]): TabId[] {
 export const desktopOrder = (menu: MenuPrefs) => complete(menu.order, MENU_ORDER);
 
 /** Phone: the same, for the bar and «Más». */
-export function phoneOrder(visible: TabId[], menu: MenuPrefs): TabId[] {
-  const { bar, more } = mobileNav(visible, DEFAULT_MENU);
+export function phoneOrder(visible: TabId[], menu: MenuPrefs, startsHome = false): TabId[] {
+  const { bar, more } = mobileNav(visible, DEFAULT_MENU, startsHome);
   const usual = [...bar, ...more].map((entry) => (entry.id === "library" ? "all" : entry.tabs[0]));
   return complete(menu.phoneOrder, complete(usual, MENU_ORDER));
 }
@@ -102,18 +102,21 @@ export function sidebarGroups(visible: TabId[], menu: MenuPrefs = DEFAULT_MENU):
   return groups.filter((group) => group.entries.length > 0);
 }
 
-/** Phone: the bottom bar (its last place is «Más») and what «Más» lists. */
-export function mobileNav(visible: TabId[], menu: MenuPrefs = DEFAULT_MENU): { bar: NavEntry[]; more: NavEntry[] } {
+/** Phone: the bottom bar (its last place is «Más») and what «Más» lists.
+ *  «Inicio» is optional: it only takes a place in the bar of those who chose
+ *  it as their first page (`startsHome`). */
+export function mobileNav(visible: TabId[], menu: MenuPrefs = DEFAULT_MENU, startsHome = false): { bar: NavEntry[]; more: NavEntry[] } {
   let bar: TabId[];
   let more: TabId[];
   if (menu.mode === "custom") {
-    const order = phoneOrder(visible, menu).filter((id) => visible.includes(id));
+    const order = phoneOrder(visible, menu, startsHome).filter((id) => visible.includes(id));
     bar = order.slice(0, BAR_SIZE);
     more = order.slice(BAR_SIZE);
   } else {
-    bar = ["home", "all", "discover", "downloads"];
+    const third: TabId = visible.includes("peticiones") ? "peticiones" : "watchlist";
+    bar = startsHome ? ["home", "all", "discover", "downloads"] : ["all", "discover", third, "downloads"];
     const kinds = menu.mode === "full" ? LIBRARY_TABS.filter(isKind) : [];
-    const order: TabId[] = [...kinds, "peticiones", "watchlist", "lists", "stats", "uploads"];
+    const order: TabId[] = ["home", ...kinds, "peticiones", "watchlist", "lists", "stats", "uploads"];
     more = order.filter((id) => visible.includes(id) && !bar.includes(id));
   }
   // «Biblioteca» keeps its tabs on the phone, so it stays lit in any kind

@@ -2092,8 +2092,8 @@ export default function Library({
       count: isTransferTab(entry.tabs[0]) ? view.count : undefined,
     };
   };
-  const phoneItems = (prefs: MenuPrefs) => {
-    const { bar, more } = mobileNav(visibleTabIds, prefs);
+  const phoneItems = (look: MenuPrefs) => {
+    const { bar, more } = mobileNav(visibleTabIds, look, prefs.defaultTab === "home");
     return { bar: bar.map(barItem), more: more.map(entryView) };
   };
   const { bar: barItems, more: moreItems } = phoneItems(menu);
