@@ -105,6 +105,16 @@
   .page-toolbar .view-switch svg {
     display: none;
   }
+  /* Full menu: no row of tabs, so the actions sit next to the title. */
+  .page-toolbar-row:has(> h1 + div + .page-toolbar-actions) {
+    & > h1 {
+      flex: 1;
+    }
+    & > h1 + div {
+      order: 1;
+      flex-basis: 100% !important;
+    }
+  }
 }
 
 /* Phone: under the header of the library */

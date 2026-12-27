@@ -23,6 +23,55 @@ const messages = {
   "nav.logout": { es: "Cerrar sesión", en: "Sign out" },
   "nav.groupSection": { es: "Del grupo", en: "The group" },
   "nav.mineSection": { es: "Lo tuyo", en: "Yours" },
+  // Where the full name doesn't fit: the phone bar.
+  "nav.classicsShort": { es: "P. clásicas", en: "Classics" },
+  "nav.classicTvShort": { es: "S. clásicas", en: "Classic TV" },
+
+  "menu.title": { es: "Menú", en: "Menu" },
+  "menu.description": {
+    es: "Qué secciones ves en el menú de este dispositivo y en qué orden.",
+    en: "Which sections the menu of this device shows, and in what order.",
+  },
+  "menu.compact": { es: "Compacto", en: "Compact" },
+  "menu.full": { es: "Completo", en: "Full" },
+  "menu.custom": { es: "A mi gusto", en: "My way" },
+  "menu.compactHint": {
+    es: "Lo justo: Películas, Series y las demás van dentro de Biblioteca; Descargas y Subidas, dentro de Transferencias.",
+    en: "Just the essentials: Movies, TV Shows and the rest are inside Library; Downloads and Uploads, inside Transfers.",
+  },
+  "menu.compactHintPhone": {
+    es: "La barra de siempre. Películas, Series y las demás van dentro de Biblioteca.",
+    en: "The usual bar. Movies, TV Shows and the rest are inside Library.",
+  },
+  "menu.fullHint": { es: "Todas las secciones a la vista, cada una con su entrada.", en: "Every section in sight, each with its own entry." },
+  "menu.fullHintPhone": {
+    es: "La barra de siempre, y en «Más» todas las demás secciones.",
+    en: "The usual bar, and every other section in More.",
+  },
+  "menu.customHint": {
+    es: "Ordena las secciones y quita las que no uses. Lo que quites sigue en «Más» o dentro de Biblioteca.",
+    en: "Sort the sections and take out the ones you don't use. They stay in More or inside Library.",
+  },
+  "menu.customHintPhone": {
+    es: "Las cuatro primeras van en la barra de abajo. El resto, en «Más».",
+    en: "The first four go in the bottom bar. The rest, in More.",
+  },
+  "menu.inBar": { es: "En la barra", en: "In the bar" },
+  "menu.inMore": { es: "En «Más»", en: "In More" },
+  "menu.inLibrary": { es: "En Biblioteca", en: "In Library" },
+  "menu.always": { es: "Siempre visible", en: "Always shown" },
+  "menu.moveUp": { es: "Subir {name}", en: "Move {name} up" },
+  "menu.moveDown": { es: "Bajar {name}", en: "Move {name} down" },
+  "menu.moved": { es: "{name}: puesto {place} de {total}", en: "{name}: place {place} of {total}" },
+  "menu.show": { es: "Mostrar {name} en el menú", en: "Show {name} in the menu" },
+  "menu.uploadsNoWrite": {
+    es: "ahora no sale en el menú porque tu FTP no deja subir archivos o no responde.",
+    en: "not in the menu right now because your FTP doesn't allow uploads or isn't answering.",
+  },
+  "menu.uploadsWeb": {
+    es: "aquí solo sale cuando la app de escritorio tiene subidas en cola.",
+    en: "only shown here while the desktop app has uploads in its queue.",
+  },
 
   "accounts.title": { es: "Cuentas FTP", en: "FTP accounts" },
   "accounts.description": {

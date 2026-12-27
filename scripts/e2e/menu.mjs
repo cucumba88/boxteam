@@ -1,0 +1,252 @@
+#!/usr/bin/env node
+// End-to-end checks of Ajustes › Menú (compact, full, custom) in web mode,
+// on a desktop and a phone-sized screen, against a mocked API.
+//
+// Usage:
+//   npm run build
+//   node scripts/e2e/menu.mjs [--dist dist] [--port 4431] [--shots <dir>]
+//
+// Playwright is resolved from NODE_PATH or a local install; BOXTEAM_E2E_BROWSER
+// can point to an installed Chromium-based browser. Exits non-zero on failure.
+
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { readFileSync, existsSync, mkdirSync } from "node:fs";
+import { extname, join, resolve } from "node:path";
+import assert from "node:assert/strict";
+
+const playwright = createRequire(import.meta.url)("playwright");
+
+const args = Object.fromEntries(
+  process.argv.slice(2).reduce((acc, cur, i, arr) => {
+    if (cur.startsWith("--")) acc.push([cur.slice(2), arr[i + 1]]);
+    return acc;
+  }, []),
+);
+const port = Number(args.port ?? 4431);
+const dist = resolve(args.dist ?? "dist");
+const shots = args.shots ? resolve(args.shots) : null;
+if (shots) mkdirSync(shots, { recursive: true });
+
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".json": "application/json" };
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url, "http://x");
+  let file = join(dist, url.pathname);
+  if (!file.startsWith(dist) || !existsSync(file) || url.pathname.endsWith("/")) file = join(dist, "index.html");
+  res.setHeader("Content-Type", MIME[extname(file)] ?? "text/html");
+  res.end(readFileSync(file));
+});
+await new Promise((r) => server.listen(port, r));
+
+// ── Mocked API ──────────────────────────────────────────────────────────
+// Enough titles to fill more than one screen, each with its own coloured
+// placeholder poster so the grid reads like a real library.
+const media = Array.from({ length: 24 }, (_, k) => {
+  const i = k + 1;
+  return {
+    id: i,
+    ftp_path: `/media/Film${i}.mkv`,
+    filename: `Film.${i}.2020.1080p.WEB-DL.mkv`,
+    title: `Film ${i}`,
+    year: 2000 + i,
+    resolution: "1080p",
+    tmdb_id: 1000 + i,
+    tmdb_type: "movie",
+    media_type: ["movie", "tv", "classic", "documentary"][k % 4],
+    tmdb_title: `Película ${i}`,
+    tmdb_title_en: `Film ${i}`,
+    tmdb_poster: `/poster${i}.jpg`,
+    tmdb_rating: 7,
+    indexed_at: "2026-01-01",
+  };
+});
+const posterSvg = (n) => {
+  const hue = (n * 47) % 360;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="185" height="278"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${hue},60%,55%)"/><stop offset="1" stop-color="hsl(${hue},60%,25%)"/></linearGradient></defs><rect width="185" height="278" fill="url(#g)"/><text x="92" y="150" font-family="sans-serif" font-size="40" font-weight="700" fill="white" text-anchor="middle">${n}</text></svg>`;
+};
+const STATIC = {
+  "/api/server-info": { bootstrap_required: false, has_config: true },
+  "/api/notices": { unread: 0, notices: [], off: [] },
+  "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
+  "/api/uploads": { paused: false, queue_mode: false, items: [] },
+  "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
+  "/api/peticiones/login": { telegram: false },
+  "/api/peticiones/accounts": [{ account_id: 1, server_url: "https://peticiones.example.invalid", connected: true, username: "e2e", role: "user" }],
+  "/api/settings/has-config": true,
+  "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es" },
+  "/api/indexing/status": { running: false },
+};
+
+const executablePath = process.env.BOXTEAM_E2E_BROWSER;
+const browser = await playwright.chromium.launch(executablePath ? { executablePath } : {});
+
+const pageErrors = [];
+const open = async (options) => {
+  const context = await browser.newContext({ colorScheme: "dark", ...options });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (e) => pageErrors.push(e.message));
+  await page.routeWebSocket(/\/api\/ws/, () => {});
+  await page.route("**/image.tmdb.org/**", (route) => {
+    const n = Number(route.request().url().match(/poster(\d+)/)?.[1] ?? 0);
+    return route.fulfill({ body: posterSvg(n), contentType: "image/svg+xml" });
+  });
+  await page.route(/\/api\//, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const body = path === "/api/media" ? media : path === "/api/media/badges" ? {} : (STATIC[path] ?? []);
+    return route.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
+  });
+  await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+  await page.goto(`http://localhost:${port}/`);
+  await page.waitForSelector("[data-alpha] img", { timeout: 20_000 });
+  return page;
+};
+
+let failed = false;
+const check = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed = true;
+    console.log(`FAIL ${name}\n     ${e.message.split("\n").slice(0, 12).join("\n     ")}`);
+  }
+};
+const shot = async (page, name) => {
+  await page.waitForTimeout(350);
+  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
+};
+const openMenuSettings = async (page) => {
+  const header = page.getByRole("button", { name: /^Menú Qué/ });
+  await header.click();
+  await page.locator(".menu-editor").waitFor();
+  await header.scrollIntoViewIfNeeded();
+};
+const mode = (page, name) => page.locator(".menu-editor-modes").getByRole("button", { name }).click();
+
+try {
+  // ── Desktop ──
+  const desk = await open({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 });
+  const entries = () => desk.locator(".shell-sidebar-nav .shell-sidebar-item-label").allTextContents();
+  const lit = () => desk.locator('.shell-sidebar-nav [aria-current="page"] .shell-sidebar-item-label').allTextContents();
+  const entry = (name) => desk.locator(".shell-sidebar-nav").getByRole("button", { name, exact: false }).first();
+  const settings = () => desk.locator(".shell-sidebar-footer").getByRole("button", { name: "Ajustes" }).click();
+
+  await check("without touching anything the menu is the short one", async () => {
+    assert.deepEqual(await entries(), ["Biblioteca", "Descubrir", "Peticiones", "Listas", "Estadísticas", "Seguimiento", "Descargas"]);
+  });
+  await settings();
+  await openMenuSettings(desk);
+  await shot(desk, "desktop-compact");
+  await check("says why there are no uploads", async () => {
+    await desk.locator(".menu-editor").getByText("Subidas:").waitFor();
+  });
+  await mode(desk, "Completo");
+  await check("full: every section, and the library page without tabs", async () => {
+    assert.deepEqual(await entries(), ["Biblioteca", "Películas", "Películas clásicas", "Series", "Series clásicas", "Documentales", "Descubrir", "Peticiones", "Listas", "Estadísticas", "Seguimiento", "Descargas"]);
+    await shot(desk, "desktop-full-settings");
+    await entry("Películas").click();
+    await desk.locator(".page-toolbar h1", { hasText: "Películas" }).waitFor();
+    assert.deepEqual(await lit(), ["Películas"]);
+    assert.equal(await desk.locator(".page-toolbar .section-tab").count(), 0);
+    await desk.locator(".page-toolbar").getByRole("button", { name: "Seleccionar varios" }).waitFor();
+    await shot(desk, "desktop-full");
+  });
+  await check("full: a small window scrolls the sections and keeps Ajustes in sight", async () => {
+    await desk.setViewportSize({ width: 1000, height: 480 });
+    const box = await desk.locator(".shell-sidebar-footer").boundingBox();
+    assert.ok(box.y + box.height <= 480, "footer cut off");
+    assert.ok(await desk.locator(".shell-sidebar-nav").evaluate((el) => el.scrollHeight > el.clientHeight));
+    await shot(desk, "desktop-full-small");
+    await desk.setViewportSize({ width: 1280, height: 860 });
+  });
+  await settings();
+  await openMenuSettings(desk);
+  await mode(desk, "A mi gusto");
+  await check("custom starts from the menu on screen", async () => {
+    assert.equal((await entries()).length, 12);
+  });
+  await check("what is taken out goes to «Más»; a kind, to Biblioteca", async () => {
+    for (const name of ["Listas", "Estadísticas", "Series clásicas"]) await desk.getByRole("switch", { name: `Mostrar ${name} en el menú` }).click();
+    assert.deepEqual(await entries(), ["Biblioteca", "Películas", "Películas clásicas", "Series", "Documentales", "Descubrir", "Peticiones", "Seguimiento", "Descargas", "Más"]);
+  });
+  await check("the arrows sort, and keep the focus", async () => {
+    const up = desk.getByRole("button", { name: "Subir Descargas" });
+    await up.focus();
+    for (let i = 0; i < 3; i++) {
+      await desk.keyboard.press("Enter");
+      await desk.waitForTimeout(80);
+    }
+    assert.equal(await desk.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Subir Descargas");
+    const now = await entries();
+    assert.ok(now.indexOf("Descargas") < now.indexOf("Seguimiento"), now.join());
+    await shot(desk, "desktop-custom-settings");
+  });
+  await check("«Más» unfolds and opens its sections", async () => {
+    await entry("Más").click();
+    await entry("Estadísticas").click();
+    assert.deepEqual(await lit(), ["Estadísticas"]);
+    await shot(desk, "desktop-custom-more");
+    await entry("Más").click();
+    assert.deepEqual(await lit(), ["Más"]);
+  });
+  await check("the library keeps its tabs while one kind is not in the menu", async () => {
+    await entry("Biblioteca").click();
+    await desk.locator(".page-toolbar").getByRole("button", { name: /Series clásicas/ }).click();
+    assert.deepEqual(await lit(), ["Biblioteca"]);
+    await shot(desk, "desktop-custom-library");
+  });
+  await check("it is remembered", async () => {
+    const before = await entries();
+    await desk.reload();
+    await desk.locator(".shell-sidebar-nav").waitFor();
+    await desk.waitForTimeout(500);
+    assert.deepEqual(await entries(), before);
+  });
+
+  // ── Phone ──
+  const phone = await open({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const bar = () => phone.locator(".mobile-tabbar-item > span:not(.mobile-tabbar-count)").allTextContents();
+  const more = () => phone.locator(".mobile-tabbar button").last().click();
+  const rows = () => phone.locator(".more-sheet-row .more-sheet-label").allTextContents();
+  const lightBar = () => phone.locator('.mobile-tabbar-item[aria-current="page"] > span:first-of-type').allTextContents();
+
+  await check("phone: the usual bar and «Más»", async () => {
+    assert.deepEqual(await bar(), ["Biblioteca", "Descubrir", "Peticiones", "Descargas", "Más"]);
+    await more();
+    assert.ok(!(await rows()).includes("Películas"));
+    await phone.locator(".more-sheet").getByRole("button", { name: "Ajustes" }).click();
+    await openMenuSettings(phone);
+  });
+  await mode(phone, "Completo");
+  await shot(phone, "phone-full-settings");
+  await check("phone, full: everything in «Más»", async () => {
+    await more();
+    const all = await rows();
+    for (const name of ["Películas", "Series clásicas", "Seguimiento", "Listas", "Estadísticas"]) assert.ok(all.includes(name), name);
+    await shot(phone, "phone-full-more");
+    await phone.locator(".more-sheet").getByRole("button", { name: "Películas", exact: false }).first().click();
+    assert.deepEqual(await lightBar(), ["Biblioteca"]);
+  });
+  await more();
+  await phone.locator(".more-sheet").getByRole("button", { name: "Ajustes" }).click();
+  await openMenuSettings(phone);
+  await mode(phone, "A mi gusto");
+  await check("phone, custom: the first four are the bar", async () => {
+    await phone.getByRole("button", { name: "Subir Seguimiento" }).click();
+    assert.deepEqual(await bar(), ["Biblioteca", "Descubrir", "Peticiones", "Seguimiento", "Más"]);
+    for (let i = 0; i < 12 && !(await bar()).includes("P. clásicas"); i++) await phone.getByRole("button", { name: "Subir Películas clásicas" }).click();
+    assert.equal((await bar())[3], "P. clásicas");
+    const small = await phone.locator(".menu-editor-move").evaluateAll((all) => all.filter((el) => el.offsetWidth < 44 || el.offsetHeight < 44).length);
+    assert.equal(small, 0, "arrows under 44px");
+    const cut = await phone.locator(".mobile-tabbar-item > span").evaluateAll((all) => all.filter((el) => el.scrollWidth > el.parentElement.clientWidth || el.offsetHeight > 20).map((el) => el.textContent));
+    assert.deepEqual(cut, []);
+    await shot(phone, "phone-custom-settings");
+  });
+  await check("no page errors", async () => assert.deepEqual(pageErrors, []));
+} finally {
+  await browser.close();
+  server.close();
+}
+process.exit(failed ? 1 : 0);

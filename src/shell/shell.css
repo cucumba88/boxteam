@@ -361,8 +361,27 @@ body[data-boxteam-indexing="true"]
   color: var(--color-primary);
 }
 
-.shell-sidebar-spacer {
+/* The full menu is taller than a small window: only the sections scroll. */
+.shell-sidebar-nav {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+.shell-sidebar:not(.collapsed) .shell-sidebar-item.inside {
+  padding-left: 30px;
+}
+.shell-sidebar-item-arrow {
+  flex: none;
+  transition: rotate 0.15s ease;
+}
+[aria-expanded="true"] > .shell-sidebar-item-arrow {
+  rotate: 180deg;
+}
+.shell-sidebar.collapsed .shell-sidebar-item-arrow {
+  display: none;
 }
 
 .shell-sidebar-footer {

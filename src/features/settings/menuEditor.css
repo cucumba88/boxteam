@@ -1,0 +1,119 @@
+/* Ajustes › Menú */
+.menu-editor {
+  display: grid;
+  gap: 12px;
+}
+.menu-editor-modes {
+  justify-self: start;
+}
+.menu-editor-modes button {
+  min-height: 34px;
+  padding: 0 16px;
+  white-space: nowrap;
+}
+.menu-editor-hint {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.menu-editor-lists {
+  position: relative;
+  display: grid;
+  gap: 8px;
+}
+.menu-editor-lists h4 {
+  margin: 4px 2px 0;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+.menu-editor-lists ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-bg) 45%, transparent);
+}
+.menu-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px 0 14px;
+  color: var(--color-text);
+}
+.menu-editor-row + .menu-editor-row {
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
+}
+.menu-editor-row > svg {
+  flex: none;
+  color: var(--color-primary);
+}
+.menu-editor-row.is-hidden,
+.menu-editor-row.is-hidden > svg {
+  color: var(--color-text-muted);
+}
+.menu-editor-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.menu-editor-name small {
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.menu-editor-move {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+.menu-editor-move:hover {
+  background: color-mix(in srgb, var(--color-text) 8%, transparent);
+}
+.menu-editor-move[aria-disabled="true"] {
+  opacity: 0.3;
+  cursor: default;
+}
+.menu-editor-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 767px) {
+  .menu-editor-modes {
+    justify-self: stretch;
+  }
+  .menu-editor-modes button {
+    min-height: 44px;
+    padding: 0 8px;
+  }
+  .menu-editor-row {
+    min-height: 48px;
+    padding-right: 4px;
+  }
+  .menu-editor-name {
+    font-size: 16px;
+  }
+  .menu-editor-move {
+    width: 44px;
+    height: 44px;
+  }
+}
