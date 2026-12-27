@@ -13,7 +13,9 @@
 //   3. Pulling a list down refreshes it; scrolling it does not.
 //   4. The download button is in sight on a series (phone) and a film (desktop).
 //   5. Motion stays cheap and follows the system's «reduce motion».
-//   6. A section that breaks does not take the menu with it.
+//   6. iOS finds a solid colour for its status bar, so it does not blur the top.
+//   7. A long quality label fits on a small poster.
+//   8. A section that breaks does not take the menu with it.
 
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -52,6 +54,7 @@ const media = Array.from({ length: 40 }, (_, i) => {
     season: tv ? 1 : null, episode: tv ? 1 : null, indexed_at: "2026-01-01",
   };
 });
+for (const m of media.filter((x) => x.media_type === "movie")) m.release_type = "WEB-DL Micro";
 // Two versions of one film.
 media[2] = { ...media[0], id: 3, ftp_path: "/media/2.mkv", filename: "Titulo.0.4K.mkv", resolution: "2160p", size_bytes: 18 * GB };
 const download = (id, status, done) => ({
@@ -277,6 +280,43 @@ try {
       assert.match(await button.innerText(), /^Descargar T01 · .*1080p · 1 episodio$/);
       assert.ok(await button.evaluate((el) => el.getBoundingClientRect().bottom < innerHeight - 50 && el.getBoundingClientRect().right < innerWidth));
       await shot(page, "series");
+      await page.close();
+    }),
+    check("iOS gets a solid colour for the status bar, in both themes and over a sheet", async () => {
+      const page = await open("", extra);
+      await ready(page);
+      // WebKit hit-tests 4px below the top, ignoring pointer-events, and wants
+      // a fixed full-width box over 10px tall with a solid background-color.
+      const probe = () => page.evaluate(() => {
+        const box = document.querySelector(".status-bar-tint");
+        box.style.pointerEvents = "auto";
+        const hit = document.elementFromPoint(innerWidth / 2, 4) === box;
+        box.style.pointerEvents = "";
+        const style = getComputedStyle(box);
+        const r = box.getBoundingClientRect();
+        return {
+          hit, position: style.position, full: r.width === innerWidth && r.height > 10, clip: style.backgroundClip,
+          colour: style.backgroundColor, page: getComputedStyle(document.body).backgroundColor,
+          passes: document.elementFromPoint(innerWidth / 2, 4) !== box,
+          bar: document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content,
+        };
+      });
+      const expected = (colour) => ({ hit: true, position: "fixed", full: true, clip: "text", colour, page: colour, passes: true, bar: "default" });
+      assert.deepEqual(await probe(), expected("rgb(13, 13, 15)"));
+      await page.locator(".mobile-tabbar button", { hasText: "Más" }).click();
+      await page.locator(".more-sheet").waitFor();
+      assert.deepEqual(await probe(), expected("rgb(13, 13, 15)"));
+      await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+      assert.deepEqual(await probe(), expected("rgb(244, 244, 246)"));
+      await page.close();
+    }),
+    check("a long quality label fits on a small poster", async () => {
+      const page = await open("", extra);
+      await ready(page);
+      const label = page.getByTitle("WEB-DL Micro · 1080p").first();
+      await label.waitFor();
+      assert.equal(await label.innerText(), "Micro · 1080p");
+      assert.ok(await label.evaluate((el) => [el, ...el.children].every((n) => n.scrollWidth <= n.clientWidth + 1)));
       await page.close();
     }),
     check("motion only uses what the compositor runs, and stops with reduced motion", async () => {

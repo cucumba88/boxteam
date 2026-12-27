@@ -222,6 +222,23 @@ select {
   display: none;
 }
 
+/* Invisible. iOS 26 blurs the top of a home-screen app unless a fixed,
+   full-width box with a solid colour sits there: it then paints the status bar
+   in that colour. The box has to be taller than 10px for WebKit to read
+   background-color; background-clip: text keeps it from being painted. */
+.status-bar-tint {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 11px;
+  z-index: 2147483647;
+  pointer-events: none;
+  background-color: var(--color-bg);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
 /* Modal overlay */
 .modal-overlay {
   position: fixed;
@@ -365,7 +382,7 @@ select {
     overflow: hidden;
     overscroll-behavior: none;
   }
-  /* Home-screen app on iOS 26 (viewport-fit=cover + black-translucent):
+  /* Home-screen app added while the status bar was black-translucent, iOS 26:
      WebKit makes the viewport shorter than the screen by the status-bar
      height (~59px) while the page is no taller than that short viewport,
      so 100dvh, 100% and `position: fixed; bottom: 0` all stop above the
