@@ -54,7 +54,7 @@ export default function TelegramLinkPrompt({
       key={open}
       language={language}
       accountId={open}
-      linking={link.connected}
+      linking={link.connected && !link.through}
       showFtp={links.length > 1}
       onDone={() => setOpen(null)}
       onClose={() => {

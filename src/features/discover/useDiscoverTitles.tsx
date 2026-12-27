@@ -133,6 +133,8 @@ export function useDiscoverTitles({ language, libraryKeys, watchlist, peticiones
               title:
                 result.outcome === "created"
                   ? es ? "Petición enviada" : "Request sent"
+                  : result.outcome === "waiting"
+                    ? es ? "Enviada para que la aprueben" : "Sent for approval"
                   : result.outcome === "updated"
                     ? es ? "Cambios guardados" : "Changes saved"
                     : es ? "Voto añadido" : "Vote added",

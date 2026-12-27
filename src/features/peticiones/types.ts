@@ -49,6 +49,12 @@ export interface Peticion {
   my_note?: string | null;
   /** Only the owner and admins get it. */
   voters?: PeticionVoter[];
+  /** Asked through an admin's account and still without their yes: only this
+   *  install knows it, and its `id` is negative. */
+  waiting?: boolean;
+  /** Emails of the users of this install it was asked for, through the
+   *  caller's account. */
+  asked_for?: string[];
 }
 
 /** How the caller can sign in on the request server. */
@@ -93,10 +99,19 @@ export interface PeticionesStatus {
   connected: boolean;
   username: string | null;
   role: string | null;
+  /** They have no account of their own and ask with an admin's. */
+  through?: PeticionesThrough;
+}
+
+export interface PeticionesThrough {
+  /** The admin's name on the request server. */
+  username: string;
+  /** Each request waits for an admin's yes. */
+  approval: boolean;
 }
 
 export interface AskResult {
-  outcome: "created" | "voted" | "already_voted" | "updated";
+  outcome: "created" | "voted" | "already_voted" | "updated" | "waiting";
   request: Peticion;
 }
 
@@ -124,6 +139,17 @@ export function requestKey(r: Pick<Peticion, "account_id" | "id">): string {
 export function connectedLinks(links: PeticionesStatus[]): PeticionesStatus[] {
   const seen = new Set<string>();
   return links.filter((l) => l.connected && !seen.has(l.server_url) && seen.add(l.server_url));
+}
+
+/** The connected ones that are the caller's own: lists, statistics and
+ *  Telegram need that, and an admin's account doesn't serve. */
+export function ownLinks(links: PeticionesStatus[]): PeticionesStatus[] {
+  return connectedLinks(links).filter((l) => !l.through);
+}
+
+/** Once an admin said yes, a vote can be taken back but not changed. */
+export function isVoteFixed(r: Pick<Peticion, "voted_by_me" | "waiting">, through: PeticionesThrough | undefined): boolean {
+  return Boolean(through?.approval) && r.voted_by_me && !r.waiting;
 }
 
 /** Lists of several servers as one, in the order each server uses: open

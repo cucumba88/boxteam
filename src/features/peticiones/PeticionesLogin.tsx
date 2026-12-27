@@ -54,7 +54,9 @@ export default function PeticionesLogin({
   const fieldId = useId();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const connected = Boolean(account.status?.connected);
+  const through = account.status?.through;
+  /** With an account of their own, and not an admin's. */
+  const connected = Boolean(account.status?.connected) && !through;
   const profile = usePeticionesProfiles(useMemo(() => (connected ? [accountId] : []), [connected, accountId])).get(accountId) ?? null;
   const telegram = useTelegramLogin(serverUrl && !connected ? accountId : null, serverUrl);
   /** Accounts from before Telegram sign-in, and staff: the form instead of the button. */
@@ -81,15 +83,26 @@ export default function PeticionesLogin({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <span style={{ fontSize: 13, fontWeight: 700, color: "var(--color-text)" }}>{es ? "Peticiones" : "Requests"}</span>
-        {status?.connected && <StatusBadge tone="success">{es ? "Conectado" : "Connected"}</StatusBadge>}
+        {connected && <StatusBadge tone="success">{es ? "Conectado" : "Connected"}</StatusBadge>}
         {serverUrl && <span style={{ ...sub, overflowWrap: "anywhere" }}>{serverUrl.replace(/^https?:\/\//, "")}</span>}
       </div>
+
+      {through && (
+        <span style={{ fontSize: 13.5, lineHeight: 1.5, color: "var(--color-text)" }}>
+          {es ? "Pides en nombre de " : "You ask in the name of "}
+          <strong>{through.username}</strong>
+          {through.approval ? (es ? ", con aprobación. " : ", with approval. ") : ". "}
+          <span style={{ color: "var(--color-text-muted)" }}>
+            {es ? "Si prefieres pedir con tu nombre, conecta tu cuenta." : "To ask in your own name, connect your account."}
+          </span>
+        </span>
+      )}
 
       {!serverUrl ? (
         <span style={sub}>
           {es ? "Sin dirección. Si este FTP tiene peticiones, ponla al editar la cuenta." : "No address. If this FTP has requests, set it when editing the account."}
         </span>
-      ) : status?.connected ? (
+      ) : status && connected ? (
         <div style={{ display: "grid", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <span style={{ fontSize: 13.5, color: "var(--color-text)", overflowWrap: "anywhere" }}>

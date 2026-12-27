@@ -60,8 +60,12 @@ pub const TABLES_SQL: &str = "
     );";
 
 /// What each person can switch off, with the kinds it covers.
-const TOPICS: [(&str, &[&str]); 6] = [
-    ("requests", &["request_accepted", "request_uploaded", "request_rejected", "request_note"]),
+const TOPICS: [(&str, &[&str]); 7] = [
+    (
+        "requests",
+        &["request_accepted", "request_uploaded", "request_rejected", "request_note", "household_approved", "household_rejected"],
+    ),
+    ("approvals", &["household_waiting"]),
     ("new_requests", &["request_new"]),
     ("followed", &["followed"]),
     ("downloads", &["download_done"]),
@@ -119,6 +123,15 @@ pub fn tell(event: &str) {
 /// Leaves one notice for one person, from another slice (plex.rs).
 pub fn leave(db: &Db, user_id: i64, kind: &str, title: &str, data: &Value) -> Result<(), String> {
     let added = add(&*db.conn()?, user_id, kind, title, data, None, chrono::Utc::now().timestamp())?;
+    if added {
+        changed();
+    }
+    Ok(())
+}
+
+/// Like `leave`, for something that can be told only once per `source`.
+pub fn leave_from(db: &Db, user_id: i64, kind: &str, title: &str, data: &Value, source: &str) -> Result<(), String> {
+    let added = add(&*db.conn()?, user_id, kind, title, data, Some(source), chrono::Utc::now().timestamp())?;
     if added {
         changed();
     }
@@ -454,6 +467,12 @@ fn keep_page(c: &mut Connection, who: Who, url: &str, username: &str, page: &Rem
         // Two FTP accounts on the same server tell the same news once.
         let source = format!("{url}#{username}#{}", n.id);
         any |= add(&tx, who.user_id, &format!("request_{}", n.kind), &n.title, &data, Some(&source), n.created_at)?;
+        // Whoever asked for it through this account wants to know as well.
+        if matches!(n.kind.as_str(), "accepted" | "uploaded" | "rejected" | "note") {
+            for user_id in crate::household::askers(&tx, who.user_id, url, n.request_id)? {
+                any |= add(&tx, user_id, &format!("request_{}", n.kind), &n.title, &data, Some(&source), n.created_at)?;
+            }
+        }
     }
     tx.execute(
         "INSERT INTO notice_cursors (user_id, server_url, username, last) VALUES (?1, ?2, ?3, ?4)

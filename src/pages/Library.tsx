@@ -121,6 +121,7 @@ import { openTelegramLink } from "../features/peticiones/telegramPrompt";
 import { onStored, personalChanged } from "../lib/personalChanged";
 import { withoutExcluded } from "../utils/exclusions";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
+import { useHouseholdEvents } from "../features/peticiones/household";
 import { usePeticionesLinks } from "../features/peticiones/usePeticionesAccount";
 import { usePeticionesOpenCount } from "../features/peticiones/usePeticionesOpenCount";
 import { useUploads } from "../features/uploads/useUploads";
@@ -1116,6 +1117,8 @@ export default function Library({
     if (target?.to === "request") {
       switchTab("peticiones");
       setPeticionToOpen(target.key);
+    } else if (target?.to === "approvals") {
+      switchTab("peticiones");
     } else if (target?.to === "title") {
       handleOpenFromDiscover(target.tmdbId, target.mediaType);
     } else if (target?.to === "file") {
@@ -1134,8 +1137,9 @@ export default function Library({
       switchTab("downloads");
     }
   };
+  useHouseholdEvents();
   const peticiones = usePeticionesLinks();
-  const telegramPending = useTelegramPending(peticiones.links, peticiones.connected);
+  const telegramPending = useTelegramPending(peticiones.links, peticiones.own);
   const notices = useNotices(language, openNotice);
   const bell = (
     <NoticesBell
@@ -1276,26 +1280,30 @@ export default function Library({
     if (!peticiones.loading) rememberVisible("peticiones", peticiones.links.length > 0);
   }, [peticiones.loading, peticiones.links.length]);
   const peticionesOpen = usePeticionesOpenCount(peticiones.connected);
+  // Someone who asks with an admin's account has no lists of their own to see.
+  const listsTabVisible = peticionesTabVisible && (peticiones.connected.length === 0 || peticiones.own.length > 0);
   const visibleTabs = useMemo(
     () =>
       TABS.filter(
         (tab) =>
           (tab.id !== "uploads" || uploadsTabVisible) &&
           !excluded.kinds.includes(tab.id as LibraryKind) &&
-          ((tab.id !== "peticiones" && tab.id !== "lists") || peticionesTabVisible),
+          (tab.id !== "peticiones" || peticionesTabVisible) &&
+          (tab.id !== "lists" || listsTabVisible),
       ),
-    [uploadsTabVisible, peticionesTabVisible, excluded.kinds],
+    [uploadsTabVisible, peticionesTabVisible, listsTabVisible, excluded.kinds],
   );
   useEffect(() => {
     if (excluded.kinds.includes(activeTab as LibraryKind)) switchTab("all");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, excluded.kinds]);
   useEffect(() => {
-    if ((activeTab === "peticiones" || activeTab === "lists") && !peticiones.loading && !peticionesTabVisible) {
+    if (peticiones.loading) return;
+    if ((activeTab === "peticiones" && !peticionesTabVisible) || (activeTab === "lists" && !listsTabVisible)) {
       switchTab("all");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, peticiones.loading, peticionesTabVisible]);
+  }, [activeTab, peticiones.loading, peticionesTabVisible, listsTabVisible]);
   // Library-tab counts only depend on the items, so they live in their own
   // memo: the combined one below re-runs on every download progress tick,
   // and de-duplicating 20 000 titles four times per tick was the main cost
@@ -2283,6 +2291,7 @@ export default function Library({
         downloads={downloads}
         posterOf={downloadPoster}
         peticionesAccounts={peticiones.connected}
+        listAccounts={peticiones.own}
         onOpenTab={switchTab}
         onOpenItem={(item) => {
           if (item.tmdb_id) {
@@ -3291,7 +3300,7 @@ export default function Library({
                   accountsLoading={peticiones.loading}
                   accountsFailed={peticiones.failed}
                   onRetryAccounts={peticiones.refresh}
-                  accounts={peticiones.connected}
+                  accounts={peticiones.own}
                   libraryKeys={discoverLibraryKeys}
                   onOpenTitle={handleOpenFromDiscover}
                   onOpenSettings={() => {
@@ -3308,7 +3317,7 @@ export default function Library({
                   accountsFailed={peticiones.failed}
                   onRetryAccounts={peticiones.refresh}
                   links={peticiones.links}
-                  accounts={peticiones.connected}
+                  accounts={peticiones.own}
                   showShare={showStatsShare}
                   onShareShown={() => setShowStatsShare(false)}
                   onOpenTitle={handleOpenFromDiscover}

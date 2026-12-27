@@ -25,7 +25,7 @@ export default function PeticionVoteDialog({ language, request, busy, onSave, on
   const isMobile = useIsMobile();
   const [wish, setWish] = useState<PeticionWish>(() => initialWish(request));
   const editing = request.voted_by_me;
-  const heading = editing ? (es ? "Cambiar mi voto" : "Change my vote") : es ? "Votar" : "Vote";
+  const heading = request.waiting ? (es ? "Cambiar la petición" : "Change the request") : editing ? (es ? "Cambiar mi voto" : "Change my vote") : es ? "Votar" : "Vote";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

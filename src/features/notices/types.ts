@@ -1,6 +1,7 @@
 import type { AppLanguage } from "../../utils/mediaLanguage";
+import { shortName } from "../peticiones/household";
 
-export type NoticeTopic = "requests" | "new_requests" | "followed" | "downloads" | "download_errors" | "plex";
+export type NoticeTopic = "requests" | "new_requests" | "followed" | "downloads" | "download_errors" | "plex" | "approvals";
 
 /** Facts about what happened; which ones come depends on the kind. */
 export interface NoticeData {
@@ -21,6 +22,8 @@ export interface NoticeData {
   filename?: string;
   error?: string | null;
   count?: number;
+  /** Email of the user of this install who asks. */
+  who?: string;
   /** Plex: the library has it. */
   has?: boolean;
   /** Plex: it also downloads by itself. */
@@ -62,6 +65,14 @@ export function noticeText(n: Notice, language: AppLanguage): { what: string; de
       return { what: es ? "Petición rechazada" : "Request rejected", detail: d.text ?? null };
     case "request_note":
       return { what: es ? "Nota nueva en tu petición" : "New note on your request", detail: d.text ?? null };
+    case "household_waiting": {
+      const who = d.who ? shortName(d.who) : es ? "Alguien" : "Someone";
+      return { what: es ? `${who} quiere pedir un título` : `${who} wants to request a title`, detail: es ? "Necesita tu aprobación" : "Needs your approval" };
+    }
+    case "household_approved":
+      return { what: es ? "Tu petición está aprobada y enviada" : "Your request was approved and sent", detail: null };
+    case "household_rejected":
+      return { what: es ? "Tu petición no se ha aprobado" : "Your request was not approved", detail: d.text ?? null };
     case "followed":
       return { what: followedText(d, season, es), detail: null };
     case "download_done":
@@ -133,7 +144,7 @@ function followedText(d: NoticeData, season: number | null, es: boolean): string
   return `${episodes.length === 1 ? (es ? "Episodio nuevo" : "New episode") : es ? "Contenido nuevo" : "New content"}${where}`;
 }
 
-const isRequestKind = (kind: string) => kind.startsWith("request_") || kind === "plex_asked" || kind === "plex_voted";
+const isRequestKind = (kind: string) => kind.startsWith("request_") || kind.startsWith("household_") || kind === "plex_asked" || kind === "plex_voted";
 
 /** The title, with the season a request is about. */
 export function noticeTitle(n: Notice, language: AppLanguage): string {
@@ -146,6 +157,8 @@ export function noticeTitle(n: Notice, language: AppLanguage): string {
 /** Where a click on it goes. */
 export type NoticeTarget =
   | { to: "request"; key: string }
+  /** What waits for a yes, on top of Peticiones. */
+  | { to: "approvals" }
   | { to: "title"; tmdbId: number; mediaType: "movie" | "tv" }
   | { to: "file"; accountId: number; ftpPath: string }
   | { to: "downloads" }
@@ -156,6 +169,7 @@ export type NoticeTarget =
 
 export function noticeTarget(n: Notice): NoticeTarget | null {
   const d = n.data;
+  if (n.kind === "household_waiting") return { to: "approvals" };
   if (isRequestKind(n.kind) && d.account_id != null && d.request_id != null) {
     return { to: "request", key: `${d.account_id}:${d.request_id}` };
   }

@@ -344,6 +344,20 @@ pub struct PeticionNoteRequest {
     pub note: String,
 }
 
+/// PUT /users/{id}/peticiones — "off", "approval" or "direct".
+#[derive(Debug, Deserialize)]
+pub struct PeticionPermissionRequest {
+    pub mode: String,
+}
+
+/// POST /peticiones/waiting/{id}
+#[derive(Debug, Deserialize)]
+pub struct WaitingAnswerRequest {
+    pub approve: bool,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
 /// PUT /peticiones/{id}/autodl — the request's title is copied so the
 /// post-indexing trigger can match files without the request server.
 #[derive(Debug, Deserialize)]

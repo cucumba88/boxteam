@@ -7,14 +7,17 @@ import IconButton from "../../components/ui/IconButton";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { formInputStandard } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
-import { pill, QualityBadges, seasonCode, STATUS_BG, STATUS_META, TMDB_IMG } from "./PeticionCard";
+import { pill, QualityBadges, seasonCode, stateOf, TMDB_IMG } from "./PeticionCard";
 import AccountTag from "../accounts/AccountTag";
-import { isOpen, type Peticion, type PeticionStatus } from "./types";
+import { shortName } from "./household";
+import { isOpen, isVoteFixed, type Peticion, type PeticionesThrough, type PeticionStatus } from "./types";
 
 interface PeticionDetailDialogProps {
   language: AppLanguage;
   request: Peticion;
   staff: boolean;
+  /** Set when the caller asks with an admin's account. */
+  through?: PeticionesThrough;
   /** Says which FTP it was asked on. */
   showFtp: boolean;
   busy: boolean;
@@ -33,6 +36,7 @@ export default function PeticionDetailDialog({
   language,
   request: r,
   staff,
+  through,
   showFtp,
   busy,
   error,
@@ -47,7 +51,7 @@ export default function PeticionDetailDialog({
   const [editing, setEditing] = useState<"note" | "reject" | null>(null);
   const [text, setText] = useState("");
   const open = isOpen(r.status);
-  const meta = STATUS_META[r.status];
+  const meta = stateOf(r);
   const StatusIcon = meta.icon;
   const date = new Date(r.created_at * 1000).toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "long" });
   const kind = r.media_type === "tv" ? (es ? "Serie" : "Series") : es ? "Película" : "Movie";
@@ -130,7 +134,7 @@ export default function PeticionDetailDialog({
               </h2>
               <div style={muted}>{[r.year, kind, seasonCode(r, es)].filter(Boolean).join(" · ")}</div>
               <div style={muted}>{es ? `Pedida por ${r.created_by} el ${date}` : `Asked by ${r.created_by} on ${date}`}</div>
-              <span style={{ ...pill, boxShadow: "none", marginTop: 3, background: STATUS_BG[r.status] }}>
+              <span style={{ ...pill, boxShadow: "none", marginTop: 3, background: meta.background }}>
                 <StatusIcon size={12} strokeWidth={2.6} aria-hidden="true" />
                 {es ? meta.es : meta.en}
               </span>
@@ -145,17 +149,30 @@ export default function PeticionDetailDialog({
             </Section>
           )}
 
+          {r.asked_for && r.asked_for.length > 0 && (
+            <Section title={es ? "En tu nombre, para" : "In your name, for"}>
+              <div style={body} title={r.asked_for.join(", ")}>{r.asked_for.map(shortName).join(", ")}</div>
+            </Section>
+          )}
+
           <Section
-            title={`${r.votes} ${r.votes === 1 ? (es ? "voto" : "vote") : es ? "votos" : "votes"}`}
+            title={r.waiting ? (es ? "Tu petición" : "Your request") : `${r.votes} ${r.votes === 1 ? (es ? "voto" : "vote") : es ? "votos" : "votes"}`}
             extra={<QualityBadges r={r} es={es} />}
             action={
-              open && (
+              open && !isVoteFixed(r, through) && (
                 <Button size="sm" variant={r.voted_by_me ? "ghost" : "primary"} icon={ThumbsUp} disabled={busy} onClick={onEditVote}>
-                  {r.voted_by_me ? (es ? "Cambiar mi voto" : "Change my vote") : es ? "Votar" : "Vote"}
+                  {r.waiting ? (es ? "Cambiar" : "Change") : r.voted_by_me ? (es ? "Cambiar mi voto" : "Change my vote") : es ? "Votar" : "Vote"}
                 </Button>
               )
             }
           >
+            {r.waiting && (
+              <div style={muted}>
+                {es
+                  ? "Falta que un administrador la apruebe. Hasta entonces, el grupo no la ve."
+                  : "An admin still has to approve it. Until then the group doesn't see it."}
+              </div>
+            )}
             {r.voters ? (
               <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column" }}>
                 {r.voters.map((v, i) => (
