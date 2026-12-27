@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds BoxTeam for macOS on this Mac and adds it to the GitHub release of
-# a tag, so the in-app updater also offers that version on Mac (CI only
+# Builds BoxTeam for macOS on this Mac, as one universal app (Apple Silicon
+# and Intel), and adds it to the GitHub release of a tag, so the in-app updater also offers that version on Mac (CI only
 # builds Windows and Linux).
 #
 #   scripts/release-mac.sh v0.21.0
@@ -32,16 +32,19 @@ fi
 source ~/.nvm/nvm.sh
 nvm use 22 --silent
 npm ci
-npm run tauri build -- --bundles app,dmg
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+BUNDLE=src-tauri/target/universal-apple-darwin/release/bundle
+# A reused checkout still has the installers of earlier versions here.
+rm -rf "$BUNDLE"
+npm run tauri build -- --target universal-apple-darwin --bundles app,dmg
 
-case "$(uname -m)" in
-  arm64) ARCH=aarch64 ;;
-  *) ARCH=x64 ;;
-esac
-BUNDLE=src-tauri/target/release/bundle
+# Without both architectures, one group of Macs would get an update that
+# doesn't open.
+lipo "$BUNDLE/macos/BoxTeam.app/Contents/MacOS/boxteam" -verify_arch arm64 x86_64
+
 OUT="$(mktemp -d)"
-cp "$BUNDLE/macos/BoxTeam.app.tar.gz" "$OUT/BoxTeam_${VERSION}_${ARCH}.app.tar.gz"
-cp "$BUNDLE/macos/BoxTeam.app.tar.gz.sig" "$OUT/BoxTeam_${VERSION}_${ARCH}.app.tar.gz.sig"
+cp "$BUNDLE/macos/BoxTeam.app.tar.gz" "$OUT/BoxTeam_${VERSION}_universal.app.tar.gz"
+cp "$BUNDLE/macos/BoxTeam.app.tar.gz.sig" "$OUT/BoxTeam_${VERSION}_universal.app.tar.gz.sig"
 
 export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}"
 export GITHUB_TOKEN="${GITHUB_TOKEN:-$(gh auth token)}"
