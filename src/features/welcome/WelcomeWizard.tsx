@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
+import { Monitor, Moon, Sun } from "lucide-react";
 import { SORT_OPTIONS } from "../../components/FilterBar";
-import Toggle from "../../components/Toggle";
 import Button from "../../components/ui/Button";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useTheme } from "../../hooks/useTheme";
@@ -17,9 +16,11 @@ import { SORTABLE_TABS, TABS, type TabId } from "../../utils/tabs";
 import { usePrefs, writePrefs, type SortKey, type UserPrefs } from "../../utils/userPrefs";
 import { t } from "../../utils/i18n";
 import { MENU_MODES, MenuOrder } from "../settings/MenuEditor";
+import { AccentField, Choice, PosterFields, Switch, TasteFields } from "../settings/PersonalFields";
 import { finishWelcome } from "./welcomeState";
 import "./welcome.css";
 
+type Step = "menu" | "order" | "library" | "posters" | "look" | "tastes";
 type View = "grouped" | "files";
 type SortByTab = UserPrefs["defaultSort"];
 const VIEWS: View[] = ["grouped", "files"];
@@ -42,44 +43,6 @@ interface WelcomeWizardProps {
   onDone: (before: UserPrefs) => void;
 }
 
-function Choice<T extends string>({ label, options, value, onPick }: {
-  label: string;
-  options: { id: T; label: string; icon?: LucideIcon }[];
-  value: T;
-  onPick: (id: T) => void;
-}) {
-  return (
-    <div className="welcome-field">
-      <span>{label}</span>
-      <div className="welcome-options" role="group" aria-label={label}>
-        {options.map(({ id, label: name, icon: Icon }) => (
-          <button key={id} type="button" aria-pressed={value === id} onClick={() => onPick(id)}>
-            {Icon && <Icon size={16} strokeWidth={2.1} aria-hidden="true" />}
-            {name}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Switch({ label, hint, checked, onChange }: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <div className="welcome-switch">
-      <span>
-        {label}
-        <small>{hint}</small>
-      </span>
-      <Toggle label={label} checked={checked} onChange={onChange} />
-    </div>
-  );
-}
-
 /** First time after the update, and again from Ajustes › Menú: everything
  *  that can be made yours on this device. Every choice is applied at once;
  *  «Ahora no» puts everything back. A new personal option belongs here too. */
@@ -90,11 +53,13 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
   const isMobile = useIsMobile();
   const mark4k = useMark4kPosters();
   const [before] = useState({ menu, prefs, theme, mark4k, allView, language });
-  const [step, setStep] = useState<"menu" | "order" | "library" | "look">("menu");
+  const [step, setStep] = useState<Step>("menu");
   const titleId = useId();
   const panel = useRef<HTMLDivElement | null>(null);
 
-  const steps = menu.mode === "custom" ? (["menu", "order", "library", "look"] as const) : (["menu", "library", "look"] as const);
+  const steps = (["menu", "order", "library", "posters", "look", "tastes"] as const).filter(
+    (id) => (id !== "order" || menu.mode === "custom") && (id !== "tastes" || visible.includes("discover")),
+  );
   const at = steps.findIndex((id) => id === step);
 
   const skip = () => {
@@ -183,7 +148,7 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
           )}
           {step === "order" && <MenuOrder language={language} visible={visible} />}
           {step === "library" && (
-            <div className="welcome-fields">
+            <div className="pf-fields">
               <label>
                 <span>{t(language, "welcome.startSection")}</span>
                 <select
@@ -248,8 +213,18 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
               </details>
             </div>
           )}
+          {step === "posters" && (
+            <div className="pf-fields">
+              <PosterFields language={language} />
+            </div>
+          )}
+          {step === "tastes" && (
+            <div className="pf-fields">
+              <TasteFields language={language} />
+            </div>
+          )}
           {step === "look" && (
-            <div className="welcome-fields">
+            <div className="pf-fields">
               <Choice
                 label={t(language, "settings.uiLanguage")}
                 options={[{ id: "es", label: "Español" }, { id: "en", label: "English" }]}
@@ -262,21 +237,16 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
                 value={theme}
                 onPick={setTheme}
               />
-              <Switch
-                label={t(language, "settings.mark4kPosters")}
-                hint={t(language, "welcome.mark4kHint")}
-                checked={mark4k}
-                onChange={setMark4kPosters}
-              />
+              <AccentField language={language} />
               <Switch
                 label={t(language, "settings.showTrailers")}
                 hint={t(language, "welcome.trailersHint")}
                 checked={prefs.showTrailers}
                 onChange={(showTrailers) => writePrefs({ showTrailers })}
               />
-              <p className="welcome-later">{t(language, "welcome.later")}</p>
             </div>
           )}
+          {at === steps.length - 1 && <p className="welcome-later">{t(language, "welcome.later")}</p>}
         </div>
         <footer>
           {at === 0 ? (

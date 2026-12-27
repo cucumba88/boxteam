@@ -2,10 +2,12 @@ import { memo } from "react";
 import { LoaderCircle } from "lucide-react";
 import { SkeletonPoster } from "./Skeletons";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { POSTER_LAYOUT } from "../lib/posterSize";
+import { usePrefs } from "../utils/userPrefs";
 
 /**
  * Placeholder card grid shown while the initial `get_all_media` fetch is in
- * flight. Mirrors `VirtualMediaGrid` geometry (160px min card, 16px gap,
+ * flight. Mirrors `VirtualMediaGrid` geometry (the poster size chosen, 16px gap,
  * 24px padding) and `MediaCard` shape (2:3 poster + title + meta line) so
  * the layout doesn't shift when real cards arrive.
  *
@@ -21,6 +23,7 @@ interface SkeletonGridProps {
 
 function SkeletonGrid({ count = 12, caption, detail }: SkeletonGridProps) {
   const isMobile = useIsMobile();
+  const layout = POSTER_LAYOUT[usePrefs().posterSize];
   return (
     <div
       aria-busy="true"
@@ -35,7 +38,7 @@ function SkeletonGrid({ count = 12, caption, detail }: SkeletonGridProps) {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: isMobile ? "repeat(3, 1fr)" : "repeat(auto-fill, minmax(160px, 1fr))",
+          gridTemplateColumns: isMobile ? `repeat(${layout.phoneColumns}, 1fr)` : `repeat(auto-fill, minmax(${layout.min}px, 1fr))`,
           gap: isMobile ? 10 : 16,
         }}
       >

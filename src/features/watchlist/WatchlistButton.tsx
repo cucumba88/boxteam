@@ -185,8 +185,8 @@ export default function WatchlistButton({
             : {
                 background: isAdded
                   ? hovered
-                    ? "rgba(124,110,247,0.9)"
-                    : "rgba(124,110,247,0.75)"
+                    ? "color-mix(in srgb, var(--color-primary) 90%, transparent)"
+                    : "color-mix(in srgb, var(--color-primary) 75%, transparent)"
                   : hovered
                     ? "rgba(0,0,0,0.85)"
                     : "rgba(0,0,0,0.6)",

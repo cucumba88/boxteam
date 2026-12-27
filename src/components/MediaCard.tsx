@@ -23,6 +23,7 @@ import {
 import RatingSourceLogo from "./RatingSourceLogo";
 import WatchlistButton from "../features/watchlist/WatchlistButton";
 import type { AddWatchlistParams } from "../features/watchlist/types";
+import type { PosterInfo } from "../utils/userPrefs";
 
 interface Props {
   item: MediaItem;
@@ -55,8 +56,14 @@ interface Props {
    * shifts the S/E badge right so the selection checkbox doesn't cover it.
    */
   selectionMode?: boolean;
-  /** Small posters (three per row on a phone): smaller badges. */
+  /** Small posters (three or more per row on a phone): smaller badges. */
   compact?: boolean;
+  /** Four per row on a phone: only the shortest form of each fact. */
+  tiny?: boolean;
+  /** Big posters: a sharper picture. */
+  large?: boolean;
+  /** What goes under the poster. */
+  info: PosterInfo;
 }
 
 const RELEASE_TYPE_COLORS: Record<string, string> = {
@@ -167,6 +174,9 @@ function MediaCard({
   hideEpisodeBadge = false,
   selectionMode = false,
   compact = false,
+  tiny = false,
+  large = false,
+  info,
   showFileSize = false,
   onDownload,
   onSelect,
@@ -184,7 +194,7 @@ function MediaCard({
       ? `${language === "es" ? "T" : "S"}${String(item.season).padStart(2, "0")}${item.episode != null ? `E${String(item.episode).padStart(2, "0")}` : ""}${item.episode_end != null && item.episode_end !== item.episode ? `-E${String(item.episode_end).padStart(2, "0")}` : ""}`
       : "";
   const poster = posterPath
-    ? `https://image.tmdb.org/t/p/w185${posterPath}`
+    ? `https://image.tmdb.org/t/p/${large ? "w342" : "w185"}${posterPath}`
     : null;
   const title = getLocalizedTitle(item, language);
   const year = item.year;
@@ -198,7 +208,7 @@ function MediaCard({
   const uhd = mark4k ? uhdBadge(item.resolution, item.hdr) : null;
   const showEpisodeBadge = !hideEpisodeBadge && item.season != null;
   const qualityText = formatQuality(
-    item.release_type,
+    tiny && item.resolution ? null : item.release_type,
     uhd ? null : item.resolution,
   );
   const showPremiumHdr = !uhd && !!item.hdr && isPremiumHdr(item.hdr);
@@ -213,6 +223,7 @@ function MediaCard({
   return (
     <div
       className="media-card"
+      title={info.title ? undefined : title}
       onClick={() => onSelect?.(item)}
       style={{
         cursor: "pointer",
@@ -267,9 +278,14 @@ function MediaCard({
               position: "absolute",
               inset: 0,
               display: "flex",
+              flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
-              fontSize: 48,
+              gap: 8,
+              padding: 10,
+              fontSize: "0.75rem",
+              textAlign: "center",
+              overflowWrap: "anywhere",
               color: "var(--color-text-muted)",
             }}
           >
@@ -288,6 +304,7 @@ function MediaCard({
                 style={{ display: "block" }}
               />
             )}
+            {!info.title && title}
           </div>
         )}
 
@@ -523,7 +540,7 @@ function MediaCard({
       </div>
 
       {/* Card info */}
-      <div
+      {(info.title || info.year || info.rating || info.extra) && <div
         style={{
           padding: "0 0.1rem",
           display: "flex",
@@ -531,7 +548,7 @@ function MediaCard({
           gap: "0.15rem",
         }}
       >
-        <div
+        {info.title && <div
           style={{
             fontSize: "0.78rem",
             fontWeight: 600,
@@ -544,14 +561,14 @@ function MediaCard({
           title={title}
         >
           {title}
-        </div>
+        </div>}
         {/* Meta row — fixed-height single line that truncates with an
             ellipsis instead of wrapping awkwardly mid-value. Show the most
             important facts first (year, rating, size), then language. Each
             value is nowrap so individual chunks like "17.88 GB" never break
             across lines. Hover title gives the full content. */}
         {(() => {
-          const resolved = resolveRating(item, ratingOrder);
+          const resolved = info.rating ? resolveRating(item, ratingOrder) : null;
           const ratingChip =
             resolved && resolved.value > 0
               ? {
@@ -565,11 +582,13 @@ function MediaCard({
                         verticalAlign: "-1px",
                       }}
                     >
-                      <RatingSourceLogo
-                        source={resolved.source}
-                        height={12}
-                        title={ratingLabel[resolved.source]}
-                      />
+                      {!tiny && (
+                        <RatingSourceLogo
+                          source={resolved.source}
+                          height={12}
+                          title={ratingLabel[resolved.source]}
+                        />
+                      )}
                       <span style={{ fontWeight: 600 }}>
                         {formatRating(resolved.value)}
                       </span>
@@ -579,14 +598,14 @@ function MediaCard({
               : null;
 
           const parts: Array<{ text: string; node: React.ReactNode }> = [];
-          if (year) parts.push({ text: String(year), node: String(year) });
+          if (info.year && year) parts.push({ text: String(year), node: String(year) });
           if (ratingChip) parts.push(ratingChip);
           // Three posters per row only have room for the year and the rating.
-          if (!compact && showFileSize && item.size_bytes != null && item.size_bytes > 0) {
+          if (info.extra && !compact && showFileSize && item.size_bytes != null && item.size_bytes > 0) {
             const text = formatBytes(item.size_bytes);
             parts.push({ text, node: text });
           }
-          if (!compact && langs.length > 0) {
+          if (info.extra && !compact && langs.length > 0) {
             const text = langs.map((l) => l.toUpperCase()).join("/");
             parts.push({ text, node: text });
           }
@@ -615,7 +634,7 @@ function MediaCard({
             </div>
           );
         })()}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -179,6 +179,9 @@ pub struct DiscoverItem {
     pub episode: Option<i64>,
     /// Series that premieres (S01E01) in the upcoming row.
     pub new_series: bool,
+    /// As films have them. Empty in a library row, which has its own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub genres: Vec<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,6 +198,8 @@ struct RawItem {
     vote_average: Option<f64>,
     overview: Option<String>,
     popularity: Option<f64>,
+    #[serde(default)]
+    genre_ids: Vec<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -227,6 +232,7 @@ fn to_item(raw: RawItem, media: Single) -> Option<DiscoverItem> {
         season: None,
         episode: None,
         new_series: false,
+        genres: crate::recommend::plain_genres(raw.genre_ids),
     })
 }
 
@@ -838,6 +844,7 @@ mod tests {
                 vote_average: None,
                 overview: None,
                 popularity: Some(id as f64),
+                genre_ids: Vec::new(),
             },
             Single::Tv,
         )
@@ -911,7 +918,7 @@ mod tests {
         let raw: RawPage = serde_json::from_str(
             r#"{"results":[
                 {"id":1,"title":"Película","original_title":"Movie","release_date":"2026-01-02","poster_path":"/p.jpg","vote_average":7.5,"popularity":12.5},
-                {"id":2,"name":"Serie","original_name":"Serie","first_air_date":"","vote_average":0},
+                {"id":2,"name":"Serie","original_name":"Serie","first_air_date":"","vote_average":0,"genre_ids":[10765,18]},
                 {"id":3,"title":"  "}
             ]}"#,
         )
@@ -926,6 +933,8 @@ mod tests {
         assert_eq!(show.original_title, None, "same as the title");
         assert_eq!(show.release_date, None);
         assert_eq!(show.vote_average, None);
+        assert_eq!(show.genres, [878, 14, 18], "joint genres split");
+        assert!(movie.genres.is_empty());
         assert!(to_item(it.next().unwrap(), Single::Movie).is_none());
     }
 

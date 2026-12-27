@@ -1,5 +1,6 @@
 import type { Peticion } from "../peticiones/types";
 import type { WatchlistItem } from "../watchlist/types";
+import type { Tastes } from "../../utils/userPrefs";
 import type { DiscoverItem, DiscoverKind, DiscoverMediaType, DiscoverStatus } from "./types";
 
 /** TMDB ids are only unique per type: a film and a show can share one. */
@@ -131,4 +132,16 @@ export function releaseChip(item: DiscoverItem, today: string, es: boolean): str
 export function todayIso(now = new Date()): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+
+/** Titles of their favourite genres and platforms first; the ones that match
+ *  both, before. The order is otherwise the row's own. */
+export function tastesFirst(items: DiscoverItem[], { genres, platforms }: Tastes): DiscoverItem[] {
+  if (genres.length === 0 && platforms.length === 0) return items;
+  const score = (item: DiscoverItem) =>
+    Number(genres.some((id) => item.genres?.includes(id))) + Number(platforms.some((id) => item.providers?.includes(id)));
+  return items
+    .map((item) => ({ item, score: score(item) }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ item }) => item);
 }

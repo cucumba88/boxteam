@@ -7,6 +7,7 @@ import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { PROVIDER_BY_ID } from "../../utils/providers";
 import type { AppLanguage } from "../../utils/mediaLanguage";
+import { usePrefs } from "../../utils/userPrefs";
 import PeticionAskModal from "../peticiones/PeticionAskModal";
 import { usePeticiones } from "../peticiones/usePeticiones";
 import type { UseWatchlistReturn } from "../watchlist/useWatchlist";
@@ -15,7 +16,7 @@ import DiscoverDetailSheet from "./DiscoverDetailSheet";
 import DiscoverHero from "./DiscoverHero";
 import DiscoverRow from "./DiscoverRow";
 import PlatformBadge from "./PlatformBadge";
-import { buildIndex, statusOf, todayIso, yearOf } from "./discoverState";
+import { buildIndex, statusOf, tastesFirst, todayIso, yearOf } from "./discoverState";
 import { DISCOVER_PLATFORMS, TMDB_POSTER, type DiscoverItem, type DiscoverKind, type DiscoverMediaFilter } from "./types";
 import { extraSeeds, recommendationHint, recommendationTitle } from "./recommendations";
 import { useDiscoverProviders, useDiscoverRow } from "./useDiscoverRow";
@@ -125,7 +126,14 @@ export default function DiscoverTab({
     writePref(PLATFORM_PREF_KEY, next == null ? null : String(next));
   };
 
-  const heroItem = recent.items.find((i) => i.backdrop_path) ?? recent.items[0] ?? null;
+  const { tastes } = usePrefs();
+  const hasTastes = tastes.genres.length > 0 || tastes.platforms.length > 0;
+  const platforms = useMemo(
+    () => [...DISCOVER_PLATFORMS].sort((a, b) => Number(tastes.platforms.includes(b)) - Number(tastes.platforms.includes(a))),
+    [tastes],
+  );
+  const fresh = useMemo(() => tastesFirst(recent.items, tastes), [recent.items, tastes]);
+  const heroItem = fresh.find((i) => i.backdrop_path) ?? fresh[0] ?? null;
   const pad = isMobile ? 14 : 24;
 
   const follow = useCallback(
@@ -331,7 +339,7 @@ export default function DiscoverTab({
         }}
       >
         {chip(null, es ? "Todas" : "All")}
-        {DISCOVER_PLATFORMS.map((id) => {
+        {platforms.map((id) => {
           const name = tmdbProviders.get(id)?.provider_name ?? PROVIDER_BY_ID.get(id)?.name;
           if (!name) return null;
           return chip(id, name, <PlatformBadge providerId={id} providers={tmdbProviders} size={24} />);
@@ -378,7 +386,7 @@ export default function DiscoverTab({
         <DiscoverRow
           key={row.kind}
           title={row.title}
-          hint={isMobile ? undefined : row.hint}
+          hint={isMobile ? undefined : hasTastes ? `${row.hint} · ${es ? "primero tus gustos" : "your tastes first"}` : row.hint}
           query={{ kind: row.kind, mediaType: media, provider: platform }}
           preloaded={row.kind === "recent" ? recent : undefined}
           onEmpty={markEmpty}

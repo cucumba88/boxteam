@@ -56,6 +56,63 @@
   --color-account-green: #65a30d;
 }
 
+/* Ajustes › Apariencia › Color (src/lib/accent.ts). White text sits on it. */
+/* The app's own, for its sample in Ajustes. */
+[data-accent="violet"] {
+  --color-primary: #7c6ef7;
+  --color-primary-hover: #9585ff;
+}
+[data-theme="light"][data-accent="violet"],
+[data-theme="light"] [data-accent="violet"] {
+  --color-primary: #5b4ee8;
+  --color-primary-hover: #4a3fd4;
+}
+[data-accent="blue"] {
+  --color-primary: #3b82f6;
+  --color-primary-hover: #60a0fa;
+}
+[data-theme="light"][data-accent="blue"],
+[data-theme="light"] [data-accent="blue"] {
+  --color-primary: #2563eb;
+  --color-primary-hover: #1d4fd0;
+}
+[data-accent="teal"] {
+  --color-primary: #0e9384;
+  --color-primary-hover: #14b0a0;
+}
+[data-theme="light"][data-accent="teal"],
+[data-theme="light"] [data-accent="teal"] {
+  --color-primary: #0f766e;
+  --color-primary-hover: #0b5f58;
+}
+[data-accent="green"] {
+  --color-primary: #1f9850;
+  --color-primary-hover: #2bb563;
+}
+[data-theme="light"][data-accent="green"],
+[data-theme="light"] [data-accent="green"] {
+  --color-primary: #15803d;
+  --color-primary-hover: #116932;
+}
+[data-accent="orange"] {
+  --color-primary: #dd6010;
+  --color-primary-hover: #f47b2a;
+}
+[data-theme="light"][data-accent="orange"],
+[data-theme="light"] [data-accent="orange"] {
+  --color-primary: #c2410c;
+  --color-primary-hover: #a3360a;
+}
+[data-accent="pink"] {
+  --color-primary: #e0488f;
+  --color-primary-hover: #ee6aa8;
+}
+[data-theme="light"][data-accent="pink"],
+[data-theme="light"] [data-accent="pink"] {
+  --color-primary: #be185d;
+  --color-primary-hover: #9f134e;
+}
+
 *,
 *::before,
 *::after {
