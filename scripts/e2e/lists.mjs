@@ -70,6 +70,10 @@ let lists = [
   list(2, "Noche de terror", "marcos", [item(6, ["marcos", "nora", ME]), item(5, ["marcos"]), item(4, ["marcos"]), item(7, ["nora"])]),
   list(3, "Con los peques", "lucia", [item(3, ["lucia", "ana"]), item(2, ["lucia"])]),
   list(4, "Verano", "ana", [item(7, ["ana"]), item(1, ["dani"])], { until: "2020-08-31", closed: true }),
+  list(5, "Lo mejor del año", "ana", [
+    item(5, ["dani"]), item(1, ["ana", "marcos", "lucia", "dani", "nora"]), item(2, ["lucia", "ana", "dani", "nora"]),
+    item(4, ["marcos", "nora", "ana"], "ana", "tv"), item(7, []), item(3, ["lucia", "nora"]),
+  ], { until: "2020-12-31", closed: true }),
 ];
 const view = (l) => ({
   ...l,
@@ -190,7 +194,7 @@ await check("the index shows every list, with its votes and who takes part", asy
   await page.locator(".lists-cards li").nth(3).waitFor();
   const first = page.locator(".lists-cards li").first();
   assert.match(await first.innerText(), /Para ver en Navidad[\s\S]*5 títulos, 14 votos\. La creó ana\. Hasta el 6 de enero de 2099\./);
-  assert.match(await page.locator(".lists-cards li").last().innerText(), /Cerrada/);
+  assert.match(await page.locator(".lists-cards li").last().innerText(), /Votación cerrada el/);
   assert.equal(await first.locator(".lists-people > span").count(), 4);
   await fits();
   await shot("listas");
@@ -278,11 +282,38 @@ await check("a new list, renamed and deleted", async () => {
   await page.locator(".lists-cards li").nth(3).waitFor();
   assert.equal(await page.getByText("Sesión triple").count(), 0);
 });
-await check("a closed list can only be read", async () => {
-  await page.getByRole("button", { name: /Verano/ }).click();
-  await rows.first().waitFor();
-  assert.equal(await page.locator(".lists-vote").first().isDisabled(), true);
+const podium = page.locator(".lists-podium li");
+const places = () => podium.locator("strong").allInnerTexts();
+const left = async (n) => (await podium.nth(n).boundingBox()).x;
+await check("a closed list has a podium, with the winner in the middle", async () => {
+  await page.getByRole("button", { name: /Lo mejor del año/ }).click();
+  await podium.first().waitFor();
+  assert.match(await page.locator(".lists-head").innerText(), /Votación cerrada el 31 de diciembre de 2020/);
+  assert.deepEqual(await places(), [0, 1, 3].map((n) => TITLES[n][1]));
+  assert.match(await podium.first().innerText(), /Ganadora[\s\S]*5 votos/);
+  assert.equal((await left(1)) < (await left(0)) && (await left(0)) < (await left(2)), true);
+  assert.deepEqual(await rows.locator(".lists-number").allTextContents(), ["4", "5", "6"]);
+  assert.match(await rows.first().innerText(), /2 votos/);
+  await fits();
+  await shot("podio");
+});
+await check("it can only be read, and its titles still open", async () => {
+  assert.equal(await page.locator(".lists-vote").count(), 0);
   assert.equal(await button("Añadir título").count(), 0);
+  await podium.first().getByRole("button").click();
+  await page.waitForURL(/\/peliculas\/1/);
+  await page.goBack();
+  await podium.first().waitFor();
+  await button("Listas").click();
+});
+await check("a tie shares the prize", async () => {
+  await page.getByRole("button", { name: /Verano/ }).click();
+  await podium.nth(1).waitFor();
+  await page.getByText("Empate: premio compartido").waitFor();
+  assert.equal(await page.getByText("Ganadora").count(), 0);
+  assert.equal(await rows.count(), 0);
+  await fits();
+  await shot("empate");
 });
 await check("a server without lists says so", async () => {
   supported = false;

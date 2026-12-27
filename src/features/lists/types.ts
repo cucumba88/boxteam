@@ -72,9 +72,32 @@ export function describeList(
   const votes = es ? `${l.votes} ${l.votes === 1 ? "voto" : "votos"}` : `${l.votes} ${l.votes === 1 ? "vote" : "votes"}`;
   const parts = [l.titles === 0 ? (es ? "Sin títulos todavía" : "No titles yet") : `${titles}, ${votes}`];
   if (l.created_by) parts.push(es ? `La creó ${l.created_by}` : `Created by ${l.created_by}`);
-  if (l.closed) parts.push(es ? "Cerrada" : "Closed");
+  if (l.closed && l.until) parts.push(es ? `Votación cerrada el ${dayText(l.until, es, today)}` : `Voting closed on ${dayText(l.until, es, today)}`);
+  else if (l.closed) parts.push(es ? "Cerrada" : "Closed");
   else if (l.until) parts.push(es ? `Hasta el ${dayText(l.until, es, today)}` : `Until ${dayText(l.until, es, today)}`);
   return `${parts.join(". ")}.`;
+}
+
+/** Place by votes: those with the same votes share it, and the next one skips
+ *  (1, 1, 3). */
+export const placeOf = (items: Pick<ListItem, "votes">[], votes: number) => 1 + items.filter((i) => i.votes > votes).length;
+
+const PODIUM = 3;
+
+/** The titles on the podium of a closed list, best first. A tie for first
+ *  shares the prize, whatever its size, and leaves no other places. Below it,
+ *  a place whose tie doesn't fit stays in the rows, so nobody is left out by
+ *  the order of the list. */
+export function podium<T extends Pick<ListItem, "votes">>(items: T[]): T[] {
+  const at = (place: number) => items.filter((i) => i.votes > 0 && placeOf(items, i.votes) === place);
+  const out = at(1);
+  if (out.length !== 1) return out;
+  for (const place of [2, 3]) {
+    const more = at(place);
+    if (out.length + more.length > PODIUM) break;
+    out.push(...more);
+  }
+  return out;
 }
 
 export const itemKey = (i: Pick<ListItem, "media_type" | "tmdb_id">) => `${i.media_type}:${i.tmdb_id}`;

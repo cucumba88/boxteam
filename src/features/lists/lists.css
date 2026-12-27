@@ -356,6 +356,140 @@
   min-width: 124px;
 }
 
+.lists-votes {
+  flex: none;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The end of a vote */
+
+.lists-podium {
+  --gold: #e8b84a;
+  --silver: #c3c7d4;
+  --bronze: #d0915f;
+  margin-bottom: 22px;
+}
+
+[data-theme="light"] .lists-podium {
+  --gold: #8f6400;
+  --silver: #5b6072;
+  --bronze: #95552a;
+}
+
+.lists-podium ol {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lists-podium li {
+  --place: var(--bronze);
+  display: flex;
+  flex: 0 1 168px;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  text-align: center;
+}
+
+.lists-podium [data-place="1"] {
+  --place: var(--gold);
+  flex-basis: 214px;
+}
+
+.lists-podium [data-place="2"] {
+  --place: var(--silver);
+}
+
+/* Seen as on a podium: the winner in the middle. Read best first. */
+.lists-podium:not([data-tie]) li:nth-child(1) {
+  order: 2;
+}
+
+.lists-podium:not([data-tie]) li:nth-child(2) {
+  order: 1;
+}
+
+.lists-podium:not([data-tie]) li:nth-child(3) {
+  order: 3;
+}
+
+.lists-place,
+.lists-podium .lists-tie {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-bottom: 10px;
+  color: var(--place, var(--gold));
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.lists-podium .lists-tie,
+[data-place="1"] > .lists-place {
+  font-size: 17px;
+}
+
+.lists-podium button {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.lists-podium .lists-poster {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.lists-podium [data-place="1"] .lists-poster {
+  border: 3px solid var(--gold);
+}
+
+.lists-podium strong {
+  padding-top: 10px;
+  border-top: 3px solid var(--place);
+  font-size: 15px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.lists-podium [data-place="1"] strong {
+  font-size: 18px;
+}
+
+.lists-podium[data-tie] strong {
+  padding-top: 0;
+  border-top: 0;
+  font-size: 16px;
+}
+
+.lists-podium-votes {
+  margin: 6px 0 8px;
+  color: var(--place);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.lists-podium[data-tie] ol {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
 /* Dialogs */
 
 .lists-backdrop {
@@ -508,6 +642,30 @@
 
   .lists-vote {
     height: 44px;
+  }
+
+  .lists-podium ol {
+    gap: 10px;
+  }
+
+  .lists-podium li {
+    flex: 1 1 0;
+  }
+
+  .lists-podium [data-place="1"] {
+    flex: 1.35 1 0;
+  }
+
+  .lists-podium[data-tie] li {
+    flex: 0 1 calc(50% - 5px);
+  }
+
+  .lists-podium [data-place="1"] strong {
+    font-size: 15px;
+  }
+
+  .lists-podium strong {
+    font-size: 13px;
   }
 
   .lists-backdrop {
