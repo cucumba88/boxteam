@@ -6,6 +6,7 @@ import { announceOpenCount } from "./usePeticionesOpenCount";
 import { pushToast } from "../../components/Toaster";
 import { refreshFtpAccounts } from "../accounts/accountsStore";
 import { setPeticionAutodl } from "./autodl";
+import { HOUSEHOLD_EVENT } from "./household";
 import {
   errorMessage,
   filterRequests,
@@ -142,7 +143,10 @@ export function usePeticiones(
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
+    const onHousehold = () => void refresh();
+    window.addEventListener(HOUSEHOLD_EVENT, onHousehold);
     return () => {
+      window.removeEventListener(HOUSEHOLD_EVENT, onHousehold);
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
@@ -203,6 +207,8 @@ export function usePeticiones(
           // A withdrawn request will never be uploaded: drop its mark too.
           void setPeticionAutodl(r, false).catch(() => undefined);
           pushToast({ kind: "info", title: "Petición retirada", subject: r.title });
+          // Someone in the group may have asked for the same title.
+          if (r.waiting) await refresh();
         } else {
           // Who is left in each quality comes from the server.
           await refresh();

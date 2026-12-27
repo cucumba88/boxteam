@@ -5,8 +5,10 @@ import {
   filterRequests,
   isOpen,
   isStaffRole,
+  isVoteFixed,
   linksToOffer,
   mergeRequests,
+  ownLinks,
   qualityBadges,
   requestKey,
   type Peticion,
@@ -131,5 +133,27 @@ describe("peticiones auto-download profile", () => {
     const links = [l(1, "https://a", false), l(2, "https://a", true), l(3, "https://b", false), l(4, "https://b", false)];
     expect(linksToOffer(links)).toEqual([3]);
     expect(linksToOffer([])).toEqual([]);
+  });
+});
+
+describe("asking through an admin's account", () => {
+  const link = (account_id: number, extra: Partial<PeticionesStatus> = {}): PeticionesStatus => ({
+    account_id, server_url: `https://${account_id}.example`, connected: true, username: null, role: "user", ...extra,
+  });
+  const through = { username: "jefe", approval: true };
+
+  it("counts as connected, but not as their own, and offers no sign-in", () => {
+    const links = [link(1, { through }), link(2)];
+    expect(connectedLinks(links).map((l) => l.account_id)).toEqual([1, 2]);
+    expect(ownLinks(links).map((l) => l.account_id)).toEqual([2]);
+    expect(linksToOffer(links)).toEqual([]);
+  });
+
+  it("fixes the vote only once an admin has said yes", () => {
+    expect(isVoteFixed({ voted_by_me: true }, through)).toBe(true);
+    expect(isVoteFixed({ voted_by_me: true, waiting: true }, through)).toBe(false);
+    expect(isVoteFixed({ voted_by_me: false }, through)).toBe(false);
+    expect(isVoteFixed({ voted_by_me: true }, { ...through, approval: false })).toBe(false);
+    expect(isVoteFixed({ voted_by_me: true }, undefined)).toBe(false);
   });
 });

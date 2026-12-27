@@ -6,6 +6,7 @@ mod discover;
 mod downloads;
 mod env_compat;
 mod ftp;
+mod household;
 mod notices;
 mod omdb;
 mod parser;

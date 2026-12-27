@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -10,20 +10,25 @@ import {
   UserPlus,
 } from "lucide-react";
 import { useAuth, type WebUser } from "../lib/AuthContext";
-import { apiBase, getToken } from "../lib/transport";
+import { apiBase, call, getToken } from "../lib/transport";
 import { formInputStandard, formSelectStandard } from "../lib/formStyles";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { modeOf, shortName, type HouseholdMode, type HouseholdPermission } from "../features/peticiones/household";
+import { errorMessage } from "../features/peticiones/types";
+import { usePeticionesLinks } from "../features/peticiones/usePeticionesAccount";
 
 interface CreateForm {
   email: string;
   password: string;
   role: string;
+  asks: HouseholdMode;
 }
 interface EditForm {
   email?: string;
   password?: string;
   role?: string;
   is_active?: boolean;
+  asks?: HouseholdMode;
 }
 interface InviteResult {
   invited: boolean;
@@ -64,7 +69,12 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
     email: "",
     password: "",
     role: "user",
+    asks: "off",
   });
+  const [permissions, setPermissions] = useState<HouseholdPermission[]>([]);
+  const { links, own } = usePeticionesLinks();
+  /** Without a request server there is nothing to allow. */
+  const canAsk = links.length > 0;
   const [inviting, setInviting] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("user");
@@ -78,6 +88,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
     try {
       const r = await apiFetch("/users");
       setUsers(await r.json());
+      setPermissions(await call<HouseholdPermission[]>("list_peticion_permissions"));
     } catch {
       setError("No se han podido cargar los usuarios");
     } finally {
@@ -89,16 +100,27 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
     load();
   }, []);
 
+  /** How they ask, once the user itself is saved. */
+  const saveAsks = async (userId: number, mode: HouseholdMode) => {
+    try {
+      await call("set_peticion_permission", { userId, mode });
+    } catch (e) {
+      setError(`El usuario se ha guardado, pero no su permiso de peticiones: ${errorMessage(e)}`);
+    }
+  };
+
   const createUser = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const r = await apiFetch("/users", "POST", form);
+      const { asks, ...user } = form;
+      const r = await apiFetch("/users", "POST", user);
       if (!r.ok) {
         const d = await r.json();
         setError(d.error);
         return;
       }
-      setForm({ email: "", password: "", role: "user" });
+      if (asks !== "off") await saveAsks(((await r.json()) as WebUser).id, asks);
+      setForm({ email: "", password: "", role: "user", asks: "off" });
       setCreating(false);
       load();
     } catch {
@@ -130,12 +152,14 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
 
   const updateUser = async (id: number) => {
     try {
-      const r = await apiFetch(`/users/${id}`, "PUT", editForm);
+      const { asks, ...user } = editForm;
+      const r = await apiFetch(`/users/${id}`, "PUT", user);
       if (!r.ok) {
         const d = await r.json();
         setError(d.error);
         return;
       }
+      if (asks && asks !== modeOf(permissions.find((p) => p.user_id === id))) await saveAsks(id, asks);
       setEditId(null);
       load();
     } catch {
@@ -479,6 +503,13 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
               value={form.role}
               onChange={(value) => setForm((f) => ({ ...f, role: value }))}
             />
+            {canAsk && (
+              <AsksField
+                value={form.asks}
+                connected={own.length > 0}
+                onChange={(asks) => setForm((f) => ({ ...f, asks }))}
+              />
+            )}
             <div style={{ display: "flex", gap: 8 }}>
               <button type="submit" style={primaryBtn}>
                 Crear usuario
@@ -587,6 +618,10 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
                   isMe={(me as WebUser)?.id === u.id}
                   editing={editId === u.id}
                   editForm={editForm}
+                  permission={permissions.find((p) => p.user_id === u.id)}
+                  canAsk={canAsk}
+                  meEmail={(me as WebUser)?.email}
+                  connected={own.length > 0}
                   onStartEdit={() => {
                     setEditId(u.id);
                     setEditForm({});
@@ -738,6 +773,50 @@ function RoleSelect({
   );
 }
 
+/** Whether they ask with their own Telegram or in the admin's name. */
+function AsksField({
+  value,
+  connected,
+  grantedBy,
+  onChange,
+}: {
+  value: HouseholdMode;
+  connected: boolean;
+  /** The other admin in whose name they ask now. */
+  grantedBy?: string;
+  onChange: (mode: HouseholdMode) => void;
+}) {
+  const id = useId();
+  const hint =
+    value === "off"
+      ? "Para pedir tiene que conectar su Telegram."
+      : !connected
+        ? "Conecta antes tu cuenta en Ajustes → Cuentas FTP: sin ella no podrá pedir nada."
+        : `No necesita Telegram. ${value === "approval" ? "Cada petición te llega a Peticiones y sale cuando la apruebas." : "Lo que pida sale al momento."}`;
+  return (
+    <div style={{ display: "grid", gap: 6 }}>
+      <label htmlFor={id} style={{ fontSize: 12.5, fontWeight: 600, color: "var(--color-text)" }}>
+        Peticiones
+      </label>
+      <select id={id} style={selectStyle} value={value} onChange={(e) => onChange(e.target.value as HouseholdMode)}>
+        <option value="off">Con su propio Telegram</option>
+        <option value="approval">En mi nombre, con aprobación</option>
+        <option value="direct">En mi nombre, sin aprobación</option>
+      </select>
+      <span
+        style={{
+          fontSize: 12,
+          lineHeight: 1.5,
+          color: value !== "off" && !connected ? "var(--color-warning)" : "var(--color-text-muted)",
+        }}
+      >
+        {hint}
+        {grantedBy && ` Ahora pide en nombre de ${grantedBy}; si lo cambias, pedirá en el tuyo.`}
+      </span>
+    </div>
+  );
+}
+
 function RolePill({ role }: { role: string }) {
   const palette =
     role === "admin"
@@ -785,6 +864,10 @@ function UserCard({
   isMe,
   editing,
   editForm,
+  permission,
+  canAsk,
+  meEmail,
+  connected,
   onStartEdit,
   onCancelEdit,
   onEditChange,
@@ -795,6 +878,12 @@ function UserCard({
   isMe: boolean;
   editing: boolean;
   editForm: EditForm;
+  /** They ask in an admin's name. */
+  permission?: HouseholdPermission;
+  canAsk: boolean;
+  meEmail?: string;
+  /** Whoever edits has an account to lend. */
+  connected: boolean;
   onStartEdit: () => void;
   onCancelEdit: () => void;
   onEditChange: (patch: EditForm) => void;
@@ -849,6 +938,15 @@ function UserCard({
             onChange={(value) => onEditChange({ ...editForm, role: value })}
           />
         </div>
+        {canAsk && !isMe && (
+          <AsksField
+            value={editForm.asks ?? modeOf(permission)}
+            // Someone else's permission keeps working with their account.
+            connected={connected || (editForm.asks == null && permission?.connected === true)}
+            grantedBy={permission && permission.granted_by !== meEmail ? shortName(permission.granted_by) : undefined}
+            onChange={(asks) => onEditChange({ ...editForm, asks })}
+          />
+        )}
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" style={primaryBtn} onClick={onSave}>
             Guardar
@@ -932,7 +1030,8 @@ function UserCard({
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 8,
+            flexWrap: "wrap",
+            gap: "4px 8px",
             marginTop: 4,
           }}
         >
@@ -961,6 +1060,22 @@ function UserCard({
             />
             {user.is_active ? "Activo" : "Inactivo"}
           </span>
+          {permission && (
+            <span
+              title={permission.connected ? undefined : "Esa cuenta no está conectada: no puede pedir nada"}
+              style={{
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: permission.connected ? "var(--color-text-muted)" : "var(--color-warning)",
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {permission.approval ? "Pide con aprobación" : "Pide sin aprobación"}
+            </span>
+          )}
         </div>
       </div>
       <button

@@ -47,6 +47,17 @@ describe("notices", () => {
     expect(noticeTarget(notice("plex_ended"))).toEqual({ to: "plex_settings" });
   });
 
+  it("of who asks through an admin's account", () => {
+    const waiting = notice("household_waiting", { account_id: 1, season: 2, who: "marta@example.com" });
+    expect(noticeText(waiting, "es").what).toBe("marta quiere pedir un título");
+    expect(noticeTarget(waiting)).toEqual({ to: "approvals" });
+    expect(noticeTitle(waiting, "es")).toBe("The Bear · T2");
+    expect(noticeTarget(notice("household_approved", { account_id: 1, request_id: 4 }))).toEqual({ to: "request", key: "1:4" });
+    const no = notice("household_rejected", { account_id: 1, request_id: -3, text: "Ya la vimos" });
+    expect(noticeTarget(no)).toEqual({ to: "request", key: "1:-3" });
+    expect(noticeText(no, "es").detail).toBe("Ya la vimos");
+  });
+
   it("only count as just arrived when unread and newer", () => {
     const list = [notice("a", {}, { id: 9 }), notice("a", {}, { id: 8, read: true }), notice("a", {}, { id: 7 }), notice("a", {}, { id: 3 })];
     expect(arrivedSince(list, 3).map((n) => n.id)).toEqual([7, 9]);

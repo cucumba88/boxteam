@@ -1,5 +1,6 @@
 import Toggle from "../../components/Toggle";
 import type { AppLanguage } from "../../utils/mediaLanguage";
+import { useIsHouseholdAdmin } from "../peticiones/household";
 import { isStaffRole } from "../peticiones/types";
 import { usePeticionesLinks } from "../peticiones/usePeticionesAccount";
 import { usePlexStatus } from "../plex/usePlex";
@@ -11,6 +12,8 @@ interface Row {
   es: [string, string];
   en: [string, string];
   staffOnly?: boolean;
+  /** Admins of this install, not of the request server. */
+  adminOnly?: boolean;
   plexOnly?: boolean;
 }
 
@@ -25,6 +28,12 @@ const ROWS: Row[] = [
     es: ["Peticiones nuevas", "Cuando alguien del grupo pide un título. Solo para owner y admins."],
     en: ["New requests", "When someone in the group asks for a title. Owner and admins only."],
     staffOnly: true,
+  },
+  {
+    topic: "approvals",
+    es: ["Peticiones por aprobar", "Cuando un usuario tuyo quiere pedir un título y necesita tu aprobación."],
+    en: ["Requests to approve", "When one of your users wants to request a title and needs your approval."],
+    adminOnly: true,
   },
   {
     topic: "followed",
@@ -55,8 +64,9 @@ export default function NoticeSettings({ language }: { language: AppLanguage }) 
   const { off, error, setTopic } = useNoticeTopics();
   const { links } = usePeticionesLinks();
   const staff = links.some((l) => l.connected && isStaffRole(l.role));
+  const admin = useIsHouseholdAdmin();
   const plex = usePlexStatus();
-  const rows = ROWS.filter((r) => (!r.staffOnly || staff) && (!r.plexOnly || plex?.connected));
+  const rows = ROWS.filter((r) => (!r.staffOnly || staff) && (!r.adminOnly || admin) && (!r.plexOnly || plex?.connected));
 
   return (
     <div style={{ display: "grid", gap: 16 }}>

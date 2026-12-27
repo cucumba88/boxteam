@@ -10,7 +10,8 @@ import { formInputStandard, formSelectStandard } from "../../lib/formStyles";
 import { call } from "../../lib/transport";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import type { TmdbSeason } from "../watchlist/types";
-import { errorMessage, isOpen, type AskResult, type Peticion, type PeticionStatus, type PeticionWish } from "./types";
+import { usePeticionesLinks } from "./usePeticionesAccount";
+import { errorMessage, isOpen, isVoteFixed, type AskResult, type Peticion, type PeticionStatus, type PeticionWish } from "./types";
 import WishFields, { initialWish, rememberQuality, wishChanged } from "./WishFields";
 import type { TmdbSearchResult } from "./usePeticiones";
 import { canAutodl, saveAutodlDefault, savedAutodlDefault, setPeticionAutodl } from "./autodl";
@@ -42,9 +43,12 @@ const STATUS_WORD: Record<PeticionStatus, { es: string; en: string }> = {
 /** "Pedida · 3 votos · la has votado" for one existing request. */
 function describe(p: Peticion, es: boolean): string {
   const parts = [
-    es ? `Ya pedida (${STATUS_WORD[p.status].es})` : `Already requested (${STATUS_WORD[p.status].en})`,
+    p.waiting
+      ? es ? "La has pedido y falta que la aprueben" : "You asked for it and it needs approval"
+      : es ? `Ya pedida (${STATUS_WORD[p.status].es})` : `Already requested (${STATUS_WORD[p.status].en})`,
     es ? `${p.votes} ${p.votes === 1 ? "voto" : "votos"}` : `${p.votes} ${p.votes === 1 ? "vote" : "votes"}`,
   ];
+  if (p.waiting) return parts[0];
   if (p.voted_by_me) parts.push(es ? "la has votado" : "you voted");
   return parts.join(" · ");
 }
@@ -95,6 +99,9 @@ export default function PeticionAskModal({
       /* storage off */
     }
   };
+  const { links } = usePeticionesLinks();
+  /** Set when it goes out in an admin's name. */
+  const through = links.find((l) => l.account_id === ftp)?.through;
   const [query, setQuery] = useState(initialSearch?.query ?? "");
   const [results, setResults] = useState<TmdbSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -233,6 +240,7 @@ export default function PeticionAskModal({
   const alreadyVoted = !!match && isOpen(match.status) && match.voted_by_me;
   // On a title already voted the form shows that vote, and saving changes it.
   const votedMatch = alreadyVoted ? match : null;
+  const fixed = votedMatch != null && isVoteFixed(votedMatch, through);
   const votedId = votedMatch?.id ?? null;
   useEffect(() => {
     setWish(initialWish(votedMatch));
@@ -421,7 +429,9 @@ export default function PeticionAskModal({
                 <ThumbsUp size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2, color: "var(--color-primary)" }} />
                 <span>
                   {describe(match, es)}.{" "}
-                  {alreadyVoted
+                  {fixed
+                    ? es ? "Ya no se puede cambiar." : "It can't be changed any more."
+                    : alreadyVoted
                     ? es ? "Puedes cambiar la calidad o la nota." : "You can change the quality or the note."
                     : willVote
                       ? es ? "Al pulsar Votar sumas tu voto." : "Press Vote to add yours."
@@ -440,7 +450,18 @@ export default function PeticionAskModal({
               </p>
             )}
 
-            <WishFields language={language} value={wish} onChange={setWish} />
+            {!fixed && <WishFields language={language} value={wish} onChange={setWish} />}
+            {through && !alreadyVoted && (
+              <p style={{ ...muted, margin: 0 }}>
+                {through.approval
+                  ? es
+                    ? `Se pide en nombre de ${through.username}, cuando un administrador la apruebe.`
+                    : `It is requested in ${through.username}'s name, once an admin approves it.`
+                  : es
+                    ? `Se pide en nombre de ${through.username}.`
+                    : `It is requested in ${through.username}'s name.`}
+              </p>
+            )}
 
             {offerAutodl && (
               <div

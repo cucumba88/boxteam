@@ -6524,7 +6524,8 @@ pub fn apply_peticion_autodl(
     if media_type != "movie" && media_type != "tv" {
         return Err("Tipo de petición no válido".to_string());
     }
-    if tmdb_id <= 0 || id <= 0 {
+    // Below 0: an ask still waiting for a yes (household.rs).
+    if tmdb_id <= 0 || id == 0 {
         return Err("Petición no válida".to_string());
     }
     let title: String = title.trim().chars().take(300).collect();

@@ -256,6 +256,11 @@ export const WEB_ROUTES: Record<
     { status: a.status, reason: a.reason },
   ],
   set_peticion_note: (a) => ["POST", `/peticiones/${a.id}/note${onFtp(a)}`, { note: a.note }],
+  // Users who ask through an admin's account (no Telegram of their own)
+  list_peticion_permissions: ["GET", "/peticiones/permissions"],
+  set_peticion_permission: (a) => ["PUT", `/users/${a.userId}/peticiones`, { mode: a.mode }],
+  list_waiting_peticiones: ["GET", "/peticiones/waiting"],
+  answer_waiting_peticion: (a) => ["POST", `/peticiones/waiting/${a.id}`, { approve: a.approve, reason: a.reason }],
   // The bell
   get_notices: ["GET", "/notices"],
   mark_notices_read: (a) => ["POST", "/notices/read", { id: a.id ?? null }],

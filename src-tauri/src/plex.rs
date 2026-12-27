@@ -799,7 +799,7 @@ async fn act(db: &Db, a: &Account, t: &Title) -> Result<Done, PetError> {
     }
     match crate::peticiones::ask(db, who, &t.tmdb_type, tmdb_id, season, Some(a.quality.clone()), None).await {
         Ok(done) => {
-            let kind = if done.outcome == "created" { "plex_asked" } else { "plex_voted" };
+            let kind = if matches!(done.outcome.as_str(), "created" | "waiting") { "plex_asked" } else { "plex_voted" };
             download_when_there(db, a, t, tmdb_id, who.account_id, done.request.id, season).map_err(PetError::Upstream)?;
             let extra = json!({
                 "account_id": who.account_id, "request_id": done.request.id, "season": season, "download": a.auto_download,

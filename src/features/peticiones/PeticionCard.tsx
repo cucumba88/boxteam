@@ -5,6 +5,7 @@ import {
   CircleCheck,
   Clapperboard,
   Clock,
+  Hourglass,
   MessageSquare,
   StickyNote,
   ThumbsUp,
@@ -21,7 +22,7 @@ import { isOpen, qualityBadges, type Peticion, type PeticionStatus } from "./typ
 
 export const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
 
-export const STATUS_META: Record<PeticionStatus, { icon: LucideIcon; es: string; en: string }> = {
+const STATUS_META: Record<PeticionStatus, { icon: LucideIcon; es: string; en: string }> = {
   pending: { icon: Clock, es: "Pendiente", en: "Pending" },
   accepted: { icon: Check, es: "Aceptada", en: "Accepted" },
   uploaded: { icon: CircleCheck, es: "Subida", en: "Uploaded" },
@@ -46,12 +47,20 @@ export const pill: CSSProperties = {
   WebkitBackdropFilter: "blur(6px)",
 };
 
-export const STATUS_BG: Record<PeticionStatus, string> = {
+const STATUS_BG: Record<PeticionStatus, string> = {
   pending: "color-mix(in srgb, black 72%, transparent)",
   accepted: "color-mix(in srgb, var(--color-primary) 85%, black 10%)",
   uploaded: "color-mix(in srgb, var(--color-success) 80%, black 12%)",
   rejected: "color-mix(in srgb, var(--color-danger) 80%, black 12%)",
 };
+
+/** The state as it is shown: an ask without its yes is not «Pendiente» yet. */
+export function stateOf(r: Peticion): { icon: LucideIcon; es: string; en: string; background: string } {
+  if (r.waiting) {
+    return { icon: Hourglass, es: "Por aprobar", en: "To approve", background: "color-mix(in srgb, var(--color-warning) 70%, black 30%)" };
+  }
+  return { ...STATUS_META[r.status], background: STATUS_BG[r.status] };
+}
 
 export function seasonCode(r: Peticion, es: boolean): string | null {
   if (r.media_type !== "tv" || r.season == null) return null;
@@ -107,7 +116,7 @@ const line: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOver
 /** Poster, three lines and the two actions, always: every card is the same height. Notes,
  *  reasons and the staff's buttons are in the details, one click away. */
 export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBusy, onAutodl, onVote, onOpen }: PeticionCardProps) {
-  const meta = STATUS_META[r.status];
+  const meta = stateOf(r);
   const StatusIcon = meta.icon;
   const open = isOpen(r.status);
   const season = seasonCode(r, es);
@@ -117,7 +126,7 @@ export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBus
   });
   // Removing the only vote on a pending request deletes it on the server, so
   // that click asks first instead of making the card vanish.
-  const lastVote = r.status === "pending" && r.voted_by_me && r.votes <= 1;
+  const lastVote = r.status === "pending" && r.voted_by_me && (r.waiting || r.votes <= 1);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgBroken, setImgBroken] = useState(false);
@@ -138,7 +147,9 @@ export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBus
     : es
       ? "Descargar automáticamente cuando esté en el FTP"
       : "Download automatically once it's on the FTP";
-  const voteLabel = !open
+  const voteLabel = r.waiting
+    ? es ? "Retirar la petición" : "Withdraw the request"
+    : !open
     ? `${r.votes} ${es ? "votos" : "votes"}`
     : r.voted_by_me
       ? lastVote
@@ -233,7 +244,7 @@ export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBus
           }}
         />
         <div style={{ position: "absolute", top: 8, left: 8, right: 8, display: "flex", justifyContent: "space-between", gap: 6 }}>
-          <span style={{ ...pill, background: STATUS_BG[r.status] }}>
+          <span style={{ ...pill, background: meta.background }}>
             <StatusIcon size={12} strokeWidth={2.6} aria-hidden="true" />
             {es ? meta.es : meta.en}
           </span>
@@ -308,7 +319,7 @@ export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBus
           title={voteLabel}
         >
           <ThumbsUp size={15} strokeWidth={2.4} fill={r.voted_by_me ? "currentColor" : "none"} aria-hidden="true" />
-          {r.votes}
+          {r.waiting ? (es ? "Retirar" : "Withdraw") : r.votes}
         </button>
         {(canAutodl(r) || autodl) && (
           <button
@@ -330,7 +341,11 @@ export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBus
         open={confirmWithdraw}
         title={es ? "Retirar la petición" : "Withdraw the request"}
         description={
-          es
+          r.waiting
+            ? es
+              ? `«${r.title}» todavía está sin aprobar. Si la retiras, no se pedirá.`
+              : `"${r.title}" still needs approval. If you withdraw it, it won't be requested.`
+            : es
             ? `Tu voto es el único de «${r.title}». Si lo quitas, la petición se retira y desaparece de la lista.`
             : `Yours is the only vote on "${r.title}". Removing it withdraws the request.`
         }

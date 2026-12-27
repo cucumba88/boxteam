@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { call } from "../../lib/transport";
 import { FTP_CONFIG_SAVED_EVENT } from "../../components/FtpPermissionsPanel";
 import { forgetPostponed, postpone } from "./telegramPrompt";
-import { connectedLinks, errorMessage, type PeticionesStatus } from "./types";
+import { HOUSEHOLD_EVENT } from "./household";
+import { connectedLinks, errorMessage, ownLinks, type PeticionesStatus } from "./types";
 
 export const PETICIONES_ACCOUNT_EVENT = "boxteam:peticiones-account";
 
@@ -42,7 +43,7 @@ export function usePeticionesAccount(accountId: number): UsePeticionesAccountRet
   useEffect(() => {
     void refresh();
     const onChange = () => void refresh();
-    const events = [PETICIONES_ACCOUNT_EVENT, FTP_CONFIG_SAVED_EVENT];
+    const events = [PETICIONES_ACCOUNT_EVENT, FTP_CONFIG_SAVED_EVENT, HOUSEHOLD_EVENT];
     for (const name of events) window.addEventListener(name, onChange);
     return () => {
       for (const name of events) window.removeEventListener(name, onChange);
@@ -92,11 +93,19 @@ export interface UsePeticionesLinksReturn {
   links: PeticionesStatus[];
   /** FTP accounts to take requests from. Same array while they don't change. */
   connected: number[];
+  /** Of those, the ones with an account of their own (see `ownLinks`). */
+  own: number[];
   /** Until they are read for the first time, failures included. */
   loading: boolean;
   /** Why they could not be read; "" once they are. */
   failed: string;
   refresh: () => void;
+}
+
+/** Their FTP accounts, as the same array while they don't change. */
+function useIds(links: PeticionesStatus[]): number[] {
+  const key = links.map((l) => l.account_id).join(",");
+  return useMemo(() => (key ? key.split(",").map(Number) : []), [key]);
 }
 
 /** The caller's accounts on every FTP, for the screens that show them all. */
@@ -126,7 +135,7 @@ export function usePeticionesLinks(): UsePeticionesLinksReturn {
         });
     };
     refresh();
-    const events = [PETICIONES_ACCOUNT_EVENT, FTP_CONFIG_SAVED_EVENT];
+    const events = [PETICIONES_ACCOUNT_EVENT, FTP_CONFIG_SAVED_EVENT, HOUSEHOLD_EVENT];
     for (const name of events) window.addEventListener(name, refresh);
     return () => {
       alive = false;
@@ -134,17 +143,15 @@ export function usePeticionesLinks(): UsePeticionesLinksReturn {
     };
   }, [attempt]);
 
-  const key = connectedLinks(links)
-    .map((l) => l.account_id)
-    .join(",");
-  const connected = useMemo(() => (key ? key.split(",").map(Number) : []), [key]);
+  const connected = useIds(connectedLinks(links));
+  const own = useIds(ownLinks(links));
   // Tries again by itself: the menu depends on it.
   useEffect(() => {
     if (!loading || !failed) return;
     const timer = window.setTimeout(() => setAttempt((n) => n + 1), 10_000);
     return () => window.clearTimeout(timer);
   }, [loading, failed, attempt]);
-  return { links, connected, loading, failed: loading ? failed : "", refresh: again };
+  return { links, connected, own, loading, failed: loading ? failed : "", refresh: again };
 }
 
 /** Lets the tab report a session that ended on the server. */

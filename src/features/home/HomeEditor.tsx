@@ -29,8 +29,8 @@ const NOTES: Partial<Record<HomeBlock, "home.onlyDownloading" | "home.pickList">
  *  in the welcome. */
 export default function HomeEditor({ language }: { language: AppLanguage }) {
   const { home } = usePrefs();
-  const { connected } = usePeticionesLinks();
-  const { value: lists } = useAllLists(connected);
+  const { connected, own } = usePeticionesLinks();
+  const { value: lists } = useAllLists(own);
   const { list, live, announce } = useMoved(language);
   const save = (patch: Partial<HomePrefs>) => writePrefs({ home: { ...home, ...patch } });
   const shown = home.blocks.filter(({ id }) => connected.length > 0 || !GROUP_BLOCKS.includes(id));

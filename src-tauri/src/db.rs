@@ -293,7 +293,7 @@ const PETICIONES_TABLES_SQL: &str = "
 /// Tables holding web access, parents first. Kept from the running database
 /// when a backup is restored from the web interface. Static names: they are
 /// interpolated into SQL, so never build this from input.
-const WEB_ACCESS_TABLES: [&str; 15] = [
+const WEB_ACCESS_TABLES: [&str; 17] = [
     "web_users",
     "web_sessions",
     "web_otp_challenges",
@@ -301,6 +301,8 @@ const WEB_ACCESS_TABLES: [&str; 15] = [
     "telegram_subscriptions",
     "telegram_verify_tokens",
     "peticiones_accounts",
+    "peticion_permissions",
+    "household_asks",
     "notices",
     "notice_off",
     "notice_cursors",
@@ -1269,6 +1271,7 @@ impl Db {
 
         conn.execute_batch(PETICIONES_TABLES_SQL)?;
         conn.execute_batch(crate::notices::TABLES_SQL)?;
+        conn.execute_batch(crate::household::TABLES_SQL)?;
         conn.execute_batch(crate::plex::TABLES_SQL)?;
         crate::plex::migrate(conn);
         conn.execute_batch(crate::stats::TABLES_SQL)?;
@@ -2472,8 +2475,16 @@ impl Db {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM web_users WHERE id=?1", params![id])
             .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM notices WHERE kind = 'household_waiting'
+               AND source IN (SELECT 'household#' || id FROM household_asks WHERE user_id = ?1)",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM peticion_permissions WHERE granted_by = ?1", params![id])
+            .map_err(|e| e.to_string())?;
         // No FK (user 0 is the desktop): drop what is theirs by hand.
-        for table in ["peticiones_accounts", "notices", "notice_off", "notice_cursors", "plex_accounts", "plex_titles", "download_log", "stats_share", "personal_settings"] {
+        for table in ["peticion_permissions", "household_asks", "peticiones_accounts", "notices", "notice_off", "notice_cursors", "plex_accounts", "plex_titles", "download_log", "stats_share", "personal_settings"] {
             conn.execute(&format!("DELETE FROM {table} WHERE user_id=?1"), params![id])
                 .map_err(|e| e.to_string())?;
         }
@@ -3021,7 +3032,7 @@ impl Db {
         let removed = tx
             .execute("DELETE FROM media_items WHERE account_id = ?1", params![id])
             .map_err(|e| e.to_string())?;
-        for table in ["peticiones_accounts", "peticion_autodl"] {
+        for table in ["peticiones_accounts", "peticion_autodl", "household_asks"] {
             tx.execute(&format!("DELETE FROM {table} WHERE account_id = ?1"), params![id])
                 .map_err(|e| e.to_string())?;
         }
@@ -3167,6 +3178,8 @@ impl Db {
             "telegram_subscriptions",
             "telegram_verify_tokens",
             "peticiones_accounts",
+            "peticion_permissions",
+            "household_asks",
             "notices",
             "notice_off",
             "notice_cursors",

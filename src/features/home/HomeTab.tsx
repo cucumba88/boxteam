@@ -53,6 +53,8 @@ interface HomeTabProps {
   downloads: DownloadItem[];
   posterOf: (download: DownloadItem) => string | null;
   peticionesAccounts: number[];
+  /** The ones whose lists the caller can see. */
+  listAccounts: number[];
   onOpenTab: (tab: TabId) => void;
   onOpenItem: (item: MediaItem) => void;
   onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
@@ -65,7 +67,7 @@ interface HomeTabProps {
 /** «Inicio»: what happened since yesterday, and rows of posters. Each person
  *  chooses which, with «Personalizar». */
 export default function HomeTab(props: HomeTabProps) {
-  const { language, items, loading, defaultAccount, watchlist, downloads, peticionesAccounts, onOpenTab, onOpenTitle, preview } = props;
+  const { language, items, loading, defaultAccount, watchlist, downloads, peticionesAccounts, listAccounts, onOpenTab, onOpenTitle, preview } = props;
   const es = language === "es";
   const isMobile = useIsMobile();
   const { home } = usePrefs();
@@ -201,9 +203,9 @@ export default function HomeTab(props: HomeTabProps) {
     released: () => (
       <DiscoverRow title={t(language, "home.released")} hint={link(t(language, "nav.discover"), "discover")} query={{ kind: "recent", mediaType: "all" }} {...rowProps} />
     ),
-    lists: () => withGroup && <GroupLists title={t(language, "home.lists")} hint={link(t(language, "nav.lists"), "lists")} accounts={peticionesAccounts} es={es} onOpen={openList} />,
+    lists: () => listAccounts.length > 0 && <GroupLists title={t(language, "home.lists")} hint={link(t(language, "nav.lists"), "lists")} accounts={listAccounts} es={es} onOpen={openList} />,
     list: () =>
-      home.list && peticionesAccounts.includes(home.list.account) && (
+      home.list && listAccounts.includes(home.list.account) && (
         <OneList key={`${home.list.account}:${home.list.id}`} open={{ accountId: home.list.account, id: home.list.id }} rowProps={rowProps} label={t(language, "home.seeList")} onOpen={openList} />
       ),
   };

@@ -81,6 +81,12 @@ pub struct Peticion {
     /// Who voted, with their notes. The server only sends it to staff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voters: Option<Vec<PeticionVoter>>,
+    /// Someone's ask that still needs an admin's yes. Set here, see household.rs.
+    #[serde(default)]
+    pub waiting: bool,
+    /// Users of this install it was asked for, through the caller's account.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asked_for: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +106,17 @@ pub struct PeticionesStatus {
     pub connected: bool,
     pub username: Option<String>,
     pub role: Option<String>,
+    /// No account of their own: they ask with an admin's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub through: Option<Through>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Through {
+    /// The admin's name on the request server.
+    pub username: String,
+    /// Each ask waits for an admin's yes.
+    pub approval: bool,
 }
 
 /// How this user can sign in on a request server.
@@ -436,6 +453,14 @@ fn current_account(db: &Db, who: Who, url: &str) -> Result<Option<PeticionesAcco
         .filter(|a| a.server_url == url))
 }
 
+/// The admin's account to use when `who` has none of their own.
+fn borrowed(db: &Db, who: Who, url: &str) -> Result<Option<crate::household::Sponsor>, PetError> {
+    if current_account(db, who, url)?.is_some() {
+        return Ok(None);
+    }
+    crate::household::sponsor(db, who, url).map_err(PetError::Upstream)
+}
+
 pub async fn status(db: &Db, who: Who) -> Result<PeticionesStatus, PetError> {
     let url = match stored_url(db, who.account_id) {
         // A bad address saved long ago counts as none.
@@ -443,9 +468,22 @@ pub async fn status(db: &Db, who: Who) -> Result<PeticionesStatus, PetError> {
         other => other?,
     };
     let account = if url.is_empty() { None } else { current_account(db, who, &url)? };
+    if account.is_none() && !url.is_empty() {
+        if let Some(s) = crate::household::sponsor(db, who, &url).map_err(PetError::Upstream)? {
+            return Ok(PeticionesStatus {
+                account_id: who.account_id,
+                server_url: url,
+                connected: true,
+                username: None,
+                role: Some("user".to_string()),
+                through: Some(Through { username: s.username, approval: s.approval }),
+            });
+        }
+    }
     Ok(PeticionesStatus {
         account_id: who.account_id,
         server_url: url,
+        through: None,
         connected: account.is_some(),
         username: account.as_ref().map(|a| a.username.clone()),
         role: account.map(|a| a.role),
@@ -674,6 +712,17 @@ pub async fn list(db: &Db, who: Who, filter: &str, sort: &str) -> Result<Vec<Pet
     if !matches!(sort, "votes" | "oldest" | "newest") {
         return Err(PetError::Invalid("Orden no válido.".to_string()));
     }
+    let url = server_url(db, who)?;
+    if let Some(s) = borrowed(db, who, &url)? {
+        return crate::household::list(db, who, &url, &s, filter, sort).await;
+    }
+    let mut requests = fetch_list(db, who, filter, sort).await?;
+    crate::household::name_askers(db, who, &url, &mut requests).map_err(PetError::Upstream)?;
+    Ok(requests)
+}
+
+/// The list as the server gives it to that account.
+pub(crate) async fn fetch_list(db: &Db, who: Who, filter: &str, sort: &str) -> Result<Vec<Peticion>, PetError> {
     // Servers before ordering ignore `sort` and answer by votes.
     let list: RequestList = required(
         with_session(db, who, Method::GET, &format!("/api/requests?filter={filter}&sort={sort}"), None).await?,
@@ -703,6 +752,24 @@ pub async fn ask(
         return Err(PetError::Invalid("Calidad no válida.".to_string()));
     }
     let note = note.map(|n| n.trim().chars().take(300).collect::<String>());
+    let url = server_url(db, who)?;
+    if let Some(s) = borrowed(db, who, &url)? {
+        let wanted = crate::household::Wanted { media_type, tmdb_id, season, quality, note };
+        return crate::household::ask(db, who, &url, &s, wanted).await;
+    }
+    send_ask(db, who, media_type, tmdb_id, season, quality, note).await
+}
+
+/// Asks with that account; everything is already checked.
+pub(crate) async fn send_ask(
+    db: &Db,
+    who: Who,
+    media_type: &str,
+    tmdb_id: i64,
+    season: Option<i64>,
+    quality: Option<String>,
+    note: Option<String>,
+) -> Result<AskResult, PetError> {
     let body = serde_json::json!({
         "media_type": media_type, "tmdb_id": tmdb_id, "season": season, "quality": quality, "note": note
     });
@@ -763,9 +830,17 @@ fn check_ask(media_type: &str, tmdb_id: i64, season: Option<i64>) -> Result<(), 
 /// Takes the user's vote back. Returns "removed", or "request_deleted" when
 /// it was the last vote and the request went with it.
 pub async fn unvote(db: &Db, who: Who, request_id: i64) -> Result<String, PetError> {
+    let url = server_url(db, who)?;
+    if let Some(s) = borrowed(db, who, &url)? {
+        return crate::household::withdraw(db, who, &url, &s, request_id).await;
+    }
     if request_id <= 0 {
         return Err(PetError::Invalid("Petición no válida.".to_string()));
     }
+    send_unvote(db, who, request_id).await
+}
+
+pub(crate) async fn send_unvote(db: &Db, who: Who, request_id: i64) -> Result<String, PetError> {
     let done: Unvoted = required(
         with_session(db, who, Method::DELETE, &format!("/api/requests/{request_id}/vote"), None).await?,
     )?;
@@ -790,8 +865,14 @@ pub async fn set_status(
     }
     let reason = reason.map(|r| r.trim().chars().take(300).collect::<String>()).filter(|r| !r.is_empty());
     let body = serde_json::json!({ "status": status, "reason": reason });
-    required(with_session(db, who, Method::POST, &format!("/api/requests/{request_id}/status"), Some(body)).await?)
-        .map(|r| from(who, r))
+    let done: Peticion =
+        required(with_session(db, who, Method::POST, &format!("/api/requests/{request_id}/status"), Some(body)).await?)?;
+    let mut done = [from(who, done)];
+    let url = server_url(db, who)?;
+    crate::household::status_changed(db, who.user_id, &url, &done[0]);
+    crate::household::name_askers(db, who, &url, &mut done).map_err(PetError::Upstream)?;
+    let [done] = done;
+    Ok(done)
 }
 
 /// Staff only: sets the note everyone sees on a request; empty clears it.
@@ -801,8 +882,12 @@ pub async fn set_note(db: &Db, who: Who, request_id: i64, note: &str) -> Result<
     }
     let note: String = note.trim().chars().take(300).collect();
     let body = serde_json::json!({ "note": note });
-    required(with_session(db, who, Method::POST, &format!("/api/requests/{request_id}/note"), Some(body)).await?)
-        .map(|r| from(who, r))
+    let done: Peticion =
+        required(with_session(db, who, Method::POST, &format!("/api/requests/{request_id}/note"), Some(body)).await?)?;
+    let mut done = [from(who, done)];
+    crate::household::name_askers(db, who, &server_url(db, who)?, &mut done).map_err(PetError::Upstream)?;
+    let [done] = done;
+    Ok(done)
 }
 
 // ── Library sync ─────────────────────────────────────────────────────────────

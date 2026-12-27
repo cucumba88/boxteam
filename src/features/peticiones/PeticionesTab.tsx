@@ -30,6 +30,8 @@ import { openTelegramLink } from "./telegramPrompt";
 import { useTelegramLogin } from "./useTelegramLogin";
 import { usePeticionesLinks } from "./usePeticionesAccount";
 import { usePeticionAutodl } from "./autodl";
+import PeticionApprovals from "./PeticionApprovals";
+import { useIsHouseholdAdmin } from "./household";
 import PeticionAutodlDialog from "./PeticionAutodlDialog";
 import PeticionCard from "./PeticionCard";
 import PeticionDetailDialog from "./PeticionDetailDialog";
@@ -83,6 +85,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   /** Where to offer signing in while there is no account yet. */
   const offer = connected.length === 0 ? links[0]?.account_id ?? null : null;
   const telegram = useTelegramLogin(offer);
+  const approves = useIsHouseholdAdmin();
   const ftpAccounts = useFtpAccounts();
   /** Requests from more than one FTP: each one says which. */
   const several = connected.length > 1;
@@ -142,6 +145,8 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
         ? es ? "Petición creada" : "Request created"
         : result.outcome === "voted"
           ? es ? "Ya estaba pedida: has sumado tu voto" : "Already requested: your vote was added"
+          : result.outcome === "waiting"
+            ? es ? "Enviada para que la aprueben" : "Sent for approval"
           : result.outcome === "updated"
             ? es ? "Cambios guardados" : "Changes saved"
             : es ? "Ya la habías pedido" : "You had already asked for it";
@@ -167,6 +172,11 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
     const noServer = links.length === 0;
     return (
       <div style={{ height: "100%", overflowY: "auto" }}>
+        {approves && !noServer && (
+          <div style={{ padding: "24px var(--page-x) 0" }}>
+            <PeticionApprovals language={language} showFtp={links.length > 1} />
+          </div>
+        )}
         <TransferEmpty
           icon={Inbox}
           title={noServer ? (es ? "Peticiones sin configurar" : "Requests not set up") : telegram ? (es ? "Conecta tu Telegram" : "Connect your Telegram") : es ? "Entra para ver las peticiones" : "Sign in to see the requests"}
@@ -209,10 +219,15 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
     // On an error the dialog closes too: the message shows above the list.
     setVotingKey(null);
     if (!result) return;
+    if (result.outcome === "already_voted") {
+      // Another vote of the same account holds it: nothing was changed.
+      pushToast({ kind: "info", title: es ? "Ya está pedida y no se puede cambiar" : "Already requested: it can't be changed", subject: r.title });
+      return;
+    }
     rememberQuality(wish.quality);
     pushToast({
       kind: "success",
-      title: r.voted_by_me ? (es ? "Cambios guardados" : "Changes saved") : es ? "Voto sumado" : "Vote added",
+      title: result.outcome === "waiting" ? (es ? "Enviada para que la aprueben" : "Sent for approval") : r.voted_by_me ? (es ? "Cambios guardados" : "Changes saved") : es ? "Voto sumado" : "Vote added",
       subject: r.title,
     });
   };
@@ -325,6 +340,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
         }
       />
       <TransferBody wide>
+        {approves && <PeticionApprovals language={language} showFtp={several} />}
         {pet.error && pet.loaded && (
           <div
             role="alert"
@@ -420,6 +436,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
           language={language}
           request={detail}
           staff={isStaffRole(links.find((l) => l.account_id === detail.account_id)?.role)}
+          through={links.find((l) => l.account_id === detail.account_id)?.through}
           showFtp={several}
           busy={pet.busyKey === requestKey(detail)}
           error={pet.error}

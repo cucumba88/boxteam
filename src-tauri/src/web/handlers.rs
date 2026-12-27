@@ -1965,6 +1965,44 @@ pub async fn list_peticiones_accounts_handler(
     crate::peticiones::statuses(&state.db, user.id).await.map(Json).map_err(pet_error)
 }
 
+/// GET /peticiones/permissions — who may ask through an admin's account.
+pub async fn list_peticion_permissions_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::household::Permission>>> {
+    crate::household::permissions(&state.db).map(Json).map_err(ApiError::from)
+}
+
+/// PUT /users/{id}/peticiones — lets a user ask in the calling admin's name.
+pub async fn set_peticion_permission_handler(
+    AdminUser(admin): AdminUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<PeticionPermissionRequest>,
+) -> ApiResult<StatusCode> {
+    crate::household::set_permission(&state.db, admin.id, id, &body.mode).map_err(ApiError::bad_request)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /peticiones/waiting — what this install's users ask for and needs a yes.
+pub async fn list_waiting_peticiones_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::household::Waiting>>> {
+    crate::household::waiting(&state.db).map(Json).map_err(ApiError::from)
+}
+
+/// POST /peticiones/waiting/{id} — the yes or the no.
+pub async fn answer_waiting_peticion_handler(
+    AdminUser(_admin): AdminUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<WaitingAnswerRequest>,
+) -> ApiResult<StatusCode> {
+    crate::household::answer(&state.db, id, body.approve, body.reason).await.map_err(pet_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// GET /peticiones/account — the caller's link (never the token).
 pub async fn get_peticiones_account_handler(
     AuthUser(user): AuthUser,
