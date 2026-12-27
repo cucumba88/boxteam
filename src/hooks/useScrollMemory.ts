@@ -1,37 +1,77 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, type RefObject } from "react";
+import { pageId } from "../lib/backClose";
 
 /**
  * Coming back to a section leaves its list exactly where it was.
  *
  * Sections are unmounted while a title, Ajustes or another section is open, so
- * their position is kept here: one per section, in pixels, for as long as the
- * app is open. `view` says what the list was showing (filters, order…): with
- * another one the position means nothing and the list starts at the top.
+ * their position is kept here, in pixels, for as long as the app is open: one
+ * per step of the history, as browsers do with whole pages. `view` says what
+ * the list was showing (filters, order…): with another one the position means
+ * nothing and the list starts at the top.
  */
-const places = new Map<string, { view: string; top: number }>();
+const KEPT = "boxteam.scroll";
+
+/** Phones reload an app they had put aside: the places outlive that. */
+function keptPlaces(): [string, { view: string; top: number }][] {
+  try {
+    return JSON.parse(sessionStorage.getItem(KEPT) ?? "[]");
+  } catch {
+    return [];
+  }
+}
+
+const places = new Map<string, { view: string; top: number }>(keptPlaces());
+
+function keepPlaces() {
+  try {
+    sessionStorage.setItem(KEPT, JSON.stringify([...places].slice(-100)));
+  } catch {
+    // No storage: they last as long as the page.
+  }
+}
+window.addEventListener("pagehide", keepPlaces);
+document.addEventListener("visibilitychange", () => document.hidden && keepPlaces());
 
 /** How long a list that is still loading may take to grow back, in ms. */
 const PATIENCE = 4000;
-/** Frames the position has to hold before the list counts as settled. */
-const SETTLED = 5;
+/** How long the position has to hold before the list counts as settled, in
+ *  ms. iOS moves the box from another process and may correct it later. */
+const SETTLED = 500;
+
+type Axis = "scrollTop" | "scrollLeft";
+
+const keyOf = (section: string) => `${pageId()}|${section}`;
 
 export function savedScroll(section: string, view: string): number {
-  const place = places.get(section);
+  const place = places.get(keyOf(section));
   return place?.view === view ? place.top : 0;
 }
 
-/** Going to a section by its button starts at the top. */
+/** Times each place was forgotten: what was on screen before that has nothing
+ *  more to say about it. */
+const forgotten = new Map<string, number>();
+
+/** Starts at the top next time, rows inside it included. */
 export function forgetScroll(section: string) {
-  places.delete(section);
+  const key = keyOf(section);
+  forgotten.set(key, (forgotten.get(key) ?? 0) + 1);
+  for (const place of places.keys()) if (place === key || place.startsWith(`${key}/`)) places.delete(place);
 }
 
 /** Puts the list back and follows it. Returns the clean-up. */
-export function rememberScroll(node: HTMLElement, section: string, view: string): () => void {
+export function rememberScroll(node: HTMLElement, section: string, view: string, axis: Axis = "scrollTop"): () => void {
+  // A row stops at whole posters, so it may land a little to one side.
+  const near = axis === "scrollTop" ? 1 : 60;
   const target = savedScroll(section, view);
+  const key = keyOf(section);
+  const owner = key.split("/")[0];
+  const visit = forgotten.get(owner);
   let restoring = target > 0;
   let frame = 0;
   const save = () => {
-    if (!restoring) places.set(section, { view, top: Math.max(0, node.scrollTop) });
+    // Out of the page, a box says it is at 0.
+    if (!restoring && node.isConnected && forgotten.get(owner) === visit) places.set(key, { view, top: Math.max(0, node[axis]) });
   };
   const finish = () => {
     if (!restoring) return;
@@ -42,35 +82,36 @@ export function rememberScroll(node: HTMLElement, section: string, view: string)
 
   if (restoring) {
     const started = performance.now();
-    let held = 0;
-    const room = () => node.scrollHeight - node.clientHeight;
+    let heldSince = 0;
+    const room = () => (axis === "scrollTop" ? node.scrollHeight - node.clientHeight : node.scrollWidth - node.clientWidth);
     const step = () => {
-      const late = performance.now() - started > PATIENCE;
+      const now = performance.now();
+      const late = now - started > PATIENCE;
       // Not before it fits: a skeleton would show its end for a moment.
-      if (Math.abs(node.scrollTop - target) <= 1) held += 1;
+      if (Math.abs(node[axis] - target) <= near) heldSince ||= now;
       else {
-        held = 0;
-        if (late || room() >= target) node.scrollTop = target;
+        heldSince = 0;
+        if (late || room() >= target) node[axis] = target;
       }
-      if (late || held >= SETTLED) finish();
+      if (late || (heldSince && now - heldSince >= SETTLED)) finish();
       else frame = requestAnimationFrame(step);
     };
     step();
   } else {
     // The same box now shows something else.
-    if (node.scrollTop !== 0) node.scrollTop = 0;
+    if (node[axis] !== 0) node[axis] = 0;
     save();
   }
 
-  // The user's own scrolling wins over a list that is still loading.
+  // Whatever the user does wins over a list that is still loading.
   const gestures = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
-  for (const name of gestures) node.addEventListener(name, finish, { passive: true });
+  for (const name of gestures) window.addEventListener(name, finish, { passive: true, capture: true });
   node.addEventListener("scroll", save, { passive: true });
   return () => {
     cancelAnimationFrame(frame);
-    // Also when nobody scrolled since it was forgotten.
+    // iOS tells about the last pixels a little late.
     save();
-    for (const name of gestures) node.removeEventListener(name, finish);
+    for (const name of gestures) window.removeEventListener(name, finish, { capture: true });
     node.removeEventListener("scroll", save);
   };
 }
@@ -78,7 +119,23 @@ export function rememberScroll(node: HTMLElement, section: string, view: string)
 /** `ref` for the element that scrolls. */
 export function useScrollMemory(section: string, view = "") {
   return useCallback(
-    (node: HTMLElement | null) => (node ? rememberScroll(node, section, view) : undefined),
+    (node: HTMLElement | null) => {
+      if (!node) return undefined;
+      node.dataset.scrollSection = section;
+      return rememberScroll(node, section, view);
+    },
     [section, view],
   );
+}
+
+/** The same for a row that scrolls sideways inside a section. Not while it is
+ *  loading: there is nothing to go back to yet. */
+export function useRowMemory(row: RefObject<HTMLElement | null>, view: string, loading: boolean) {
+  useEffect(() => {
+    const node = row.current;
+    if (!node || loading) return;
+    const section = node.closest<HTMLElement>("[data-scroll-section]")?.dataset.scrollSection ?? "";
+    const name = node.closest("section")?.querySelector("h2")?.textContent ?? "";
+    return rememberScroll(node, `${section}/${name}`, view, "scrollLeft");
+  }, [row, view, loading]);
 }

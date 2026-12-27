@@ -327,6 +327,7 @@ await check("desktop: uploads go to the picked account; read-only ones aren't of
   desktop.setDefaultTimeout(5000);
   desktop.on("pageerror", (e) => pageErrors.push(e.message));
   await desktop.addInitScript((list) => {
+    localStorage.setItem("boxteam.welcome.v1", "1");
     const calls = (window.__tauriCalls = []);
     const name = "Faro Norte (2026) 1080p WEB-DL.mkv";
     const cfg = { ftp_host: "ftp.example.invalid", ftp_root: "/", tmdb_api_key: "x", default_language: "es", folder_types: "{}" };

@@ -1,3 +1,4 @@
+import { useRowMemory } from "../hooks/useScrollMemory";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { ChevronLeft, ChevronRight, RotateCw } from "lucide-react";
 import { useIsMobile } from "../hooks/useIsMobile";
@@ -47,12 +48,9 @@ export default function PosterRow({ title, hint, cover, loading = false, error, 
     setEdges((now) => (now.start === start && now.end === end ? now : { start, end }));
   };
 
-  // Something else starts from the left; fresher titles for the same row
-  // leave it where it is.
-  useEffect(() => {
-    // Braces: newer browsers return a promise, which React would call.
-    scroller.current?.scrollTo({ left: 0 });
-  }, [view]);
+  // Something else starts from the left; fresher titles for the same row, or
+  // coming back to it, leave it where it was.
+  useRowMemory(scroller, view, loading || !!error);
   useEffect(updateEdges, [children]);
 
   const page = (dir: 1 | -1) => {

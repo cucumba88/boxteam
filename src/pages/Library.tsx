@@ -1,7 +1,7 @@
 import PullToRefresh from "../components/PullToRefresh";
 import SectionFade from "../components/SectionFade";
 import SectionErrorBoundary from "../components/SectionErrorBoundary";
-import { pushPath, replaceQuery, useBackClose } from "../lib/backClose";
+import { goBack, pageId, pushPath, replaceQuery, useBackClose } from "../lib/backClose";
 import LoadFailed from "../components/LoadFailed";
 import AccountFilter from "../features/accounts/AccountFilter";
 import { accountOf, accountsByTitle, compareVersions, fileKey, titleGroupKey } from "../features/accounts/accountItems";
@@ -122,6 +122,7 @@ import { onStored, personalChanged } from "../lib/personalChanged";
 import { withoutExcluded } from "../utils/exclusions";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
 import { useHouseholdEvents } from "../features/peticiones/household";
+import { lastList } from "../features/lists/lastOpenList";
 import { usePeticionesLinks } from "../features/peticiones/usePeticionesAccount";
 import { usePeticionesOpenCount } from "../features/peticiones/usePeticionesOpenCount";
 import { useUploads } from "../features/uploads/useUploads";
@@ -712,8 +713,6 @@ export default function Library({
   const settlePlex = useCallback(() => setPlexSettled(true), []);
   const [moreOpen, setMoreOpen] = useState(false);
   // «Biblioteca» goes back to the kind you were looking at.
-  const lastLibraryTab = useRef<TabId>("all");
-  if (isLibraryTab(activeTab)) lastLibraryTab.current = activeTab;
   // The ES/EN switch is remembered in this browser; without a stored choice
   // the server's default language (loaded below) applies.
   const [language, setLanguageState] = useState<AppLanguage>(
@@ -841,10 +840,16 @@ export default function Library({
     leftViewsRef.current.set(activeTab, { movie: movieView, tv: tvView });
   }, [activeTab, movieView, tvView]);
 
+  // Each visit to a section is drawn anew, even right after another to the same.
+  const [visit, setVisit] = useState(0);
+  /** The step of the history whose list is, or was last, on screen. */
+  const listPage = useRef(pageId());
+
   // Sync activeTab with browser back/forward in web mode.
   useEffect(() => {
     if (isTauri()) return;
     const handlePop = () => {
+      openedFrom.current = null;
       // /ajustes deep-link → show settings overlay. Any other path closes it.
       const onSettingsUrl = window.location.pathname === "/ajustes";
       setShowSettings(onSettingsUrl);
@@ -854,6 +859,11 @@ export default function Library({
       if (window.location.pathname === "/usuarios") return;
       const tab = tabFromPathname(prefs);
       setActiveTab(tab);
+      const onList = window.location.pathname.split("/").filter(Boolean).length < 2;
+      if (onList && pageId() !== listPage.current) {
+        listPage.current = pageId();
+        setVisit((n) => n + 1);
+      }
       // Resolve any detail segment in the URL to the matching item — leaves
       // selected/tvShow null when the URL is a list view.
       const detailId = detailIdFromPath();
@@ -1014,16 +1024,22 @@ export default function Library({
     if (entry) await watchlist.remove(entry.id);
   };
 
+  /** The section a title was opened from, when it isn't the title's own. */
+  const openedFrom = useRef<TabId | null>(null);
+
   const switchTab = (tab: TabId, push = true) => {
     // Close any takeovers first — Settings / user-management paint on top
     // of the library content, so without this the new tab would render
     // underneath and the click would look like a no-op.
     if (showSettings) setShowSettings(false);
     if (showUsers && onLeaveUsers) onLeaveUsers();
-    forgetScroll(tab);
+    openedFrom.current = null;
+    // On the web it is a new step, with nothing remembered yet.
+    if (push && isTauri()) forgetScroll(tab);
     setActiveTab(tab);
     if (push && !isTauri()) {
       pushPath(TAB_SLUGS[tab]);
+      listPage.current = pageId();
     }
     setSelected(null);
     setSelectedGroupedView(false);
@@ -1090,6 +1106,29 @@ export default function Library({
     }
   };
 
+  /** Out of a title's page, to wherever it was opened from. */
+  const closeTitle = () => {
+    // The same step as the phone's gesture: handlePop does the rest.
+    if (detailIdFromPath() != null && goBack()) return;
+    setSelected(null);
+    setSelectedGroupedView(false);
+    setTvShow(null);
+    const from = openedFrom.current;
+    openedFrom.current = null;
+    if (!from || from === activeTab) {
+      popDetailFromUrl();
+      return;
+    }
+    const left = leftViewsRef.current.get(from);
+    setActiveTab(from);
+    setFilters(defaultFilters(from, prefs));
+    setMovieView(left?.movie ?? prefs.defaultMovieView);
+    setTvView(left?.tv ?? prefs.defaultTvView);
+  };
+  // A file with no known title has no address of its own to go back from.
+  const openTitle = tvShow ?? selected;
+  useBackClose(closeTitle, !!openTitle && !openTitle.tmdb_id);
+
   /** Descubrir → the title's page in the library (with the tab's URL). */
   const handleOpenFromDiscover = (tmdbId: number, mediaType: "movie" | "tv") => {
     const found = items.find(
@@ -1101,8 +1140,11 @@ export default function Library({
         : mediaType === "movie" ? "movie" : "tv";
     // The title's page is the step to undo: "back" returns here, and not to a
     // list that was never on screen.
+    const from = activeTab;
     switchTab(targetTab, !found);
-    if (found) handleCardSelect(found);
+    if (!found) return;
+    openedFrom.current = from;
+    handleCardSelect(found);
   };
 
   /** Request the Peticiones tab has to open (from the bell). */
@@ -2028,12 +2070,15 @@ export default function Library({
           navigation: "Navigation",
           actions: "Actions",
         };
-  // A menu entry stands for one or more tabs: it opens the current one if it
-  // is among them, the last kind looked at in the library, or its first.
-  const openEntry = (entry: NavEntry) => {
-    const inside = [activeTab, lastLibraryTab.current].find((id) => entry.tabs.includes(id));
-    switchTab(inside ?? entry.tabs[0]);
+  // The menu always leads to a section's main page: it starts afresh, also
+  // when it is the one on screen with something of its own open.
+  const goToSection = (tab: TabId) => {
+    lastList.open = null;
+    setVisit((n) => n + 1);
+    switchTab(tab);
   };
+  // A menu entry stands for one or more tabs: it opens its first.
+  const openEntry = (entry: NavEntry) => goToSection(entry.tabs[0]);
   const entryView = (entry: NavEntry) => {
     const def = TABS.find((tab) => tab.id === entry.tabs[0])!;
     return {
@@ -2178,7 +2223,7 @@ export default function Library({
         icon: tab.icon,
         section: navLabel,
         searchKey: foldForSearch(`${label} go to ir a`),
-        onSelect: () => switchTab(tab.id),
+        onSelect: () => goToSection(tab.id),
       };
     });
 
@@ -2299,6 +2344,7 @@ export default function Library({
             return;
           }
           switchTab("all", false);
+          openedFrom.current = "home";
           handleCardSelect(item);
         }}
         onOpenTitle={handleOpenFromDiscover}
@@ -3083,7 +3129,10 @@ export default function Library({
               focusSection={settingsFocus}
               uploadQueueMode={uploadQueueMode}
               onUploadQueueModeChange={canSeeUploads ? (on) => void setUploadQueueMode(on) : undefined}
-              onClose={() => setShowSettings(false)}
+              // handlePop closes it, once the page below is the current one.
+              onClose={() => {
+                if (window.location.pathname !== "/ajustes" || !goBack()) setShowSettings(false);
+              }}
               onLibraryReset={() => {
                 resetItems();
                 setShowSettings(false);
@@ -3112,10 +3161,7 @@ export default function Library({
             show={tvShow}
             allEpisodes={getTvEpisodes(tvShow)}
             language={language}
-            onClose={() => {
-              setTvShow(null);
-              popDetailFromUrl();
-            }}
+            onClose={closeTitle}
             onDownload={guardedDownload}
             onDownloadSeason={handleDownloadSeason}
             downloadMap={downloadMap}
@@ -3148,10 +3194,7 @@ export default function Library({
               isFilmType(selected.media_type) ? getMovieVersions(selected) : []
             }
             groupedView={selectedGroupedView}
-            onClose={() => {
-              setSelected(null);
-              popDetailFromUrl();
-            }}
+            onClose={closeTitle}
             onOpenItem={(item) => {
               setSelectedGroupedView(false);
               setSelected(item);
@@ -3238,7 +3281,7 @@ export default function Library({
             transfers) pads its own end so the last row clears the bar. */}
         <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
           {/* Scrollable content grid */}
-          <SectionFade section={activeTab} style={{ flex: 1, overflow: "hidden", position: "relative" }}>
+          <SectionFade key={visit} section={activeTab} style={{ flex: 1, overflow: "hidden", position: "relative" }}>
             {activeTab === "uploads" ? (
               <UploadsTab
                 uploads={uploads}

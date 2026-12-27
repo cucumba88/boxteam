@@ -118,6 +118,7 @@ try {
   const openForm = async ({ requests, missing = [], film = false, linked = true }) => {
     const page = await newPage();
     await page.addInitScript(({ cfg, requests, missing, film, linked }) => {
+    localStorage.setItem("boxteam.welcome.v1", "1");
       const calls = (window.__tauriCalls = []);
       const name = film ? "La ultima marea (2026) WEB DL 1080p.mkv" : "La ultima marea (2026) S02E08 WEB DL 1080p.mkv";
       const answers = {

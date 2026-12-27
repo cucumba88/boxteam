@@ -11,7 +11,10 @@
 //      same pixel, also when the list takes a while to load again.
 //   2. A section opened by its button, and a new filter, start at the top.
 //   3. Scrolling while the list loads wins over the remembered position.
-//   4. Back from a title opened in Descubrir returns to Descubrir.
+//   4. Back from a title opened in Descubrir returns to Descubrir, by gesture
+//      or by the title's own button, with its rows where they were.
+//   5. Two visits to a section keep two places.
+//   6. The menu leads to a section's main page, whatever was open in it.
 
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -60,6 +63,9 @@ const announced = Array.from({ length: 14 }, (_, i) => ({
   vote_average: 7, overview: "", popularity: 9, providers: [], season: null, episode: null,
 }));
 const peticiones = { account_id: 1, server_url: "https://peticiones.example.invalid", connected: true, username: "ana", role: "user" };
+const group = { id: 7, name: "Para ver", until: null, closed: false, created_by: "ana", created_at: 1, shared: false, can_manage: true, titles: 0, votes: 0, posters: [], people: ["ana"] };
+// Some documentaries were never matched with a title.
+const untitled = media.map((m) => (m.media_type === "documentary" && m.id % 8 === 0 ? { ...m, tmdb_id: null, title: `Suelto ${m.id}`, tmdb_title: null } : m));
 const API = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
   "/api/notices": { unread: 0, notices: [], off: [] },
@@ -76,13 +82,14 @@ const API = {
   "/api/peticiones/account": peticiones,
   "/api/peticiones/accounts": [peticiones],
   "/api/peticiones/login": { telegram: false },
-  "/api/lists": { lists: [], telegram: false },
+  "/api/lists": { lists: [group], telegram: true },
+  "/api/lists/7": { ...group, items: [] },
   "/api/discover": announced,
 };
 
 const browser = await chromium.launch({ executablePath: process.env.BOXTEAM_E2E_BROWSER || undefined });
 const pageErrors = [];
-async function open(mobile, path = "") {
+async function open(mobile, path = "", over = {}) {
   const page = await browser.newPage({ locale: "es-ES", viewport: mobile ? { width: 393, height: 852 } : { width: 1440, height: 900 }, isMobile: mobile, hasTouch: mobile });
   page.setDefaultTimeout(8000);
   page.on("pageerror", (e) => pageErrors.push(e.message));
@@ -91,7 +98,7 @@ async function open(mobile, path = "") {
   await page.route(/image\.tmdb\.org/, (r) => r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
   await page.route(/\/api\//, async (r) => {
     if (page.wait.ms) await new Promise((k) => setTimeout(k, page.wait.ms));
-    await r.fulfill({ contentType: "application/json", body: JSON.stringify(API[new URL(r.request().url()).pathname] ?? []) }).catch(() => {});
+    await r.fulfill({ contentType: "application/json", body: JSON.stringify({ ...API, ...over }[new URL(r.request().url()).pathname] ?? []) }).catch(() => {});
   });
   await page.addInitScript(() => {
     (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1"));
@@ -260,6 +267,73 @@ check("a section by its button and a new view start at the top", async (mobile) 
   await expectTop(page, 0);
   return page;
 });
+check("two visits to a section are two places", async (mobile) => {
+  const page = await open(mobile);
+  await ready(page);
+  const first = await scrollTo(page, 5137);
+  await go(page, mobile, "Biblioteca");
+  await expectTop(page, 0);
+  const second = await scrollTo(page, 2137);
+  await openCard(page);
+  await page.goBack();
+  await expectTop(page, second);
+  await page.goBack();
+  await expectTop(page, first);
+  return page;
+});
+check("the menu leads to the section's main page", async (mobile) => {
+  const page = await open(mobile, "listas");
+  const inside = page.getByText("Todavía no hay títulos");
+  const openList = async () => {
+    await page.locator(".lists-cards button").first().click();
+    await inside.waitFor();
+  };
+  await openList();
+  await go(page, mobile, "Listas");
+  await page.locator(".lists-cards button").first().waitFor();
+  await openList();
+  await go(page, mobile, "Descargas");
+  await page.waitForTimeout(200);
+  await go(page, mobile, "Listas");
+  await page.locator(".lists-cards button").first().waitFor();
+  assert.equal(await inside.count(), 0);
+  // Seguimiento: from the page of one title.
+  await go(page, mobile, "Seguimiento");
+  await page.getByText("Seguido 1", { exact: true }).first().click();
+  await page.waitForURL(/watchlist\/\d+/);
+  await go(page, mobile, "Seguimiento");
+  await page.getByText("Seguido 3", { exact: true }).first().waitFor();
+  assert.match(page.url(), /watchlist$/);
+  // Biblioteca: from one of its kinds.
+  await page.goto(`http://localhost:${port}/series`);
+  await ready(page);
+  await go(page, mobile, "Descargas");
+  await page.waitForTimeout(200);
+  await go(page, mobile, "Biblioteca");
+  await page.waitForURL(/:\d+\/$/);
+  return page;
+});
+check("the phone reloading the app on a title keeps the place", async (mobile) => {
+  const page = await open(mobile);
+  await ready(page);
+  const at = await scrollTo(page, 4137);
+  await openCard(page);
+  await page.reload();
+  await page.getByRole("button", { name: "Atrás" }).waitFor();
+  await page.goBack();
+  await expectTop(page, at);
+  return page;
+});
+check("closing Ajustes undoes the step", async (mobile) => {
+  const page = await open(mobile);
+  await ready(page);
+  const at = await scrollTo(page, 3137);
+  await go(page, mobile, "Ajustes");
+  await page.waitForURL(/ajustes/);
+  await page.getByRole("button", { name: /^(Volver|Atrás|Cerrar)/ }).first().click();
+  await expectTop(page, at);
+  return page;
+});
 check("a title opened in Descubrir goes back to Descubrir", async (mobile) => {
   const page = await open(mobile, "descubrir");
   const at = await scrollTo(page, 437);
@@ -270,6 +344,41 @@ check("a title opened in Descubrir goes back to Descubrir", async (mobile) => {
   await page.waitForURL(/descubrir/);
   assert.ok(at > 0);
   await expectTop(page, 0);
+  return page;
+});
+check("the title's own button goes back to Descubrir too, rows and all", async (mobile) => {
+  const page = await open(mobile, "descubrir");
+  const at = await scrollTo(page, 337);
+  const rowAt = () => page.evaluate(() => document.querySelectorAll("section .discover-row-scroller")[0]?.scrollLeft ?? -1);
+  await page.evaluate(() => (document.querySelectorAll("section .discover-row-scroller")[0].scrollLeft = 400));
+  await page.waitForTimeout(400);
+  const row = await rowAt();
+  assert.ok(row > 300, `row at ${row}`);
+  const steps = await page.evaluate(() => history.length);
+  for (let i = 0; i < 2; i += 1) {
+    await page.evaluate(() => [...document.querySelectorAll("main button")].find((b) => /Ver en la biblioteca/.test(b.getAttribute("aria-label") ?? b.textContent)).click());
+    await page.waitForURL(/peliculas\/\d+/);
+    await page.getByRole("button", { name: "Atrás" }).click();
+    await page.waitForURL(/descubrir/);
+    await expectTop(page, at);
+    assert.ok(Math.abs((await rowAt()) - row) <= 60, `row at ${await rowAt()}, expected ${row}`);
+  }
+  assert.equal(await page.evaluate(() => history.length), steps + 1, "no extra steps to undo");
+  return page;
+});
+check("back from a file with no known title stays in the list", async (mobile) => {
+  const page = await open(mobile, "documentales", { "/api/media": untitled });
+  await ready(page);
+  const at = await scrollTo(page, 1237);
+  await page.evaluate(() => {
+    const card = [...document.querySelectorAll("[data-alpha]")].find((e) => /Suelto/.test(e.textContent) && e.getBoundingClientRect().top > 0);
+    card.firstElementChild.click();
+  });
+  await page.getByRole("button", { name: "Atrás" }).waitFor();
+  await page.waitForTimeout(200);
+  await page.goBack();
+  await expectTop(page, at);
+  assert.match(page.url(), /documentales/);
   return page;
 });
 

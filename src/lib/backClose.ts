@@ -32,7 +32,7 @@ function reconcile() {
   }
   if (extra < 0) page = { path: window.location.pathname, search: window.location.search };
   for (let n = depth() + 1; extra < 0 && n <= stack.length; n += 1) {
-    window.history.pushState({ overlay: n }, "");
+    window.history.pushState({ overlay: n, page: pageId() }, "");
   }
 }
 
@@ -40,10 +40,25 @@ function schedule() {
   timer ??= window.setTimeout(reconcile, 0);
 }
 
+/** The step of the history on screen: the same section visited twice is two.
+ *  The desktop app has no history, so there it is always the same. */
+export function pageId(): string {
+  return (window.history.state as { page?: string } | null)?.page ?? "";
+}
+
 /** Go to another page of the app. Takes the place of what was open on top. */
 export function pushPath(url: string) {
-  if (depth() > 0) window.history.replaceState({}, "", url);
-  else window.history.pushState({}, "", url);
+  const state = { inApp: true, page: `${Date.now()}-${Math.random()}` };
+  if (depth() > 0) window.history.replaceState(state, "", url);
+  else window.history.pushState(state, "", url);
+}
+
+/** A "back" button of ours does the same as the phone's gesture: undoes the
+ *  last step. False when this page was the first one, opened by its address. */
+export function goBack(): boolean {
+  if (isTauri() || depth() > 0 || !(window.history.state as { inApp?: boolean } | null)?.inApp) return false;
+  window.history.back();
+  return true;
 }
 
 /** Change the query of this page, with no new history entry. */

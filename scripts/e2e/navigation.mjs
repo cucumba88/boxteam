@@ -145,11 +145,11 @@ async function desktop() {
     assert.equal(await h1(), "Biblioteca");
     assert.match(await side("Biblioteca").getAttribute("class"), /active/);
   });
-  await check("desktop: Biblioteca goes back to the kind you were in", async () => {
+  await check("desktop: Biblioteca leads to the whole library", async () => {
     await side("Seguimiento").click();
     assert.match(await h1(), /^Seguimiento/);
     await side("Biblioteca").click();
-    assert.equal(new URL(page.url()).pathname, "/series");
+    assert.equal(new URL(page.url()).pathname, "/");
   });
   await check("desktop: downloads and uploads are tabs of Transferencias", async () => {
     await side("Transferencias").click();

@@ -1,4 +1,4 @@
-import { useScrollMemory } from "../../hooks/useScrollMemory";
+import { forgetScroll, useScrollMemory } from "../../hooks/useScrollMemory";
 import { useBackClose } from "../../lib/backClose";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useState } from "react";
@@ -58,6 +58,7 @@ export default function ListsTab({
 
   const setOpen = (next: OpenList | null) => {
     lastList.open = next;
+    if (next) forgetScroll(`list:${next.accountId}:${next.id}`);
     setOpenState(next);
   };
 
