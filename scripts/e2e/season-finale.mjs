@@ -113,6 +113,7 @@ try {
   await check("the upload form queues the hand-made mark, only for single episodes", async () => {
     const page = await newPage();
     await page.addInitScript((cfg) => {
+    localStorage.setItem("boxteam.welcome.v1", "1");
       const calls = (window.__tauriCalls = []);
       const name = "Infamia (2026) S01E06 WEB DL 1080p.mkv";
       const answers = {

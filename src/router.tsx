@@ -1,4 +1,4 @@
-import { pushPath } from "./lib/backClose";
+import { goBack, pushPath } from "./lib/backClose";
 import Button from "./components/ui/Button";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -237,7 +237,8 @@ function WebRouter() {
   // content-area takeover inside it (so the sidebar + status bar stay
   // visible around it). `showUsers` swaps the content area only.
   const closeUsers = () => {
-    // "Volver" button — user explicitly wants to go back to library root.
+    // Undo the step; opened by its address, there is only the library.
+    if (goBack()) return;
     pushPath("/");
     setPage("library");
   };

@@ -1,5 +1,5 @@
 import { useScrollMemory } from "../../hooks/useScrollMemory";
-import { pushPath } from "../../lib/backClose";
+import { goBack, pushPath } from "../../lib/backClose";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bookmark, Plus, Search, X } from "lucide-react";
@@ -108,6 +108,7 @@ export default function WatchlistTab({
   };
 
   const closeDetail = () => {
+    if (detailTmdbIdFromPath() != null && goBack()) return;
     setSelected(null);
     if (!isTauri() && window.location.pathname.startsWith("/watchlist/")) {
       pushPath("/watchlist");
@@ -197,7 +198,7 @@ export default function WatchlistTab({
         getCoverage={watchlist.getCoverage}
         getSeasons={watchlist.getSeasons}
         onNavigateToItem={(tmdbId, mediaType) => {
-          closeDetail();
+          // On top of this page: "back" returns to it.
           onNavigateToItem?.(tmdbId, mediaType);
         }}
       />
