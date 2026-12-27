@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Trash2,
   X,
+  type LucideIcon,
 } from "lucide-react";
 import type { DownloadItem } from "../hooks/useDownloads";
 import type { AppLanguage } from "../utils/mediaLanguage";
@@ -19,11 +20,14 @@ import { t } from "../utils/i18n";
 import { isTauri } from "../lib/transport";
 import { formatBytes } from "../lib/format";
 import { percentOf } from "../lib/progressFormat";
-import Button from "./ui/Button";
+import { useIsMobile } from "../hooks/useIsMobile";
+import Button, { type ButtonVariant } from "./ui/Button";
+import IconButton from "./ui/IconButton";
 import ConfirmDialog from "./ConfirmDialog";
 import {
   TransferBody,
   TransferCard,
+  TransferCompactCard,
   TransferEmpty,
   TransferEmptySection,
   TransferError,
@@ -54,9 +58,19 @@ const TO_TRANSFER_STATUS: Record<DownloadItem["status"], TransferStatus> = {
   cancelled: "cancelled",
 };
 
+interface RowAction {
+  icon: LucideIcon;
+  label: string;
+  hint?: string;
+  run: () => void;
+  variant?: ButtonVariant;
+}
+
 function DownloadRow({
   item,
   language,
+  compact,
+  poster,
   onCancel,
   onPause,
   onRetry,
@@ -65,6 +79,9 @@ function DownloadRow({
 }: {
   item: DownloadItem;
   language: AppLanguage;
+  /** Phone: a lower card with the poster and icon buttons. */
+  compact: boolean;
+  poster: string | null;
   onCancel: () => void;
   onPause: () => void;
   onRetry: () => void;
@@ -87,76 +104,89 @@ function DownloadRow({
       ? (item.completed_at_ms ?? Date.now()) - item.started_at_ms
       : 0;
 
+  const actions: RowAction[] = [
+    ...(isActive ? [{ icon: Pause, label: t(language, "downloads.pause"), run: onPause }] : []),
+    ...(isPaused ? [{ icon: Play, label: t(language, "downloads.resume"), run: onRetry, variant: "primary" as const }] : []),
+    ...(isActive || isPaused
+      ? [{ icon: X, label: t(language, "downloads.cancel"), run: onCancel, variant: "danger" as const }]
+      : []),
+    ...(canRetry
+      ? [
+          item.status === "error" && halfway
+            ? { icon: Play, label: t(language, "downloads.resume"), run: onRetry }
+            : { icon: RefreshCw, label: t(language, "downloads.retry"), run: onRetry },
+        ]
+      : []),
+    // Fetches the file again; the copy on disk is replaced only once the new
+    // one is complete and has the server's size.
+    ...(isDone
+      ? [
+          {
+            icon: RotateCcw,
+            label: t(language, "downloads.redownload"),
+            hint: t(language, "detail.redownloadHint"),
+            run: onRetry,
+          },
+        ]
+      : []),
+    ...(canOpenFolder ? [{ icon: Folder, label: t(language, "downloads.openFolder"), run: onOpenFolder }] : []),
+    ...(finished
+      ? [{ icon: Trash2, label: t(language, "downloads.delete"), run: onDelete, variant: "ghost" as const }]
+      : []),
+  ];
+  // Reconnecting: the connection was cut and it goes on by itself.
+  const statusLabel = t(language, (reconnecting ? "downloads.reconnecting" : `downloads.${item.status}`) as never);
+  const title = item.media_title ?? item.filename;
+  const progress = item.status === "downloading" && (
+    <TransferProgress
+      language={language}
+      done={item.bytes_done}
+      total={item.bytes_total}
+      speedBps={item.speed_bps}
+      direction="down"
+    />
+  );
+  const error = item.status === "error" && item.error && <TransferError message={item.error} />;
+
+  if (compact) {
+    const facts = [
+      isPaused && halfway && `${pct}%`,
+      item.bytes_total > 0 && formatBytes(item.bytes_total),
+      elapsed > 1000 && formatElapsed(elapsed),
+    ].filter(Boolean);
+    return (
+      <TransferCompactCard
+        status={TO_TRANSFER_STATUS[item.status]}
+        // The progress line already says it is downloading.
+        statusLabel={progress && !reconnecting ? undefined : statusLabel}
+        title={title}
+        poster={poster}
+        facts={progress ? undefined : facts.join(" · ")}
+        actions={actions.map(({ icon, label, hint, run, variant }) => (
+          <IconButton key={label} size="lg" icon={icon} label={hint ?? label} variant={variant ?? "ghost"} onClick={run} />
+        ))}
+        footer={error}
+      >
+        <AccountTag accountId={item.account_id} />
+        {progress}
+      </TransferCompactCard>
+    );
+  }
+
   return (
     <TransferCard
       status={TO_TRANSFER_STATUS[item.status]}
-      // Reconnecting: the connection was cut and it goes on by itself.
-      statusLabel={t(language, (reconnecting ? "downloads.reconnecting" : `downloads.${item.status}`) as never)}
-      title={item.media_title ?? item.filename}
+      statusLabel={statusLabel}
+      title={title}
       subtitle={item.media_title ? item.filename : undefined}
-      actions={
-        <>
-          {isActive && (
-            <Button size="sm" variant="secondary" icon={Pause} onClick={onPause}>
-              {t(language, "downloads.pause")}
-            </Button>
-          )}
-          {isPaused && (
-            <Button size="sm" variant="primary" icon={Play} onClick={onRetry}>
-              {t(language, "downloads.resume")}
-            </Button>
-          )}
-          {(isActive || isPaused) && (
-            <Button size="sm" variant="danger" icon={X} onClick={onCancel}>
-              {t(language, "downloads.cancel")}
-            </Button>
-          )}
-          {canRetry && (
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={item.status === "error" && halfway ? Play : RefreshCw}
-              onClick={onRetry}
-            >
-              {t(language, item.status === "error" && halfway ? "downloads.resume" : "downloads.retry")}
-            </Button>
-          )}
-          {isDone && (
-            // Fetches the file again; the copy on disk is replaced only once
-            // the new one is complete and has the server's size.
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={RotateCcw}
-              onClick={onRetry}
-              title={t(language, "detail.redownloadHint")}
-            >
-              {t(language, "downloads.redownload")}
-            </Button>
-          )}
-          {canOpenFolder && (
-            <Button size="sm" variant="secondary" icon={Folder} onClick={onOpenFolder}>
-              {t(language, "downloads.openFolder")}
-            </Button>
-          )}
-          {finished && (
-            <Button size="sm" variant="ghost" icon={Trash2} onClick={onDelete}>
-              {t(language, "downloads.delete")}
-            </Button>
-          )}
-        </>
-      }
+      actions={actions.map(({ icon, label, hint, run, variant }) => (
+        <Button key={label} size="sm" variant={variant ?? "secondary"} icon={icon} title={hint} onClick={run}>
+          {label}
+        </Button>
+      ))}
     >
       <AccountTag accountId={item.account_id} />
-      {item.status === "downloading" && (
-        <TransferProgress
-          language={language}
-          done={item.bytes_done}
-          total={item.bytes_total}
-          speedBps={item.speed_bps}
-          direction="down"
-        />
-      )}
+      {progress}
       {item.status === "queued" && (
         <TransferNote icon={Clock} text={t(language, "downloads.waiting")} />
       )}
@@ -195,9 +225,7 @@ function DownloadRow({
           ]}
         />
       )}
-      {item.status === "error" && item.error && (
-        <TransferError message={item.error} />
-      )}
+      {error}
     </TransferCard>
   );
 }
@@ -207,6 +235,7 @@ type Filter = "all" | "active" | "queued" | "paused" | "done" | "failed";
 export default function DownloadsTab({
   language,
   downloads,
+  posterOf,
   cancelDownload,
   pauseDownload,
   clearCompleted,
@@ -216,6 +245,8 @@ export default function DownloadsTab({
 }: {
   language: AppLanguage;
   downloads: DownloadItem[];
+  /** TMDB poster path of the title in the library, if it is still there. */
+  posterOf: (item: DownloadItem) => string | null;
   cancelDownload: (id: number) => Promise<unknown>;
   pauseDownload: (id: number) => Promise<unknown>;
   clearCompleted: () => Promise<unknown>;
@@ -224,6 +255,7 @@ export default function DownloadsTab({
   deleteDownload: (id: number) => Promise<unknown>;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const isMobile = useIsMobile();
   const es = language === "es";
   // Deleting a download also deletes its file, and clearing drops the
   // history: both ask first.
@@ -284,6 +316,8 @@ export default function DownloadsTab({
       key={item.id}
       item={item}
       language={language}
+      compact={isMobile}
+      poster={isMobile ? posterOf(item) : null}
       onCancel={() => {
         if (item.bytes_done > 0) setPendingCancel(item);
         else void cancelDownload(item.id);
@@ -341,14 +375,15 @@ export default function DownloadsTab({
       />
 
       <TransferBody>
-        <TransferStats
+        {/* On a phone the filter chips already carry the numbers. */}
+        {!isMobile && <TransferStats
           stats={[
             { icon: Loader2, label: es ? "Descargando" : "Downloading", value: downloading, tone: "primary" },
             { icon: Clock, label: es ? "En cola" : "Queued", value: queued, tone: "neutral" },
             { icon: Check, label: es ? "Completadas" : "Done", value: done, tone: "success" },
             { icon: X, label: es ? "Con error" : "Failed", value: errors, tone: "danger" },
           ]}
-        />
+        />}
 
         {downloads.length === 0 ? (
           <TransferEmpty

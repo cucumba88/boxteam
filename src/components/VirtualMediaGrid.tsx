@@ -23,9 +23,9 @@ export interface JumpRequest {
 }
 
 const MIN_CARD_WIDTH = 160;
-const GAP = 16;
-const PADDING_X = 24; // 1.5rem
-const PADDING_TOP = 24;
+// Phones get three posters per row whatever their width.
+const PHONE_WIDTH = 520;
+const PHONE_COLUMNS = 3;
 const PADDING_BOTTOM = 104; // ~6.5rem, room for the pagination-less floating UI
 const META_OVERHEAD = 46; // gap + title line + meta row
 const VISIBLE_RANGE_DEBOUNCE_MS = 150;
@@ -123,23 +123,29 @@ export default memo(function VirtualMediaGrid({
     return () => ro.disconnect();
   }, []);
 
+  const phone = containerWidth > 0 && containerWidth <= PHONE_WIDTH;
+  const gap = phone ? 10 : 16;
+  const paddingX = phone ? 14 : 24;
+  const paddingTop = phone ? 6 : 24;
+
   const columns = useMemo(() => {
-    const usable = Math.max(0, containerWidth - PADDING_X * 2);
+    if (phone) return PHONE_COLUMNS;
+    const usable = Math.max(0, containerWidth - paddingX * 2);
     if (usable <= 0) return 1;
-    return Math.max(1, Math.floor((usable + GAP) / (MIN_CARD_WIDTH + GAP)));
-  }, [containerWidth]);
+    return Math.max(1, Math.floor((usable + gap) / (MIN_CARD_WIDTH + gap)));
+  }, [containerWidth, phone, gap, paddingX]);
 
   const rowCount = Math.ceil(items.length / columns);
 
   const cardWidth = useMemo(() => {
-    const usable = Math.max(0, containerWidth - PADDING_X * 2);
+    const usable = Math.max(0, containerWidth - paddingX * 2);
     if (usable <= 0 || columns <= 0) return MIN_CARD_WIDTH;
-    return (usable - GAP * (columns - 1)) / columns;
-  }, [containerWidth, columns]);
+    return (usable - gap * (columns - 1)) / columns;
+  }, [containerWidth, columns, gap, paddingX]);
 
   const rowHeight = useMemo(
-    () => cardWidth * 1.5 + META_OVERHEAD + GAP,
-    [cardWidth],
+    () => cardWidth * 1.5 + META_OVERHEAD + gap,
+    [cardWidth, gap],
   );
 
   const rowVirtualizer = useVirtualizer({
@@ -325,9 +331,9 @@ export default memo(function VirtualMediaGrid({
         // Prevent iOS Safari from handing off the scroll gesture to a
         // parent scroll container when the user reaches top/bottom.
         overscrollBehavior: "contain",
-        paddingLeft: PADDING_X,
-        paddingRight: PADDING_X,
-        paddingTop: PADDING_TOP,
+        paddingLeft: paddingX,
+        paddingRight: paddingX,
+        paddingTop,
         paddingBottom: 0,
       }}
     >
@@ -352,8 +358,8 @@ export default memo(function VirtualMediaGrid({
                 height: vrow.size,
                 display: "grid",
                 gridTemplateColumns: `repeat(${columns}, 1fr)`,
-                gap: GAP,
-                paddingBottom: GAP,
+                gap,
+                paddingBottom: gap,
               }}
             >
               {rowItems.map((item) => (
@@ -417,6 +423,7 @@ export default memo(function VirtualMediaGrid({
                     showFileSize={showFileSize}
                     disableQuickAction={disableQuickAction}
                     selectionMode={selecting}
+                    compact={phone}
                     onDownload={handleMediaDownload}
                     onSelect={handleMediaSelect}
                   />

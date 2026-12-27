@@ -411,8 +411,8 @@ try {
   await offPage.waitForURL((u) => !u.pathname.startsWith("/subidas"), { timeout: 15_000 });
   await check("queue mode off: web admins have no Subidas, like before", async () => {
     await offPage.waitForTimeout(800);
-    assert.equal(await offPage.getByRole("button", { name: /^Subidas/ }).count(), 0);
-    assert.equal(await offPage.getByRole("link", { name: /^Subidas/ }).count(), 0);
+    assert.equal(await offPage.getByRole("button", { name: /^(Subidas|Transferencias)/ }).count(), 0);
+    assert.equal(await offPage.getByRole("link", { name: /^(Subidas|Transferencias)/ }).count(), 0);
   });
   await check("no page errors (web, queue mode off)", async () => assert.deepEqual(offErrors, [], offErrors.join(" | ")));
   await offPage.close();
@@ -473,7 +473,8 @@ if (!mobile) {
     });
     await desk.goto(`http://localhost:${port}/`);
     // The desktop app keeps its own section state: open Subidas from the sidebar.
-    await desk.getByRole("button", { name: /^Subidas/ }).first().click({ timeout: 15_000 });
+    await desk.getByRole("button", { name: /^Transferencias/ }).first().click({ timeout: 15_000 });
+    await desk.locator(".section-tab", { hasText: "Subidas" }).click();
     await desk.getByText("Película Tres", { exact: true }).first().waitFor({ timeout: 15_000 });
     await desk.waitForTimeout(600);
     if (shots) await desk.screenshot({ path: join(shots, "07-desktop-app.png"), fullPage: true });
@@ -521,7 +522,8 @@ if (!mobile) {
     });
     await check("desktop: in queue mode new uploads wait for «Iniciar cola»", async () => {
       await desk.getByRole("button", { name: "Cerrar" }).first().click().catch(() => desk.keyboard.press("Escape"));
-      await desk.getByRole("button", { name: /^Subidas/ }).first().click();
+      await desk.getByRole("button", { name: /^Transferencias/ }).first().click();
+      await desk.locator(".section-tab", { hasText: "Subidas" }).click();
       await desk.getByRole("button", { name: "Iniciar cola" }).waitFor();
       await desk.getByText(/La cola está en espera/).waitFor();
       if (shots) await desk.screenshot({ path: join(shots, "11-desktop-queue-held.png"), fullPage: true });
@@ -543,8 +545,8 @@ try {
   await userPage.goto(`http://localhost:${port}/subidas`);
   await userPage.waitForTimeout(2500);
   await check("non-admins: no Subidas tab, no queue requests, sent back to the library", async () => {
-    assert.equal(await userPage.getByRole("button", { name: /^Subidas/ }).count(), 0);
-    assert.equal(await userPage.getByRole("link", { name: /^Subidas/ }).count(), 0);
+    assert.equal(await userPage.getByRole("button", { name: /^(Subidas|Transferencias)/ }).count(), 0);
+    assert.equal(await userPage.getByRole("link", { name: /^(Subidas|Transferencias)/ }).count(), 0);
     assert.deepEqual(uploadRequests, []);
     assert.notEqual(new URL(userPage.url()).pathname, "/subidas");
   });

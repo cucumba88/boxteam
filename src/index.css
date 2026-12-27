@@ -22,7 +22,13 @@
   --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
 
   --z-log: 50;
+  /* Side margin of a page. */
+  --page-x: 1.5rem;
   --z-bottom-tabs: 100;
+  /* Phone tab bar. iPhones report 34 to 50px of safe area; capped, it still
+     clears the home indicator without an empty zone below the labels. */
+  --mobile-tabbar-inset: clamp(8px, env(safe-area-inset-bottom, 16px), 20px);
+  --mobile-tabbar-height: calc(51px + var(--mobile-tabbar-inset));
   --z-detail-backdrop: 110;
   --z-detail-panel: 111;
   --z-tv-backdrop: 120;
@@ -344,6 +350,10 @@ select {
 
 /* ── Mobile (≤767px) ──────────────────────────────────────────────────── */
 @media (max-width: 767px) {
+  :root {
+    --page-x: 14px;
+  }
+
   /* Lock the page-level scroll on mobile. The grid (and any other internal
      scroll container) handle their own overflow; everything above them in
      the flex chain must NOT scroll, otherwise iOS Safari shows two stacked
@@ -379,13 +389,6 @@ select {
   .shell-content {
     overflow: hidden;
     min-height: 0;
-  }
-
-  /* Bottom tab bar safe-area inset — clamped to keep the home-indicator
-     zone proportional. Matches the inline style in Library.tsx so the
-     fallback (without the inline style) still looks correct. */
-  .bottom-tabs {
-    padding-bottom: clamp(8px, env(safe-area-inset-bottom, 16px), 20px);
   }
 
   /* Detail / TV panels take full viewport width on mobile */

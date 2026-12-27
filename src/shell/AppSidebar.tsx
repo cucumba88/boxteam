@@ -25,31 +25,32 @@ function writeCollapsed(value: boolean): void {
   }
 }
 
-export type SidebarItem<TabId extends string> = {
-  id: TabId;
+export interface SidebarItem {
+  id: string;
   label: string;
   icon: LucideIcon;
   count?: number;
   /** Show the count even when it is 0 (library sections, so an empty
    *  section reads "0" instead of looking like it has no counter). */
   showZero?: boolean;
-};
+  active: boolean;
+  onSelect: () => void;
+}
 
-export type SidebarSection<TabId extends string> = {
-  label: string;
-  items: SidebarItem<TabId>[];
-};
+export interface SidebarSection {
+  id: string;
+  label?: string;
+  items: SidebarItem[];
+}
 
-interface Props<TabId extends string> {
-  sections: SidebarSection<TabId>[];
-  activeTab: TabId;
-  onTabChange: (tab: TabId) => void;
+interface Props {
+  sections: SidebarSection[];
   onOpenSettings: () => void;
   settingsLabel: string;
   /** When true, the Settings button gets the active accent (the user is on
    *  the Settings page). The library tabs should appear unselected. */
   settingsActive?: boolean;
-  /** Optional footer slot — language toggle, user avatar menu, etc. */
+  /** Optional footer slot — theme button, user avatar menu. */
   footerSlot?: ReactNode;
   /**
    * When the sidebar is collapsed, the wide footerSlot doesn't fit. Provide
@@ -61,17 +62,15 @@ interface Props<TabId extends string> {
   headerSlot?: ReactNode;
 }
 
-export default function AppSidebar<TabId extends string>({
+export default function AppSidebar({
   sections,
-  activeTab,
-  onTabChange,
   onOpenSettings,
   settingsLabel,
   settingsActive = false,
   footerSlot,
   collapsedFooterSlot,
   headerSlot,
-}: Props<TabId>) {
+}: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed());
 
   useEffect(() => {
@@ -105,19 +104,20 @@ export default function AppSidebar<TabId extends string>({
       </div>
 
       {sections.map((section) => (
-        <div key={section.label} className="shell-sidebar-section">
-          <div className="shell-sidebar-section-label">{section.label}</div>
+        <div key={section.id} className="shell-sidebar-section">
+          {section.label && <div className="shell-sidebar-section-label">{section.label}</div>}
           {section.items.map((item) => {
             const Icon = item.icon;
             // When Settings is open we suppress the library/transfer active
             // accent so the sidebar reflects "you're on Settings now".
-            const active = !settingsActive && item.id === activeTab;
+            const active = !settingsActive && item.active;
             return (
               <button
                 key={item.id}
                 type="button"
                 className={`shell-sidebar-item${active ? " active" : ""}`}
-                onClick={() => onTabChange(item.id)}
+                aria-current={active ? "page" : undefined}
+                onClick={item.onSelect}
                 title={collapsed ? item.label : undefined}
               >
                 <span className="shell-sidebar-item-icon">
@@ -166,7 +166,7 @@ export default function AppSidebar<TabId extends string>({
             )}
           </>
         ) : (
-          /* Expanded: one row → Settings | Language | Theme | (avatar). */
+          /* Expanded: one row → Settings | Theme (desktop) | avatar (web). */
           <div
             className="shell-sidebar-footer-row"
             style={{

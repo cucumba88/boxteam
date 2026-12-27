@@ -155,7 +155,8 @@ try {
       };
     }, { cfg: settings, requests, missing, film, linked });
     await page.goto(`http://localhost:${port}/`);
-    await page.getByRole("button", { name: /^Subidas/ }).first().click();
+    await page.getByRole("button", { name: /^Transferencias/ }).first().click();
+    await page.locator(".section-tab", { hasText: "Subidas" }).click();
     await page.getByRole("button", { name: "Subir archivos" }).first().click();
     await page.getByText("Archivos de vídeo").click();
     await page.getByRole("button", { name: "Siguiente" }).click();

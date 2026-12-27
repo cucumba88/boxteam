@@ -316,14 +316,15 @@ try {
   await closeOverlay();
   await step("menu", async () => {
     await go("/");
-    await page.locator('button[aria-label="Más secciones"]').click();
+    await page.locator(".mobile-tabbar button").last().click();
   });
   await step("library-list", async () => {
     await go("/series");
-    await page.locator('button[aria-pressed="false"][title="Episodios"]').first().click();
+    await page.locator('.view-switch button[aria-pressed="false"]').first().click();
   });
   await step("account", async () => {
     await go("/");
+    await page.locator(".mobile-tabbar button").last().click();
     await page.locator('button:text-is("A")').first().click();
   });
   await step("movie-detail", async () => go("/peliculas/900001"));

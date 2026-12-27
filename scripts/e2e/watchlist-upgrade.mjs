@@ -89,7 +89,7 @@ try {
   console.log("ok   without the option, the title only promises one version");
 
   await page.goto(`${base}/ajustes`);
-  await page.getByRole("button", { name: /^Biblioteca/ }).first().click();
+  await page.locator(".settings-overlay").getByRole("button", { name: /^Biblioteca/ }).first().click();
   await page.getByRole("button", { name: /^Perfiles de calidad/ }).last().click();
   await page.getByRole("button", { name: "Editar", exact: true }).first().click();
   const option = page.getByRole("switch", { name: "Mejorar lo ya descargado" });

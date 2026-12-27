@@ -191,7 +191,10 @@ try {
   });
 
   await check("ES/EN choice survives a reload", async () => {
-    await page.getByRole("button", { name: "EN", exact: true }).first().click();
+    await page.getByRole("button", { name: "Ajustes", exact: true }).click();
+    await page.getByRole("button", { name: /^Apariencia/ }).last().click();
+    await page.getByRole("button", { name: "English", exact: true }).click();
+    await page.getByRole("button", { name: /^Library/ }).first().click();
     await page.getByRole("button", { name: /^Movies/ }).first().waitFor({ timeout: 5000 });
     await page.reload();
     await page.getByRole("button", { name: /^Movies/ }).first().waitFor({ timeout: 10_000 });

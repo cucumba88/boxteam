@@ -19,6 +19,7 @@ import StatusBadge, { type BadgeTone } from "../../components/ui/StatusBadge";
 import { formatBytes } from "../../lib/format";
 import { formatEta, formatSpeed, percentOf } from "../../lib/progressFormat";
 import { t } from "../../utils/i18n";
+import "./transfers.css";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 
 export type TransferStatus =
@@ -82,7 +83,7 @@ export function TransferToolbar({
   return (
     <div
       style={{
-        padding: "10px 1.5rem",
+        padding: "10px var(--page-x)",
         display: "flex",
         alignItems: "center",
         gap: 8,
@@ -105,7 +106,7 @@ export function TransferBody({ children, wide = false }: { children: ReactNode; 
   return (
     <div
       style={{
-        padding: `${wide ? "24px" : "16px"} 1.5rem calc(80px + env(safe-area-inset-bottom, 0px))`,
+        padding: `${wide ? "24px" : "16px"} var(--page-x) calc(80px + env(safe-area-inset-bottom, 0px))`,
         maxWidth: wide ? undefined : 1100,
         margin: "0 auto",
         width: "100%",
@@ -139,7 +140,8 @@ export function TransferFilterChips<T extends string>({
   return (
     <div
       role="group"
-      style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}
+      className="transfer-chips"
+      style={{ display: "flex", gap: 8, alignItems: "center" }}
     >
       {chips.map((chip) => {
         const on = chip.id === active;
@@ -476,6 +478,58 @@ export function TransferCard({
           {actions}
         </div>
       )}
+    </article>
+  );
+}
+
+/** Phone card: poster, title, one line of facts and icon buttons. */
+export function TransferCompactCard({
+  status,
+  statusLabel,
+  title,
+  poster,
+  facts,
+  children,
+  actions,
+  footer,
+}: {
+  status: TransferStatus;
+  statusLabel?: string;
+  title: string;
+  /** TMDB path; without it the status icon takes its place. */
+  poster: string | null;
+  facts?: string;
+  children?: ReactNode;
+  actions: ReactNode;
+  /** Full width under the row (an error message). */
+  footer?: ReactNode;
+}) {
+  const color = TONE_COLOR[STATUS_TONE[status]];
+  const Icon = STATUS_ICON[status];
+  return (
+    <article className="transfer-compact">
+      <div className="transfer-compact-row">
+        {poster ? (
+          <img src={`https://image.tmdb.org/t/p/w92${poster}`} alt="" loading="lazy" decoding="async" />
+        ) : (
+          <span className="transfer-compact-icon" style={{ color }}>
+            <Icon size={18} strokeWidth={2.15} aria-hidden="true" />
+          </span>
+        )}
+        <div className="transfer-compact-main">
+          <b>{title}</b>
+          {children}
+          {(statusLabel || facts) && (
+            <small>
+              {statusLabel && <span style={{ color, fontWeight: 700 }}>{statusLabel}</span>}
+              {statusLabel && facts && " · "}
+              {facts}
+            </small>
+          )}
+        </div>
+        <div className="transfer-compact-actions">{actions}</div>
+      </div>
+      {footer}
     </article>
   );
 }
