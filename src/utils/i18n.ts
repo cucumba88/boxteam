@@ -14,6 +14,11 @@ const messages = {
   "nav.lists": { es: "Listas", en: "Lists" },
   "nav.stats": { es: "Estadísticas", en: "Statistics" },
   "nav.uploads": { es: "Subidas", en: "Uploads" },
+  "nav.library": { es: "Biblioteca", en: "Library" },
+  "nav.transfers": { es: "Transferencias", en: "Transfers" },
+  "nav.more": { es: "Más", en: "More" },
+  "nav.groupSection": { es: "Del grupo", en: "The group" },
+  "nav.mineSection": { es: "Lo tuyo", en: "Yours" },
 
   "accounts.title": { es: "Cuentas FTP", en: "FTP accounts" },
   "accounts.description": {
@@ -1082,13 +1087,14 @@ const messages = {
     es: "No falta ninguna puntuación",
     en: "No ratings are missing",
   },
+  "settings.uiLanguage": { es: "Idioma", en: "Language" },
   "settings.defaultLanguage": {
     es: "Idioma por defecto de la biblioteca",
     en: "Default Library Language",
   },
   "settings.defaultLanguageHelp": {
-    es: "Define el idioma inicial al abrir la app. El usuario puede cambiarlo temporalmente desde la barra superior.",
-    en: "This sets the startup language. Users can still switch temporarily from the top bar.",
+    es: "Define el idioma inicial al abrir la app. Cada uno puede cambiar el suyo en Ajustes → Apariencia.",
+    en: "This sets the startup language. Everyone can change their own in Settings → Appearance.",
   },
   "settings.downloadsTitle": { es: "Descargas", en: "Downloads" },
   "settings.downloadsDescription": {

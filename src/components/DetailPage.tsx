@@ -146,6 +146,11 @@ export default function DetailPage({
     [relatedItems, item.id],
   );
 
+  // The open version goes first. On a phone picking one doesn't leave the
+  // page, so the rows stay where they are under your finger.
+  const versionRows =
+    isMobile && relatedItems.some((v) => v.id === item.id) ? relatedItems : [item, ...relatedVersions];
+
   const genres = useMemo(() => {
     const raw = item.tmdb_genres;
     if (!raw) return [];
@@ -230,6 +235,67 @@ export default function DetailPage({
     // A complete copy is downloaded again only after confirming.
     void onDownload(item, itemIsDone ? { replace: true } : undefined);
   };
+
+  // The phone's fixed button says which version it takes.
+  const quality = [
+    item.resolution && formatResolution(item.resolution),
+    item.hdr && hdrLabel(item.hdr),
+    item.size_bytes ? formatBytes(item.size_bytes) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const downloadButton = (
+    <button
+      type="button"
+      onClick={handlePrimaryDownload}
+      disabled={downloadButtonDisabled}
+      title={
+        itemIsDone
+          ? t(language, "detail.redownloadHint")
+          : itemIsBroken
+            ? t(language, "detail.brokenCopyHint")
+            : undefined
+      }
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        padding: "11px 22px",
+        borderRadius: 999,
+        border: "none",
+        background: itemIsDone
+          ? "color-mix(in srgb, var(--color-success) 22%, var(--color-surface) 78%)"
+          : downloadError || itemIsBroken
+            ? "var(--color-warning)"
+            : "var(--color-primary)",
+        color: itemIsDone
+          ? "var(--color-success)"
+          : downloadError
+            ? "#fff"
+            : "#fff",
+        fontSize: 14,
+        fontWeight: 700,
+        cursor: downloadButtonDisabled ? "default" : "pointer",
+        opacity: downloadButtonDisabled ? 0.85 : 1,
+        boxShadow: itemIsDone
+          ? "none"
+          : "0 6px 18px color-mix(in srgb, var(--color-primary) 40%, transparent)",
+      }}
+    >
+      {itemIsDone ? (
+        <Check size={16} strokeWidth={2.4} aria-hidden="true" />
+      ) : itemIsBroken ? (
+        <AlertTriangle size={16} strokeWidth={2.4} aria-hidden="true" />
+      ) : downloadError ? (
+        <RefreshCw size={16} strokeWidth={2.4} aria-hidden="true" />
+      ) : (
+        <Download size={16} strokeWidth={2.4} aria-hidden="true" />
+      )}
+      <span>{downloadLabel}</span>
+      {isMobile && quality && <span style={{ fontWeight: 600, opacity: 0.9 }}>{quality}</span>}
+    </button>
+  );
 
   // ─── Library presence indicators ─────────────────────────────────────
   const badges = downloadedBadgeMap[item.id];
@@ -691,56 +757,7 @@ export default function DetailPage({
                 only one version the "pick below" hint has nothing to pick,
                 so we fall back to the direct download button. Matches the
                 TV show detail behavior. */}
-            {(!groupedView || relatedVersions.length === 0) && (
-              <button
-                type="button"
-                onClick={handlePrimaryDownload}
-                disabled={downloadButtonDisabled}
-                title={
-                  itemIsDone
-                    ? t(language, "detail.redownloadHint")
-                    : itemIsBroken
-                      ? t(language, "detail.brokenCopyHint")
-                      : undefined
-                }
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "11px 22px",
-                  borderRadius: 999,
-                  border: "none",
-                  background: itemIsDone
-                    ? "color-mix(in srgb, var(--color-success) 22%, var(--color-surface) 78%)"
-                    : downloadError || itemIsBroken
-                      ? "var(--color-warning)"
-                      : "var(--color-primary)",
-                  color: itemIsDone
-                    ? "var(--color-success)"
-                    : downloadError
-                      ? "#fff"
-                      : "#fff",
-                  fontSize: 14,
-                  fontWeight: 700,
-                  cursor: downloadButtonDisabled ? "default" : "pointer",
-                  opacity: downloadButtonDisabled ? 0.85 : 1,
-                  boxShadow: itemIsDone
-                    ? "none"
-                    : "0 6px 18px color-mix(in srgb, var(--color-primary) 40%, transparent)",
-                }}
-              >
-                {itemIsDone ? (
-                  <Check size={16} strokeWidth={2.4} aria-hidden="true" />
-                ) : itemIsBroken ? (
-                  <AlertTriangle size={16} strokeWidth={2.4} aria-hidden="true" />
-                ) : downloadError ? (
-                  <RefreshCw size={16} strokeWidth={2.4} aria-hidden="true" />
-                ) : (
-                  <Download size={16} strokeWidth={2.4} aria-hidden="true" />
-                )}
-                <span>{downloadLabel}</span>
-              </button>
-            )}
+            {!isMobile && (!groupedView || relatedVersions.length === 0) && downloadButton}
 
             {item.tmdb_id != null && (
               <TrailerButton
@@ -805,7 +822,7 @@ export default function DetailPage({
               </div>
             )}
 
-            {groupedView && relatedVersions.length > 0 && (
+            {!isMobile && groupedView && relatedVersions.length > 0 && (
               <span style={{ opacity: 0.75 }}>
                 {language === "es"
                   ? "Elige una versión más abajo para descargar."
@@ -820,10 +837,9 @@ export default function DetailPage({
           quality specs below the main content so nothing gets squeezed). */}
       <div
         style={{
-          // Bottom padding includes safe-area + space for the mobile bottom
-          // tab bar (~64px) so the last content block isn't hidden under it.
+          // On a phone the fixed download bar below keeps clear of the tabs.
           padding: isMobile
-            ? "12px 18px calc(80px + env(safe-area-inset-bottom, 0px))"
+            ? "12px 18px 16px"
             : "12px 40px 60px",
           maxWidth: 1200,
           margin: "0 auto",
@@ -881,21 +897,12 @@ export default function DetailPage({
                   gap: 8,
                 }}
               >
-                <VersionRow
-                  version={item}
-                  language={language}
-                  isCurrent
-                  downloadMap={downloadMap}
-                  downloadedBadgeMap={downloadedBadgeMap}
-                  isDownloadPending={isDownloadPending}
-                  onDownload={onDownload}
-                  onOpenItem={onOpenItem}
-                />
-                {relatedVersions.map((version) => (
+                {versionRows.map((version) => (
                   <VersionRow
                     key={version.id}
                     version={version}
                     language={language}
+                    isCurrent={version.id === item.id}
                     downloadMap={downloadMap}
                     downloadedBadgeMap={downloadedBadgeMap}
                     isDownloadPending={isDownloadPending}
@@ -1005,6 +1012,8 @@ export default function DetailPage({
           )}
         </div>
       </div>
+
+      {isMobile && <div className="detail-download-bar">{downloadButton}</div>}
 
       {showFix && (
         <FixMatchModal

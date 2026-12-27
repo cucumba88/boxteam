@@ -202,7 +202,7 @@ try {
 
   await check("Settings offers a folder of its own, empty by default", async () => {
     await page.goto(`http://localhost:${port}/ajustes`);
-    await page.getByRole("button", { name: /^Biblioteca/ }).first().click();
+    await page.locator(".settings-overlay").getByRole("button", { name: /^Biblioteca/ }).first().click();
     await page.getByRole("button", { name: /^Enrutamiento de carpetas/ }).last().click();
     const input = page.getByPlaceholder("Vacío: la misma carpeta que Películas");
     await input.scrollIntoViewIfNeeded();
@@ -285,7 +285,8 @@ try {
         };
       }, { cfg: settings, dest, tv, SERIES });
       await desk.goto(`http://localhost:${port}/`);
-      await desk.getByRole("button", { name: /^Subidas/ }).first().click();
+      await desk.getByRole("button", { name: /^Transferencias/ }).first().click();
+      await desk.locator(".section-tab", { hasText: "Subidas" }).click();
       await desk.getByRole("button", { name: "Subir archivos" }).first().click();
       await desk.getByText("Archivos de vídeo").click();
       await desk.getByRole("button", { name: "Siguiente" }).click();

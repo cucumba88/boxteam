@@ -357,7 +357,8 @@ await check("desktop: uploads go to the picked account; read-only ones aren't of
     };
   }, accounts);
   await desktop.goto(`http://127.0.0.1:${port}/`);
-  await desktop.getByRole("button", { name: /^Subidas/ }).first().click();
+  await desktop.getByRole("button", { name: /^Transferencias/ }).first().click();
+  await desktop.locator(".section-tab", { hasText: "Subidas" }).click();
   await desktop.getByRole("button", { name: "Subir archivos" }).first().click();
   await desktop.getByText("Archivos de vídeo").click();
   const picker = desktop.getByRole("group", { name: "Subir a" });

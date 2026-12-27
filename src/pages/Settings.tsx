@@ -971,6 +971,7 @@ function QualityProfilesSection({ language }: { language: AppLanguage }) {
 
 export default function Settings({
   language,
+  onLanguageChange,
   onClose,
   onLibraryReset,
   canUpload = false,
@@ -979,6 +980,8 @@ export default function Settings({
   onUploadQueueModeChange,
 }: {
   language: AppLanguage;
+  /** Language of this browser or app, applied and kept at once. */
+  onLanguageChange: (language: AppLanguage) => void;
   onClose: () => void;
   /** Upload queue mode. Both are left out where uploads can't be steered
    *  (web users who aren't admins), which hides the switch. */
@@ -1901,7 +1904,7 @@ export default function Settings({
           <div style={{ display: "grid", gap: 16 }}>
             <SectionCard
               group="general"
-              keywords="tema oscuro claro sistema theme dark light"
+              keywords="tema oscuro claro sistema idioma español inglés theme dark light language spanish english"
               icon={Palette}
               title={t(language, "settings.appearanceTitle")}
               description={t(language, "settings.appearanceDescription")}
@@ -1956,6 +1959,35 @@ export default function Settings({
                   : theme === "dark"
                     ? t(language, "settings.themeDarkDesc")
                     : t(language, "settings.themeLightDesc")}
+              </div>
+              <div style={{ ...fieldStyle, marginTop: 18 }}>
+                <span style={labelStyle}>{t(language, "settings.uiLanguage")}</span>
+                <div
+                  role="group"
+                  aria-label={t(language, "settings.uiLanguage")}
+                  style={{ display: "flex", gap: 10, flexWrap: "wrap" }}
+                >
+                  {([["es", "Español"], ["en", "English"]] as const).map(([value, label]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={language === value}
+                      onClick={() => onLanguageChange(value)}
+                      style={{
+                        padding: "9px 18px",
+                        borderRadius: "var(--radius-full)",
+                        border: `1px solid ${language === value ? "var(--color-primary)" : "color-mix(in srgb, var(--color-border) 80%, transparent)"}`,
+                        background: `color-mix(in srgb, ${language === value ? "var(--color-primary) 18%" : "var(--color-surface-2) 84%"}, transparent)`,
+                        color: language === value ? "var(--color-primary)" : "var(--color-text-muted)",
+                        cursor: "pointer",
+                        fontSize: 13,
+                        fontWeight: language === value ? 700 : 600,
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <Mark4kPostersRow language={language} />
             </SectionCard>

@@ -55,6 +55,8 @@ interface Props {
    * shifts the S/E badge right so the selection checkbox doesn't cover it.
    */
   selectionMode?: boolean;
+  /** Small posters (three per row on a phone): smaller badges. */
+  compact?: boolean;
 }
 
 const RELEASE_TYPE_COLORS: Record<string, string> = {
@@ -126,6 +128,7 @@ function OverlayBadge({
   tone = "neutral",
   releaseColor,
   iconOnly = false,
+  compact,
   style,
   title,
 }: {
@@ -133,6 +136,7 @@ function OverlayBadge({
   tone?: BadgeTone;
   releaseColor?: string;
   iconOnly?: boolean;
+  compact?: boolean;
   style?: React.CSSProperties;
   title?: string;
 }) {
@@ -140,7 +144,7 @@ function OverlayBadge({
     <span
       title={title}
       style={{
-        ...badgeSurface(tone, releaseColor, { iconOnly }),
+        ...badgeSurface(tone, releaseColor, { iconOnly, compact }),
         maxWidth: "100%",
         overflow: "hidden",
         textOverflow: "ellipsis",
@@ -160,6 +164,7 @@ function MediaCard({
   accountIds,
   hideEpisodeBadge = false,
   selectionMode = false,
+  compact = false,
   showFileSize = false,
   onDownload,
   onSelect,
@@ -316,12 +321,12 @@ function MediaCard({
             }}
           >
             {showEpisodeBadge && (
-              <OverlayBadge title={episodeCode} style={{ minWidth: 0 }}>
+              <OverlayBadge compact={compact} title={episodeCode} style={{ minWidth: 0 }}>
                 {episodeCode}
               </OverlayBadge>
             )}
             {uhd && (
-              <OverlayBadge
+              <OverlayBadge compact={compact}
                 tone="uhd"
                 title={uhd.aria}
                 style={{ flexShrink: 0, overflow: "visible" }}
@@ -362,7 +367,7 @@ function MediaCard({
             }}
           >
             {badges.downloaded && (
-              <OverlayBadge tone="success" iconOnly>
+              <OverlayBadge compact={compact} tone="success" iconOnly>
                 <Check
                   size={12}
                   strokeWidth={2.8}
@@ -372,7 +377,7 @@ function MediaCard({
               </OverlayBadge>
             )}
             {inPlex && (
-              <OverlayBadge
+              <OverlayBadge compact={compact}
                 tone="info"
                 title={language === "es" ? "En Plex" : "In Plex"}
                 iconOnly
@@ -382,12 +387,12 @@ function MediaCard({
               </OverlayBadge>
             )}
             {inEmby && (
-              <OverlayBadge tone="neutral" title={language === "es" ? "En Emby" : "In Emby"} iconOnly>
+              <OverlayBadge compact={compact} tone="neutral" title={language === "es" ? "En Emby" : "In Emby"} iconOnly>
                 <EmbyIcon size={13} />
               </OverlayBadge>
             )}
             {showLibraryFallback && (
-              <OverlayBadge tone="info" title={language === "es" ? "En la biblioteca" : "In Library"} iconOnly>
+              <OverlayBadge compact={compact} tone="info" title={language === "es" ? "En la biblioteca" : "In Library"} iconOnly>
                 <Check
                   size={11}
                   strokeWidth={2.8}
@@ -458,7 +463,7 @@ function MediaCard({
           >
             <div style={{ minWidth: 0, maxWidth: "100%", display: "flex" }}>
               {qualityText && (
-                <OverlayBadge
+                <OverlayBadge compact={compact}
                   tone={item.release_type ? "release" : "neutral"}
                   releaseColor={
                     item.release_type
@@ -473,7 +478,7 @@ function MediaCard({
             </div>
             {showPremiumHdr && item.hdr && (
               <div style={{ flexShrink: 0, display: "flex", marginLeft: "auto" }}>
-                <OverlayBadge tone="violet" title={hdrLabel(item.hdr)}>
+                <OverlayBadge compact={compact} tone="violet" title={hdrLabel(item.hdr)}>
                   {parseHdr(item.hdr).dv ? "DV" : "HDR10+"}
                 </OverlayBadge>
               </div>
@@ -571,11 +576,12 @@ function MediaCard({
           const parts: Array<{ text: string; node: React.ReactNode }> = [];
           if (year) parts.push({ text: String(year), node: String(year) });
           if (ratingChip) parts.push(ratingChip);
-          if (showFileSize && item.size_bytes != null && item.size_bytes > 0) {
+          // Three posters per row only have room for the year and the rating.
+          if (!compact && showFileSize && item.size_bytes != null && item.size_bytes > 0) {
             const text = formatBytes(item.size_bytes);
             parts.push({ text, node: text });
           }
-          if (langs.length > 0) {
+          if (!compact && langs.length > 0) {
             const text = langs.map((l) => l.toUpperCase()).join("/");
             parts.push({ text, node: text });
           }

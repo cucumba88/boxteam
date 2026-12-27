@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { LoaderCircle } from "lucide-react";
+import { useIsMobile } from "../hooks/useIsMobile";
 
 /**
  * Placeholder card grid shown while the initial `get_all_media` fetch is in
@@ -18,6 +19,7 @@ interface SkeletonGridProps {
 }
 
 function SkeletonGrid({ count = 12, caption, detail }: SkeletonGridProps) {
+  const isMobile = useIsMobile();
   return (
     <div
       aria-busy="true"
@@ -26,7 +28,7 @@ function SkeletonGrid({ count = 12, caption, detail }: SkeletonGridProps) {
         position: "absolute",
         inset: 0,
         overflow: "hidden",
-        padding: "24px 24px 0",
+        padding: isMobile ? "6px 14px 0" : "24px 24px 0",
       }}
     >
       {caption && (
@@ -64,8 +66,8 @@ function SkeletonGrid({ count = 12, caption, detail }: SkeletonGridProps) {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
-          gap: 16,
+          gridTemplateColumns: isMobile ? "repeat(3, 1fr)" : "repeat(auto-fill, minmax(160px, 1fr))",
+          gap: isMobile ? 10 : 16,
         }}
       >
         {Array.from({ length: count }, (_, i) => (

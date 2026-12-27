@@ -156,7 +156,8 @@ try {
     const toggle = page.getByRole("switch", { name: "Es el final de temporada" });
     const queue = () => page.getByRole("button", { name: "Añadir a la cola" }).click();
     await page.goto(`http://localhost:${port}/`);
-    await page.getByRole("button", { name: /^Subidas/ }).first().click();
+    await page.getByRole("button", { name: /^Transferencias/ }).first().click();
+    await page.locator(".section-tab", { hasText: "Subidas" }).click();
     await openForm();
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute("aria-checked"), "false");

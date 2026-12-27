@@ -1,0 +1,73 @@
+.transfer-chips {
+  flex-wrap: wrap;
+}
+.transfer-compact {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.transfer-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.transfer-compact img,
+.transfer-compact-icon {
+  flex: none;
+  width: 46px;
+  height: 69px;
+  border-radius: 6px;
+  background: var(--color-surface-2);
+  object-fit: cover;
+}
+.transfer-compact-icon {
+  display: grid;
+  place-items: center;
+}
+.transfer-compact-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+.transfer-compact-main b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--color-text);
+  font-size: 14px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.transfer-compact-main small {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+.transfer-compact-actions {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+
+@media (max-width: 767px) {
+  /* One row that scrolls to the edges of the screen. */
+  .transfer-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 calc(-1 * var(--page-x));
+    padding: 0 var(--page-x);
+  }
+  .transfer-chips::-webkit-scrollbar {
+    display: none;
+  }
+  .transfer-chips > button {
+    flex: none;
+  }
+}

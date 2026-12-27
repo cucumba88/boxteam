@@ -8,25 +8,20 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { FTP_CONFIG_SAVED_EVENT } from "../components/FtpPermissionsPanel";
 import { createPortal } from "react-dom";
 import {
-  Activity,
+  ArrowDownUp,
   CheckSquare,
   ChevronRight,
   Clapperboard,
   FileText,
-  Filter,
   Layers,
   LayoutGrid,
   List,
-  Languages,
-  Menu,
   Pencil,
   Plus,
   Trash2,
   RefreshCw,
-  Search,
   Settings as SettingsIcon,
   Tv2,
-  X,
 } from "lucide-react";
 import { call, isTauri } from "../lib/transport";
 import { getConfig, prefetchConfig } from "../lib/configCache";
@@ -35,6 +30,13 @@ import AppShell from "../shell/AppShell";
 import AppSidebar, {
   type SidebarSection,
 } from "../shell/AppSidebar";
+import MobileHeader from "../shell/MobileHeader";
+import { MobileTabBar, MoreSheet } from "../shell/MobileNav";
+import SectionTabs from "../shell/SectionTabs";
+import ViewSwitch, { type ViewMode } from "../shell/ViewSwitch";
+import { isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry } from "../shell/navGroups";
+import "../shell/navigation.css";
+import Button from "../components/ui/Button";
 import AppStatusBar from "../shell/AppStatusBar";
 import CommandPalette, {
   type CommandItem,
@@ -57,7 +59,7 @@ import {
   type DownloadOptions,
 } from "../features/downloads/localCopy";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { useDownloads } from "../hooks/useDownloads";
+import { useDownloads, type DownloadItem } from "../hooks/useDownloads";
 import FilterBar, { type Filters } from "../components/FilterBar";
 import FilterChipRow from "../components/FilterChipRow";
 import FilterSheet from "../components/FilterSheet";
@@ -119,9 +121,8 @@ import SkeletonGrid from "../components/SkeletonGrid";
 import AlphaJumpRail from "../components/AlphaJumpRail";
 import { buildAlphaIndex, titleSortKey } from "../utils/alphaJump";
 import ThemeToggle from "../components/ThemeToggle";
-import BoxTeamMark from "../components/BoxTeamMark";
 import MobileProgressStrip from "../components/MobileProgressStrip";
-import { AppLanguage, getLocalizedTitle } from "../utils/mediaLanguage";
+import { AppLanguage, getLocalizedPosterPath, getLocalizedTitle } from "../utils/mediaLanguage";
 import { t } from "../utils/i18n";
 import { formatBytes, formatQuality } from "../lib/format";
 import {
@@ -724,8 +725,10 @@ export default function Library({
   // user scrolling takes over quickly.
   const [pinnedLetter, setPinnedLetter] = useState<string | null>(null);
   const pinTimerRef = useRef<number | null>(null);
-  const [showMobileNavMenu, setShowMobileNavMenu] = useState(false);
-  const mobileNavMenuRef = useRef<HTMLDivElement>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  // «Biblioteca» goes back to the kind you were looking at.
+  const lastLibraryTab = useRef<TabId>("all");
+  if (isLibraryTab(activeTab)) lastLibraryTab.current = activeTab;
   // The ES/EN switch is remembered in this browser; without a stored choice
   // the server's default language (loaded below) applies.
   const [language, setLanguageState] = useState<AppLanguage>(
@@ -887,6 +890,7 @@ export default function Library({
       setMovieView(prefs.defaultMovieView);
       setTvView(prefs.defaultTvView);
       setFilterDrawerOpen(false);
+      setMoreOpen(false);
     };
     window.addEventListener("popstate", handlePop);
     return () => window.removeEventListener("popstate", handlePop);
@@ -1028,6 +1032,7 @@ export default function Library({
     setMovieView(prefs.defaultMovieView);
     setTvView(prefs.defaultTvView);
     setFilterDrawerOpen(false);
+    setMoreOpen(false);
     // Reset jump + active-letter state so the next grid mounts at the top
     // instead of re-running a stale scrollToIndex from the previous tab.
     setJumpRequest(undefined);
@@ -1281,12 +1286,6 @@ export default function Library({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, peticiones.loading, peticionesTabVisible]);
-  const mobileBottomTabs = visibleTabs.filter((tab) =>
-    (["all", "movie", "tv", "watchlist", "downloads"] as TabId[]).includes(
-      tab.id,
-    ),
-  );
-
   // Library-tab counts only depend on the items, so they live in their own
   // memo: the combined one below re-runs on every download progress tick,
   // and de-duplicating 20 000 titles four times per tick was the main cost
@@ -1499,17 +1498,7 @@ export default function Library({
     filters.codec !== "" ||
     filters.genre !== "" ||
     filters.platform !== "";
-  // Mobile: the grouped/files (or shows/episodes) switch is a compact
-  // two-icon control next to the search box instead of a full-width row
-  // under the title.
-  type MobileViewMode = {
-    id: string;
-    label: string;
-    icon: typeof List;
-    active: boolean;
-    select: () => void;
-  };
-  const mobileViewModes: MobileViewMode[] | null =
+  const viewModes: ViewMode[] | null =
     isTvType(activeTab)
       ? [
           {
@@ -1663,21 +1652,6 @@ export default function Library({
     gap: 6,
   };
 
-  const iconButton: React.CSSProperties = {
-    width: 40,
-    height: 40,
-    borderRadius: 999,
-    border:
-      "1px solid color-mix(in srgb, var(--color-border) 84%, transparent)",
-    background: "color-mix(in srgb, var(--color-surface) 94%, transparent)",
-    color: "var(--color-text-muted)",
-    cursor: "pointer",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    boxShadow: "inset 0 1px 0 color-mix(in srgb, white 4%, transparent)",
-  };
-
   const sectionTitle: Record<TabId, string> = {
     all: t(language, "nav.all"),
     movie: t(language, "nav.movies"),
@@ -1698,15 +1672,10 @@ export default function Library({
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [viewResetKey]);
 
+  // The account menu can open the user management from inside «Más».
   useEffect(() => {
-    const onPointerDown = (event: MouseEvent) => {
-      if (!mobileNavMenuRef.current?.contains(event.target as Node)) {
-        setShowMobileNavMenu(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, []);
+    if (showUsers) setMoreOpen(false);
+  }, [showUsers]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2033,38 +2002,45 @@ export default function Library({
           navigation: "Navigation",
           actions: "Actions",
         };
-  const sidebarSections: SidebarSection<TabId>[] = useMemo(() => {
-    const libraryIds: TabId[] = ["all", "movie", "classic", "tv", "classic_tv", "documentary", "discover", "lists", "watchlist", "peticiones", "stats"];
-    const transferIds: TabId[] = ["downloads", "uploads"];
-    const toItem = (tab: (typeof TABS)[number]) => ({
-      id: tab.id,
-      label: t(language, tab.labelKey as never),
-      icon: tab.icon,
-      count: tabCounts[tab.id] ?? 0,
-      // Library sections always show their count (an empty Documentales
-      // reads "0"); transfers only show it while something is active. Not
-      // before the first load lands, or every section would flash "0".
-      showZero:
-        libraryIds.includes(tab.id) &&
-        tab.id !== "discover" &&
-        tab.id !== "stats" &&
-        tab.id !== "lists" &&
-        (tab.id === "peticiones"
-          ? peticionesOpen !== null
-          : !(tab.id === "watchlist" ? watchlist.loading : initialLoading)),
-    });
-    return [
-      {
-        label: shellLabels.library,
-        items: visibleTabs.filter((tab) => libraryIds.includes(tab.id)).map(toItem),
-      },
-      {
-        label: shellLabels.transfers,
-        items: visibleTabs.filter((tab) => transferIds.includes(tab.id)).map(toItem),
-      },
-    ];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, tabCounts, visibleTabs, initialLoading, watchlist.loading, peticionesOpen]);
+  // A menu entry stands for one or more tabs: it opens the current one if it
+  // is among them, the last kind looked at in the library, or its first.
+  const openEntry = (entry: NavEntry) => {
+    const inside = [activeTab, lastLibraryTab.current].find((id) => entry.tabs.includes(id));
+    switchTab(inside ?? entry.tabs[0]);
+  };
+  const entryView = (entry: NavEntry) => {
+    const def = TABS.find((tab) => tab.id === entry.tabs[0])!;
+    const group = { library: "nav.library", transfers: "nav.transfers" } as const;
+    return {
+      id: entry.id,
+      label: entry.id === "library" || entry.id === "transfers" ? t(language, group[entry.id]) : t(language, def.labelKey as never),
+      icon: entry.id === "transfers" ? ArrowDownUp : def.icon,
+      active: !showSettings && !showUsers && entry.tabs.includes(activeTab),
+      count: entry.id === "library" ? tabCounts.all : entry.tabs.reduce((sum, id) => sum + (tabCounts[id] ?? 0), 0),
+      onSelect: () => openEntry(entry),
+    };
+  };
+  const visibleTabIds = visibleTabs.map((tab) => tab.id);
+  // A section shows its count even when it is 0, but not before the first
+  // load lands, or every one would flash "0". Transfers only while active.
+  const showZero: Partial<Record<NavEntry["id"], boolean>> = {
+    library: !initialLoading,
+    watchlist: !watchlist.loading,
+    peticiones: peticionesOpen !== null,
+  };
+  const groupLabels = { main: undefined, group: t(language, "nav.groupSection"), mine: t(language, "nav.mineSection") };
+  const sidebarSections: SidebarSection[] = sidebarGroups(visibleTabIds).map((group) => ({
+    id: group.id,
+    label: groupLabels[group.id],
+    items: group.entries.map((entry) => ({ ...entryView(entry), showZero: showZero[entry.id] })),
+  }));
+  const phoneNav = mobileNav(visibleTabIds);
+  // Totals are noise in the bar: only pending transfers get a badge there.
+  const barItems = phoneNav.bar.map((entry) => {
+    const view = entryView(entry);
+    return { ...view, count: entry.id === "downloads" ? view.count : undefined };
+  });
+  const moreItems = phoneNav.more.map(entryView);
 
   // ─── Command palette items ────────────────────────────────────────────
   // Library item search for the palette, in its own memo: folding 4 000
@@ -2221,66 +2197,359 @@ export default function Library({
     </>
   );
 
-  // Sidebar footer slot: language + theme + (web) avatar menu
-  const sidebarFooter = (
+  // Built only when Descargas is open: the library can have 20 000 files.
+  const downloadPosters = useMemo(() => {
+    const wanted = new Set(activeTab === "downloads" ? downloads.map(fileKey) : []);
+    if (wanted.size === 0) return new Map<string, string | null>();
+    return new Map(
+      items.filter((item) => wanted.has(fileKey(item))).map((item) => [fileKey(item), getLocalizedPosterPath(item, language)]),
+    );
+  }, [activeTab, downloads, items, language]);
+  const downloadPoster = (item: DownloadItem) => downloadPosters.get(fileKey(item)) ?? null;
+  const viewLabel = language === "es" ? "Vista" : "View";
+  const onLibraryPage = isLibraryTab(activeTab);
+  // The phone has Descargas and Subidas apart, one in the bar and one in «Más».
+  const onTransfersPage = !isMobile && isTransferTab(activeTab) && uploadsTabVisible;
+  const pageTitle = onLibraryPage
+    ? t(language, "nav.library")
+    : onTransfersPage
+      ? t(language, "nav.transfers")
+      : sectionTitle[activeTab];
+  const shownCount = activeTab === "watchlist" ? watchlist.items.length : filtered.length;
+  // In the library the tabs already count: only when a search or a filter
+  // leaves a different number on screen.
+  const pageCount =
+    activeTab === "watchlist" || (onLibraryPage && !initialLoading && shownCount !== tabCounts[activeTab])
+      ? shownCount === 1
+        ? t(language, "library.titlesCountOne")
+        : t(language, "library.titlesCount", { count: shownCount })
+      : null;
+  const pageTabs = (onLibraryPage || onTransfersPage) && (
+    <SectionTabs
+      label={pageTitle}
+      active={activeTab}
+      onChange={switchTab}
+      tabs={visibleTabs
+        .filter((tab) => (onLibraryPage ? isLibraryTab(tab.id) : isTransferTab(tab.id)))
+        .map((tab) => ({
+          id: tab.id,
+          label: sectionTitle[tab.id],
+          count: onLibraryPage ? (initialLoading ? undefined : tabCounts[tab.id]) : tabCounts[tab.id] || undefined,
+        }))}
+    />
+  );
+  const accountFilterRow = (
+    <AccountFilter
+      accounts={accounts}
+      selected={accountFilter}
+      onSelect={setAccountFilter}
+      label={t(language, "accounts.filter")}
+      allLabel={t(language, "accounts.all")}
+      mobile={isMobile}
+    />
+  );
+  // Select, refresh, add… On the phone it goes in the header.
+  const sectionActions = (
     <>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 4,
-          padding: "0.18rem",
-          borderRadius: "var(--radius-full)",
-          border:
-            "1px solid color-mix(in srgb, var(--color-border) 70%, transparent)",
-          background:
-            "color-mix(in srgb, var(--color-surface) 90%, transparent)",
-        }}
-      >
-        {(["es", "en"] as const).map((value) => {
-          const active = language === value;
-          return (
+      {activeTab === "watchlist" ? (
+        watchlistSelecting ? (
+          <>
+            {!isMobile && (
+              <span
+                style={{
+                  color: "var(--color-text-muted)",
+                  fontSize: 13,
+                }}
+              >
+                {t(language, "library.selectedCount", {
+                  count: watchlistCheckedIds.size,
+                })}
+              </span>
+            )}
             <button
-              key={value}
-              onClick={() => setLanguage(value)}
+              onClick={() =>
+                setWatchlistCheckedIds(new Set(watchlistVisibleIds))
+              }
+              disabled={watchlistVisibleIds.length === 0}
+              title={t(language, "library.selectAll")}
+              aria-label={t(language, "library.selectAll")}
               style={{
-                padding: "4px 8px",
-                borderRadius: "var(--radius-full)",
-                border: "none",
-                background: active
-                  ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-                  : "transparent",
-                color: active
-                  ? "var(--color-primary)"
-                  : "var(--color-text-muted)",
-                cursor: "pointer",
-                fontSize: 11,
-                fontWeight: 700,
+                ...ghostBtn,
+                opacity: watchlistVisibleIds.length === 0 ? 0.5 : 1,
+                cursor:
+                  watchlistVisibleIds.length === 0 ? "default" : "pointer",
               }}
             >
-              {value.toUpperCase()}
+              <CheckSquare
+                size={14}
+                strokeWidth={2.2}
+                aria-hidden="true"
+                style={{ display: "block", flexShrink: 0 }}
+              />
+              {!isMobile && t(language, "library.selectAll")}
             </button>
-          );
-        })}
-      </div>
+            <button
+              onClick={() => {
+                const count = watchlistCheckedIds.size;
+                if (count === 0) return;
+                const msg =
+                  language === "es"
+                    ? `¿Quitar ${count} título${count === 1 ? "" : "s"} del seguimiento?`
+                    : `Remove ${count} title${count === 1 ? "" : "s"} from the watchlist?`;
+                if (!confirm(msg)) return;
+                const ids = [...watchlistCheckedIds];
+                exitWatchlistSelect();
+                void (async () => {
+                  let failed = 0;
+                  for (const id of ids) {
+                    try {
+                      await watchlist.remove(id);
+                    } catch (e) {
+                      failed += 1;
+                      console.error("[watchlist] bulk remove failed:", e);
+                    }
+                  }
+                  if (failed > 0) {
+                    await watchlist.refresh();
+                    pushToast({ kind: "error", title: t(language, "watchlist.removeError") });
+                  }
+                })();
+              }}
+              disabled={watchlistCheckedIds.size === 0}
+              title={language === "es" ? "Quitar" : "Remove"}
+              aria-label={language === "es" ? "Quitar" : "Remove"}
+              style={{
+                ...primaryBtn,
+                background:
+                  watchlistCheckedIds.size === 0
+                    ? "color-mix(in srgb, var(--color-danger) 22%, transparent)"
+                    : "var(--color-danger)",
+                opacity: watchlistCheckedIds.size === 0 ? 0.6 : 1,
+                cursor:
+                  watchlistCheckedIds.size === 0 ? "default" : "pointer",
+              }}
+            >
+              <Trash2
+                size={14}
+                strokeWidth={2.2}
+                aria-hidden="true"
+                style={{ display: "block", flexShrink: 0 }}
+              />
+              {isMobile
+                ? `(${watchlistCheckedIds.size})`
+                : `${language === "es" ? "Quitar" : "Remove"} (${watchlistCheckedIds.size})`}
+            </button>
+            <button
+              onClick={exitWatchlistSelect}
+              title={t(language, "library.cancel")}
+              aria-label={t(language, "library.cancel")}
+              style={ghostBtn}
+            >
+              {isMobile ? (
+                <Plus
+                  size={14}
+                  strokeWidth={2.2}
+                  aria-hidden="true"
+                  style={{
+                    display: "block",
+                    flexShrink: 0,
+                    transform: "rotate(45deg)",
+                  }}
+                />
+              ) : (
+                t(language, "library.cancel")
+              )}
+            </button>
+          </>
+        ) : (
+          <>
+            {/* Add lives to the left of Select so the primary
+                action sits first in the action cluster, matching
+                the user's expectation for tap order. */}
+            <button
+              onClick={() => setWatchlistShowAdd(true)}
+              title={language === "es" ? "Agregar título" : "Add title"}
+              style={{
+                ...primaryBtn,
+              }}
+            >
+              <Plus
+                size={14}
+                strokeWidth={2.4}
+                aria-hidden="true"
+                style={{ display: "block", flexShrink: 0 }}
+              />
+              {!isMobile && (language === "es" ? "Agregar" : "Add")}
+            </button>
+            <button
+              onClick={() => setWatchlistSelecting(true)}
+              title={t(language, "library.selectMultiple")}
+              style={{
+                ...ghostBtn,
+                opacity: watchlist.items.length === 0 ? 0.5 : 1,
+                cursor:
+                  watchlist.items.length === 0 ? "default" : "pointer",
+              }}
+              disabled={watchlist.items.length === 0}
+            >
+              <CheckSquare
+                size={14}
+                strokeWidth={2.2}
+                aria-hidden="true"
+                style={{ display: "block", flexShrink: 0 }}
+              />
+              {!isMobile && t(language, "library.select")}
+            </button>
+          </>
+        )
+      ) : !onLibraryPage ? null : selecting ? (
+        <>
+          {!isMobile && (
+            <span
+              style={{
+                color: "var(--color-text-muted)",
+                fontSize: 13,
+              }}
+            >
+              {t(language, "library.selectedCount", {
+                count: checkedIds.size,
+              })}
+            </span>
+          )}
+          <button
+            onClick={() =>
+              setCheckedIds(new Set(filtered.map((item) => item.id)))
+            }
+            disabled={filtered.length === 0}
+            title={t(language, "library.selectAll")}
+            aria-label={t(language, "library.selectAll")}
+            style={{
+              ...ghostBtn,
+              opacity: filtered.length === 0 ? 0.5 : 1,
+              cursor: filtered.length === 0 ? "default" : "pointer",
+            }}
+          >
+            <CheckSquare
+              size={14}
+              strokeWidth={2.2}
+              aria-hidden="true"
+              style={{ display: "block", flexShrink: 0 }}
+            />
+            {!isMobile && t(language, "library.selectAll")}
+          </button>
+          <button
+            onClick={() => setShowBulkFix(true)}
+            disabled={checkedIds.size === 0}
+            title={t(language, "library.fixMatch")}
+            aria-label={t(language, "library.fixMatch")}
+            style={{
+              ...primaryBtn,
+              opacity: checkedIds.size === 0 ? 0.5 : 1,
+              cursor: checkedIds.size === 0 ? "default" : "pointer",
+            }}
+          >
+            <Pencil
+              size={14}
+              strokeWidth={2.2}
+              aria-hidden="true"
+              style={{ display: "block", flexShrink: 0 }}
+            />
+            {isMobile
+              ? `(${checkedIds.size})`
+              : `${t(language, "library.fixMatch")} (${checkedIds.size})`}
+          </button>
+          <button
+            onClick={exitSelect}
+            title={t(language, "library.cancel")}
+            aria-label={t(language, "library.cancel")}
+            style={ghostBtn}
+          >
+            {isMobile ? (
+              <Plus
+                size={14}
+                strokeWidth={2.2}
+                aria-hidden="true"
+                style={{
+                  display: "block",
+                  flexShrink: 0,
+                  transform: "rotate(45deg)",
+                }}
+              />
+            ) : (
+              t(language, "library.cancel")
+            )}
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            onClick={() => setSelecting(true)}
+            title={t(language, "library.selectMultiple")}
+            aria-label={t(language, "library.selectMultiple")}
+            disabled={filtered.length === 0}
+            style={{
+              ...ghostBtn,
+              opacity: filtered.length === 0 ? 0.5 : 1,
+              cursor: filtered.length === 0 ? "default" : "pointer",
+            }}
+          >
+            <CheckSquare
+              size={14}
+              strokeWidth={2.2}
+              aria-hidden="true"
+              style={{ display: "block", flexShrink: 0 }}
+            />
+            <span className="wide-label">{t(language, "library.select")}</span>
+          </button>
+          <button
+            onClick={refreshLibrary}
+            disabled={libraryBusy}
+            title={t(language, "library.refreshHelp")}
+            aria-label={t(language, "library.refresh")}
+            aria-busy={libraryBusy}
+            style={{
+              ...ghostBtn,
+              opacity: libraryBusy ? 0.6 : 1,
+              cursor: libraryBusy ? "default" : "pointer",
+            }}
+          >
+            <RefreshCw
+              size={14}
+              strokeWidth={2.2}
+              aria-hidden="true"
+              style={{
+                display: "block",
+                flexShrink: 0,
+                animation: libraryBusy
+                  ? "spin 1s linear infinite"
+                  : undefined,
+              }}
+            />
+            <span className="wide-label">
+              {t(language, libraryBusy ? "library.refreshing" : "library.refreshShort")}
+            </span>
+          </button>
+        </>
+      )}
+    </>
+  );
+
+  // Sidebar footer slot: theme (desktop app) or avatar menu (web). The
+  // language is in Ajustes → Apariencia.
+  const sidebarFooter = (
+    <>
       {isTauri() && <ThemeToggle />}
       {headerSlot}
     </>
   );
 
   const sidebarNode = (
-    <AppSidebar<TabId>
+    <AppSidebar
       sections={sidebarSections}
-      activeTab={activeTab}
-      onTabChange={(tab) => {
-        // switchTab already closes Settings + the user-management takeover
-        // (state-only, no extra history entry).
-        switchTab(tab);
-      }}
       onOpenSettings={() => setShowSettings(true)}
       settingsLabel={t(language, "settings.title")}
       settingsActive={showSettings}
-      // headerSlot (UserMenu) is rendered in the mobile top navbar already.
+      // headerSlot (UserMenu) is rendered in the mobile «Más» sheet.
       // Mount it ONLY in the visible location — otherwise the
       // display:none sidebar instance also mounts, its hidden button
       // returns a zero-rect, and its portal renders at (8,8) overlapping
@@ -2436,399 +2705,35 @@ export default function Library({
         onChange={setFilters}
       />
 
-      {/* MOBILE TOP NAVBAR — only rendered on small screens; desktop uses the sidebar. */}
-      {isMobile && (<nav
-        style={{
-          display: "flex",
-          position: "sticky",
-          top: 0,
-          zIndex: 50,
-          // In PWA standalone mode `top: 0` puts the navbar under the
-          // dynamic island / notch / status bar. Pad the safe-area-inset-top
-          // *inside* the nav and grow its height to match so the content
-          // (logo, search, burger) sits below iOS's status chrome but the
-          // nav bg still bleeds up to the very top edge of the screen.
-          height: "calc(56px + env(safe-area-inset-top, 0px))",
-          background:
-            "linear-gradient(180deg, var(--color-bg), color-mix(in srgb, var(--color-bg) 96%, black))",
-          borderBottom: "1px solid color-mix(in srgb, white 10%, transparent)",
-          boxShadow: "0 1px 24px color-mix(in srgb, black 28%, transparent)",
-          alignItems: "center",
-          padding: "env(safe-area-inset-top, 0px) 1.5rem 0",
-          gap: "1rem",
-          flexShrink: 0,
-          isolation: "isolate",
-        }}
-      >
-        {/* Logo — mirrors the desktop sidebar wordmark (`boxteam-mark` + "BoxTeam"
-            text). Sharing the same `.shell-sidebar-wordmark` class keeps the
-            sizing, gap, gradient, and animation consistent across surfaces.
-            Rotation speed reacts to the indexing state via
-            body[data-boxteam-indexing="true"] — see shell.css. */}
-        <span
-          className="shell-sidebar-wordmark"
-          aria-label="BoxTeam"
-          style={{ marginRight: 8 }}
-        >
-          <BoxTeamMark size={22} />
-          <span>BoxTeam</span>
-        </span>
-
-        {/* Nav pills — hidden on mobile (tabs move to bottom bar) */}
-        {!isMobile && (
-          <div
-            style={{ display: "flex", alignItems: "center", gap: 4, flex: 1 }}
-          >
-            {visibleTabs.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => switchTab(tab.id)}
-                  style={{
-                    padding: "6px 14px",
-                    borderRadius: 999,
-                    cursor: "pointer",
-                    fontSize: "0.875rem",
-                    fontWeight: 600,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    border: "none",
-                    background: active
-                      ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-                      : "transparent",
-                    color: active
-                      ? "var(--color-primary)"
-                      : "var(--color-text-muted)",
-                    minHeight: 36,
-                    transition: "color 0.18s ease, background 0.18s ease",
-                  }}
-                >
-                  <tab.icon
-                    size={16}
-                    strokeWidth={2.2}
-                    aria-hidden="true"
-                    style={{ display: "block", flexShrink: 0 }}
-                  />
-                  <span>{t(language, tab.labelKey as never)}</span>
-                  {tabCounts[tab.id] > 0 && (
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        background: active
-                          ? "color-mix(in srgb, var(--color-primary) 25%, transparent)"
-                          : "var(--color-surface-2)",
-                        color: active
-                          ? "var(--color-primary)"
-                          : "var(--color-text-muted)",
-                        borderRadius: 999,
-                        padding: "1px 7px",
-                      }}
-                    >
-                      {tabCounts[tab.id]}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {isMobile && <div style={{ flex: 1 }} />}
-
-        {/* Right actions */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            marginLeft: "auto",
-          }}
-        >
-          {/* Lang switcher — hidden on mobile */}
-          {!isMobile && (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 4,
-                padding: "0.18rem",
-                borderRadius: "var(--radius-full)",
-                border:
-                  "1px solid color-mix(in srgb, var(--color-border) 82%, transparent)",
-                background:
-                  "color-mix(in srgb, var(--color-surface) 94%, transparent)",
-              }}
-            >
-              {(["es", "en"] as const).map((value) => {
-                const active = language === value;
-                return (
-                  <button
-                    key={value}
-                    onClick={() => setLanguage(value)}
-                    style={{
-                      padding: "6px 10px",
-                      borderRadius: "var(--radius-full)",
-                      border: "none",
-                      background: active
-                        ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-                        : "transparent",
-                      color: active
-                        ? "var(--color-primary)"
-                        : "var(--color-text-muted)",
-                      cursor: "pointer",
-                      fontSize: 12,
-                      fontWeight: 700,
-                    }}
-                  >
-                    {value.toUpperCase()}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {showDevLog && !isMobile && (
-            <button
-              onClick={() => setShowLog((v) => !v)}
-              title="Activity Log"
-              aria-label="Activity Log"
-              style={{
-                ...iconButton,
-                background: showLog
-                  ? "color-mix(in srgb, var(--color-surface-2) 96%, transparent)"
-                  : iconButton.background,
-                color: showLog
-                  ? "var(--color-text)"
-                  : "var(--color-text-muted)",
-              }}
-            >
-              {log.length > 0 && !showLog ? (
-                <span style={{ fontSize: 12, fontWeight: 700 }}>
-                  {log.length}
-                </span>
-              ) : (
-                <Activity
-                  size={15}
-                  strokeWidth={2.3}
-                  aria-hidden="true"
-                  style={{ display: "block", flexShrink: 0 }}
-                />
-              )}
-            </button>
-          )}
-          {/* Theme lives in Settings → Apariencia on mobile; the header keeps
-              only the account, more-sections and settings buttons. */}
-          {isTauri() && !isMobile && <ThemeToggle />}
-          {isMobile && bell}
-          {headerSlot}
-          {/* Mobile burger — shows hidden tabs (Docu, Watchlist, Uploads) */}
-          {isMobile && (
-            <div ref={mobileNavMenuRef} style={{ position: "relative" }}>
-              <button
-                onClick={() => setShowMobileNavMenu((v) => !v)}
-                title={language === "es" ? "Más secciones" : "More sections"}
-                aria-label={language === "es" ? "Más secciones" : "More sections"}
-                aria-expanded={showMobileNavMenu}
-                style={{
-                  ...iconButton,
-                  background: showMobileNavMenu
-                    ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-                    : iconButton.background,
-                  color: showMobileNavMenu
-                    ? "var(--color-primary)"
-                    : "var(--color-text-muted)",
-                  border: showMobileNavMenu
-                    ? "1px solid color-mix(in srgb, var(--color-primary) 40%, transparent)"
-                    : "1px solid transparent",
-                }}
-              >
-                <Menu
-                  size={18}
-                  strokeWidth={2.2}
-                  aria-hidden="true"
-                  style={{ display: "block" }}
-                />
-              </button>
-
-              {showMobileNavMenu && (
-                <div
-                  style={{
-                    position: "absolute",
-                    right: 0,
-                    top: "calc(100% + 8px)",
-                    background: "var(--color-surface)",
-                    border: "1px solid var(--color-border)",
-                    borderRadius: "var(--radius-lg)",
-                    boxShadow:
-                      "0 12px 32px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.2)",
-                    minWidth: 200,
-                    overflow: "hidden",
-                    zIndex: 80,
-                    padding: "4px",
-                  }}
-                >
-                  {visibleTabs
-                    .filter(
-                      (tab) =>
-                        !(
-                          ["all", "movie", "tv", "downloads"] as TabId[]
-                        ).includes(tab.id),
-                    )
-                    .map((tab) => {
-                      const active = activeTab === tab.id;
-                      const count = tabCounts[tab.id];
-                      return (
-                        <button
-                          key={tab.id}
-                          onClick={() => {
-                            switchTab(tab.id);
-                            setShowMobileNavMenu(false);
-                          }}
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 10,
-                            width: "100%",
-                            textAlign: "left",
-                            padding: "10px 12px",
-                            background: active
-                              ? "color-mix(in srgb, var(--color-primary) 14%, transparent)"
-                              : "none",
-                            border: "none",
-                            borderRadius: "6px",
-                            color: active
-                              ? "var(--color-primary)"
-                              : "var(--color-text)",
-                            fontSize: 14,
-                            fontWeight: active ? 700 : 500,
-                            cursor: "pointer",
-                            transition: "background 0.12s ease",
-                          }}
-                        >
-                          <tab.icon
-                            size={16}
-                            strokeWidth={active ? 2.4 : 2.0}
-                          />
-                          <span style={{ flex: 1 }}>
-                            {t(language, tab.labelKey as never)}
-                          </span>
-                          {count > 0 && (
-                            <span
-                              style={{
-                                fontSize: 11,
-                                fontWeight: 700,
-                                background: active
-                                  ? "color-mix(in srgb, var(--color-primary) 25%, transparent)"
-                                  : "var(--color-surface-2)",
-                                color: active
-                                  ? "var(--color-primary)"
-                                  : "var(--color-text-muted)",
-                                borderRadius: 999,
-                                padding: "1px 7px",
-                                minWidth: 20,
-                                textAlign: "center",
-                              }}
-                            >
-                              {count}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  {/* The header's ES/EN switch is desktop-only, so the
-                      language lives here on mobile. */}
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 10,
-                      margin: "4px 0 0",
-                      padding: "10px 8px 6px 12px",
-                      borderTop: "1px solid var(--color-border)",
-                    }}
-                  >
-                    <Languages
-                      size={16}
-                      strokeWidth={2.0}
-                      aria-hidden="true"
-                      style={{ color: "var(--color-text-muted)", flexShrink: 0 }}
-                    />
-                    <span
-                      style={{
-                        flex: 1,
-                        fontSize: 14,
-                        fontWeight: 500,
-                        color: "var(--color-text)",
-                      }}
-                    >
-                      {language === "es" ? "Idioma" : "Language"}
-                    </span>
-                    <div
-                      role="group"
-                      aria-label={language === "es" ? "Idioma" : "Language"}
-                      style={{
-                        display: "flex",
-                        gap: 2,
-                        padding: 2,
-                        borderRadius: "var(--radius-full)",
-                        border:
-                          "1px solid color-mix(in srgb, var(--color-border) 82%, transparent)",
-                        background:
-                          "color-mix(in srgb, var(--color-surface-2) 60%, transparent)",
-                      }}
-                    >
-                      {(["es", "en"] as const).map((value) => {
-                        const active = language === value;
-                        return (
-                          <button
-                            key={value}
-                            onClick={() => setLanguage(value)}
-                            aria-pressed={active}
-                            style={{
-                              minWidth: 40,
-                              minHeight: 32,
-                              padding: "6px 10px",
-                              borderRadius: "var(--radius-full)",
-                              border: "none",
-                              background: active
-                                ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-                                : "transparent",
-                              color: active
-                                ? "var(--color-primary)"
-                                : "var(--color-text-muted)",
-                              cursor: "pointer",
-                              fontSize: 12,
-                              fontWeight: 700,
-                            }}
-                          >
-                            {value.toUpperCase()}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-          {/* Settings button */}
-          <button
-            onClick={() => setShowSettings(true)}
-            title={t(language, "settings.title")}
-            aria-label={t(language, "settings.title")}
-            style={iconButton}
-          >
-            <SettingsIcon
-              size={16}
-              strokeWidth={2.1}
-              aria-hidden="true"
-              style={{ display: "block", flexShrink: 0 }}
-            />
-          </button>
-        </div>
-      </nav>)}
+      {/* Phone header. A ficha, Ajustes and the users page bring their own bar. */}
+      {isMobile &&
+        (showSettings || showUsers || selected || tvShow ? (
+          <div className="mobile-header-inset" />
+        ) : (
+          <MobileHeader
+            key={activeTab}
+            language={language}
+            title={
+              selecting || watchlistSelecting
+                ? t(language, "library.selectedCount", {
+                    count: selecting ? checkedIds.size : watchlistCheckedIds.size,
+                  })
+                : pageTitle
+            }
+            search={
+              onLibraryPage && !selecting
+                ? { value: filters.search, onChange: (search) => setFilters({ ...filters, search }) }
+                : undefined
+            }
+            filters={
+              onLibraryPage && !selecting
+                ? { count: mobileFilterCount, onOpen: () => setFilterDrawerOpen(true) }
+                : undefined
+            }
+            actions={selecting || activeTab === "watchlist" ? sectionActions : undefined}
+            bell={selecting || watchlistSelecting ? undefined : bell}
+          />
+        ))}
 
       {/* MOBILE PROGRESS STRIP — equivalent of the desktop status bar
           (hidden on mobile via display:none) for indexing / metaRefresh /
@@ -2891,104 +2796,28 @@ export default function Library({
         />
       )}
 
-      {/* BOTTOM TAB BAR — mobile only */}
       {isMobile && (
-        <nav
-          className="bottom-tabs"
-          style={{
-            position: "fixed",
-            bottom: 0,
-            left: 0,
-            right: 0,
-            zIndex: "var(--z-bottom-tabs)" as never,
-            display: "flex",
-            // Slightly elevated surface so the bar reads as a distinct
-            // chrome element instead of bleeding into the page bg. The
-            // bottom safe-area zone (home indicator area) now visually
-            // belongs to the bar instead of looking like dead space.
-            background:
-              "linear-gradient(180deg, color-mix(in srgb, var(--color-surface) 92%, var(--color-bg)), color-mix(in srgb, var(--color-surface) 76%, var(--color-bg)))",
-            borderTop:
-              "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-            boxShadow:
-              "0 -8px 24px color-mix(in srgb, black 22%, transparent)",
-            // iPhone reports safe-area-inset-bottom anywhere from 34px
-            // (older models / browser Safari) to ~50px (Pro Max in PWA
-            // standalone mode). The full value leaves an oversized empty
-            // zone below the labels. `clamp` caps at 20px — still safely
-            // clears the ~5px home indicator pill, but stays visually
-            // proportional to the icons + labels above it.
-            paddingBottom: "clamp(8px, env(safe-area-inset-bottom, 16px), 20px)",
+        <MobileTabBar
+          language={language}
+          items={barItems}
+          moreActive={showSettings || showUsers || moreItems.some((item) => item.active)}
+          moreOpen={moreOpen}
+          onMore={() => setMoreOpen(true)}
+        />
+      )}
+      {isMobile && moreOpen && (
+        <MoreSheet
+          language={language}
+          items={moreItems}
+          settingsActive={showSettings}
+          onOpenSettings={() => {
+            setMoreOpen(false);
+            setShowSettings(true);
           }}
-        >
-          {mobileBottomTabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => switchTab(tab.id)}
-                style={{
-                  flex: 1,
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  // Tighter padding so the bar's visible content height
-                  // shrinks to ~46px (was ~58px). Combined with the iOS
-                  // home-indicator safe-area the total bar still has
-                  // breathing room, but the icons sit closer to the
-                  // home indicator like native iOS tab bars do.
-                  padding: "6px 4px 4px",
-                  gap: 2,
-                  border: "none",
-                  background: "transparent",
-                  color: active
-                    ? "var(--color-primary)"
-                    : "var(--color-text-muted)",
-                  cursor: "pointer",
-                  position: "relative",
-                  transition: "color 0.15s ease",
-                }}
-              >
-                <tab.icon
-                  size={20}
-                  strokeWidth={active ? 2.5 : 2.0}
-                  aria-hidden="true"
-                  style={{ display: "block", flexShrink: 0 }}
-                />
-                <span style={{ fontSize: 10, fontWeight: active ? 700 : 500, letterSpacing: 0.1 }}>
-                  {t(language, tab.labelKey as never)}
-                </span>
-                {/* Library totals (3726, 559…) are noise at this size and
-                    used to cover the icon; only pending transfers get a
-                    badge, anchored to the icon's top-right corner. */}
-                {(tab.id === "downloads" || tab.id === "uploads") &&
-                  tabCounts[tab.id] > 0 && (
-                  <span
-                    style={{
-                      position: "absolute",
-                      top: 2,
-                      left: "calc(50% + 6px)",
-                      lineHeight: "12px",
-                      fontSize: 9,
-                      fontWeight: 700,
-                      background: active
-                        ? "var(--color-primary)"
-                        : "var(--color-surface-2)",
-                      color: active ? "#fff" : "var(--color-text-muted)",
-                      borderRadius: 999,
-                      padding: "1px 5px",
-                      minWidth: 16,
-                      textAlign: "center",
-                    }}
-                  >
-                    {tabCounts[tab.id]}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+          onLanguageChange={setLanguage}
+          account={headerSlot}
+          onClose={() => setMoreOpen(false)}
+        />
       )}
 
       {/* FILTER DRAWER — mobile only */}
@@ -3027,7 +2856,8 @@ export default function Library({
             {/* Drawer header */}
             <div
               style={{
-                padding: "1rem 1.25rem",
+                // Installed app: below the notch.
+                padding: "calc(0.5rem + env(safe-area-inset-top, 0px)) 0.5rem 0.5rem 1.25rem",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -3047,9 +2877,10 @@ export default function Library({
               </span>
               <button
                 onClick={() => setFilterDrawerOpen(false)}
+                aria-label={t(language, "common.close")}
                 style={{
-                  width: 32,
-                  height: 32,
+                  width: 44,
+                  height: 44,
                   borderRadius: 8,
                   border: "none",
                   background: "transparent",
@@ -3069,12 +2900,39 @@ export default function Library({
               style={{
                 flex: 1,
                 overflowY: "auto",
-                padding: "1.25rem 1rem 1.25rem 1.25rem",
+                padding: "1.25rem 1rem calc(1.25rem + env(safe-area-inset-bottom, 0px)) 1.25rem",
                 display: "flex",
                 flexDirection: "column",
                 gap: 12,
               }}
             >
+              {viewModes && <ViewSwitch label={viewLabel} modes={viewModes} labeled />}
+              <div style={{ display: "flex", gap: 8 }}>
+                <Button
+                  block
+                  icon={CheckSquare}
+                  disabled={filtered.length === 0}
+                  title={t(language, "library.selectMultiple")}
+                  onClick={() => {
+                    setFilterDrawerOpen(false);
+                    setSelecting(true);
+                  }}
+                >
+                  {t(language, "library.select")}
+                </Button>
+                <Button
+                  block
+                  icon={RefreshCw}
+                  disabled={libraryBusy}
+                  title={t(language, "library.refreshHelp")}
+                  onClick={() => {
+                    setFilterDrawerOpen(false);
+                    refreshLibrary();
+                  }}
+                >
+                  {t(language, libraryBusy ? "library.refreshing" : "library.refreshShort")}
+                </Button>
+              </div>
               <FilterBar
                 filters={filters}
                 items={filterableItems}
@@ -3107,6 +2965,7 @@ export default function Library({
           <Suspense fallback={null}>
             <Settings
               language={language}
+              onLanguageChange={setLanguage}
               canUpload={uploadsTabVisible}
               focusSection={settingsFocus}
               uploadQueueMode={uploadQueueMode}
@@ -3167,7 +3026,9 @@ export default function Library({
 
         {!showSettings && !showUsers && !tvShow && selected && (
           <DetailPage
-            key={selected.id}
+            // On a phone, picking another version keeps your place in the
+            // list: only the fixed download button changes.
+            key={isMobile ? titleGroupKey(selected) : selected.id}
             item={selected}
             language={language}
             relatedItems={
@@ -3201,722 +3062,48 @@ export default function Library({
 
         {!showSettings && !showUsers && !selected && !tvShow && (
           <>
-        {/* Toolbar row */}
-        <div
-          style={{
-            padding: isMobile ? "10px 1.5rem" : "12px 1.5rem",
-            display: "flex",
-            flexDirection: "column",
-            gap:
-              isMobile && (isTvType(activeTab) || isFilmType(activeTab)) ? 8 : 0,
-            borderBottom:
-              "1px solid color-mix(in srgb, var(--color-border) 60%, transparent)",
-            flexShrink: 0,
-          }}
-        >
-          {/* Main row: title + action buttons */}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 14,
-                minWidth: 0,
-                overflow: "hidden",
-              }}
-            >
-              <h1
-                style={{
-                  margin: 0,
-                  fontSize: 18,
-                  fontWeight: 700,
-                  color: "var(--color-text)",
-                  letterSpacing: "-0.01em",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {isMobile && (selecting || watchlistSelecting)
-                  ? t(language, "library.selectedCount", {
-                      count: selecting
-                        ? checkedIds.size
-                        : watchlistCheckedIds.size,
-                    })
-                  : (
-                    <>
-                      {sectionTitle[activeTab]}
-                      {activeTab !== "downloads" &&
-                        activeTab !== "uploads" &&
-                        activeTab !== "peticiones" &&
-                        activeTab !== "stats" &&
-                        activeTab !== "lists" &&
-                        activeTab !== "discover" && (
-                        <span
-                          style={{
-                            fontSize: 13,
-                            fontWeight: 400,
-                            color: "var(--color-text-muted)",
-                            marginLeft: 10,
-                          }}
-                        >
-                          {(() => {
-                            const count =
-                              activeTab === "watchlist"
-                                ? watchlist.items.length
-                                : filtered.length;
-                            return count === 1
-                              ? t(language, "library.titlesCountOne")
-                              : t(language, "library.titlesCount", { count });
-                          })()}
-                        </span>
-                      )}
-                    </>
-                  )}
+        {!isMobile && (
+          <div className="page-toolbar">
+            <div className="page-toolbar-row">
+              <h1>
+                {pageTitle}
+                {pageCount !== null && <span>{pageCount}</span>}
               </h1>
-
-              {/* Desktop-only view toggles — mobile renders them in the sub-row below */}
-              {!isMobile && isTvType(activeTab) && (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 4,
-                    padding: "0.2rem",
-                    borderRadius: "var(--radius-full)",
-                    border:
-                      "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-                    background:
-                      "color-mix(in srgb, var(--color-surface) 94%, transparent)",
-                  }}
-                >
-                  {(["shows", "episodes"] as const).map((mode) => {
-                    const active = tvView === mode;
-                    return (
-                      <button
-                        key={mode}
-                        onClick={() => setTvView(mode)}
-                        style={{
-                          padding: "6px 12px",
-                          borderRadius: "var(--radius-full)",
-                          border: "none",
-                          background: active
-                            ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-                            : "transparent",
-                          color: active
-                            ? "var(--color-primary)"
-                            : "var(--color-text-muted)",
-                          fontSize: 12,
-                          fontWeight: 700,
-                          cursor: "pointer",
-                        }}
-                      >
-                        {mode === "shows"
-                          ? t(language, "library.shows")
-                          : t(language, "library.episodes")}
-                      </button>
-                    );
-                  })}
+              {onLibraryPage && (
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <FilterChipRow
+                    filters={filters}
+                    items={filterableItems}
+                    language={language}
+                    onChange={setFilters}
+                    onOpenFilters={() => setFilterSheetOpen(true)}
+                    searchInputRef={searchInputRef}
+                  />
                 </div>
               )}
-
-              {!isMobile && (isFilmType(activeTab) || activeTab === "all") && (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 4,
-                    padding: "0.2rem",
-                    borderRadius: "var(--radius-full)",
-                    border:
-                      "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-                    background:
-                      "color-mix(in srgb, var(--color-surface) 94%, transparent)",
-                  }}
-                >
-                  {(["grouped", "files"] as const).map((mode) => {
-                    const active =
-                      (activeTab === "all" ? allView : movieView) === mode;
-                    return (
-                      <button
-                        key={mode}
-                        aria-pressed={active}
-                        onClick={() =>
-                          activeTab === "all"
-                            ? setAllView(mode)
-                            : setMovieView(mode)
-                        }
-                        style={{
-                          padding: "6px 12px",
-                          borderRadius: "var(--radius-full)",
-                          border: "none",
-                          background: active
-                            ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-                            : "transparent",
-                          color: active
-                            ? "var(--color-primary)"
-                            : "var(--color-text-muted)",
-                          fontSize: 12,
-                          fontWeight: 700,
-                          cursor: "pointer",
-                        }}
-                      >
-                        {t(
-                          language,
-                          mode === "grouped"
-                            ? "library.grouped"
-                            : "library.files",
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              {activeTab === "watchlist" && <div className="page-toolbar-actions">{sectionActions}</div>}
             </div>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              {/* Filter button — mobile only, opens the filter drawer */}
-              {isMobile &&
-                activeTab !== "downloads" &&
-                activeTab !== "watchlist" &&
-                activeTab !== "peticiones" &&
-                activeTab !== "stats" &&
-                activeTab !== "lists" &&
-                activeTab !== "discover" && (
-                  <button
-                    onClick={() => setFilterDrawerOpen(true)}
-                    title={t(language, "filter.filters" as never)}
-                    aria-label={
-                      mobileFilterCount > 0
-                        ? `${t(language, "filter.filters" as never)} (${mobileFilterCount})`
-                        : t(language, "filter.filters" as never)
-                    }
-                    style={{ ...ghostBtn, position: "relative" }}
-                  >
-                    <Filter
-                      size={14}
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                      style={{ display: "block", flexShrink: 0 }}
-                    />
-                    {mobileFilterCount > 0 && (
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          position: "absolute",
-                          top: -4,
-                          right: -4,
-                          minWidth: 16,
-                          height: 16,
-                          padding: "0 4px",
-                          borderRadius: 999,
-                          background: "var(--color-primary)",
-                          color: "#fff",
-                          fontSize: 10,
-                          fontWeight: 700,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                        }}
-                      >
-                        {mobileFilterCount}
-                      </span>
-                    )}
-                  </button>
-                )}
-              {/* Watchlist multi-select: same toolbar position + visual
-                  language as the Library tabs. Bulk action is Remove (not
-                  Fix Match) since each watchlist row is a tracked title. */}
-              {activeTab === "watchlist" ? (
-                watchlistSelecting ? (
-                  <>
-                    {!isMobile && (
-                      <span
-                        style={{
-                          color: "var(--color-text-muted)",
-                          fontSize: 13,
-                        }}
-                      >
-                        {t(language, "library.selectedCount", {
-                          count: watchlistCheckedIds.size,
-                        })}
-                      </span>
-                    )}
-                    <button
-                      onClick={() =>
-                        setWatchlistCheckedIds(new Set(watchlistVisibleIds))
-                      }
-                      disabled={watchlistVisibleIds.length === 0}
-                      title={t(language, "library.selectAll")}
-                      aria-label={t(language, "library.selectAll")}
-                      style={{
-                        ...ghostBtn,
-                        opacity: watchlistVisibleIds.length === 0 ? 0.5 : 1,
-                        cursor:
-                          watchlistVisibleIds.length === 0 ? "default" : "pointer",
-                      }}
-                    >
-                      <CheckSquare
-                        size={14}
-                        strokeWidth={2.2}
-                        aria-hidden="true"
-                        style={{ display: "block", flexShrink: 0 }}
-                      />
-                      {!isMobile && t(language, "library.selectAll")}
-                    </button>
-                    <button
-                      onClick={() => {
-                        const count = watchlistCheckedIds.size;
-                        if (count === 0) return;
-                        const msg =
-                          language === "es"
-                            ? `¿Quitar ${count} título${count === 1 ? "" : "s"} del seguimiento?`
-                            : `Remove ${count} title${count === 1 ? "" : "s"} from the watchlist?`;
-                        if (!confirm(msg)) return;
-                        const ids = [...watchlistCheckedIds];
-                        exitWatchlistSelect();
-                        void (async () => {
-                          let failed = 0;
-                          for (const id of ids) {
-                            try {
-                              await watchlist.remove(id);
-                            } catch (e) {
-                              failed += 1;
-                              console.error("[watchlist] bulk remove failed:", e);
-                            }
-                          }
-                          if (failed > 0) {
-                            await watchlist.refresh();
-                            pushToast({ kind: "error", title: t(language, "watchlist.removeError") });
-                          }
-                        })();
-                      }}
-                      disabled={watchlistCheckedIds.size === 0}
-                      title={language === "es" ? "Quitar" : "Remove"}
-                      aria-label={language === "es" ? "Quitar" : "Remove"}
-                      style={{
-                        ...primaryBtn,
-                        background:
-                          watchlistCheckedIds.size === 0
-                            ? "color-mix(in srgb, var(--color-danger) 22%, transparent)"
-                            : "var(--color-danger)",
-                        opacity: watchlistCheckedIds.size === 0 ? 0.6 : 1,
-                        cursor:
-                          watchlistCheckedIds.size === 0 ? "default" : "pointer",
-                      }}
-                    >
-                      <Trash2
-                        size={14}
-                        strokeWidth={2.2}
-                        aria-hidden="true"
-                        style={{ display: "block", flexShrink: 0 }}
-                      />
-                      {isMobile
-                        ? `(${watchlistCheckedIds.size})`
-                        : `${language === "es" ? "Quitar" : "Remove"} (${watchlistCheckedIds.size})`}
-                    </button>
-                    <button
-                      onClick={exitWatchlistSelect}
-                      title={t(language, "library.cancel")}
-                      aria-label={t(language, "library.cancel")}
-                      style={ghostBtn}
-                    >
-                      {isMobile ? (
-                        <Plus
-                          size={14}
-                          strokeWidth={2.2}
-                          aria-hidden="true"
-                          style={{
-                            display: "block",
-                            flexShrink: 0,
-                            transform: "rotate(45deg)",
-                          }}
-                        />
-                      ) : (
-                        t(language, "library.cancel")
-                      )}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {/* Add lives to the left of Select so the primary
-                        action sits first in the action cluster, matching
-                        the user's expectation for tap order. */}
-                    <button
-                      onClick={() => setWatchlistShowAdd(true)}
-                      title={language === "es" ? "Agregar título" : "Add title"}
-                      style={{
-                        ...primaryBtn,
-                      }}
-                    >
-                      <Plus
-                        size={14}
-                        strokeWidth={2.4}
-                        aria-hidden="true"
-                        style={{ display: "block", flexShrink: 0 }}
-                      />
-                      {!isMobile && (language === "es" ? "Agregar" : "Add")}
-                    </button>
-                    <button
-                      onClick={() => setWatchlistSelecting(true)}
-                      title={t(language, "library.selectMultiple")}
-                      style={{
-                        ...ghostBtn,
-                        opacity: watchlist.items.length === 0 ? 0.5 : 1,
-                        cursor:
-                          watchlist.items.length === 0 ? "default" : "pointer",
-                      }}
-                      disabled={watchlist.items.length === 0}
-                    >
-                      <CheckSquare
-                        size={14}
-                        strokeWidth={2.2}
-                        aria-hidden="true"
-                        style={{ display: "block", flexShrink: 0 }}
-                      />
-                      {!isMobile && t(language, "library.select")}
-                    </button>
-                  </>
-                )
-              ) : activeTab === "downloads" ||
-                activeTab === "uploads" ||
-                activeTab === "peticiones" ||
-                activeTab === "stats" ||
-                activeTab === "lists" ||
-                activeTab === "discover" ? null : selecting ? (
-                <>
-                  {!isMobile && (
-                    <span
-                      style={{
-                        color: "var(--color-text-muted)",
-                        fontSize: 13,
-                      }}
-                    >
-                      {t(language, "library.selectedCount", {
-                        count: checkedIds.size,
-                      })}
-                    </span>
-                  )}
-                  <button
-                    onClick={() =>
-                      setCheckedIds(new Set(filtered.map((item) => item.id)))
-                    }
-                    disabled={filtered.length === 0}
-                    title={t(language, "library.selectAll")}
-                    aria-label={t(language, "library.selectAll")}
-                    style={{
-                      ...ghostBtn,
-                      opacity: filtered.length === 0 ? 0.5 : 1,
-                      cursor: filtered.length === 0 ? "default" : "pointer",
-                    }}
-                  >
-                    <CheckSquare
-                      size={14}
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                      style={{ display: "block", flexShrink: 0 }}
-                    />
-                    {!isMobile && t(language, "library.selectAll")}
-                  </button>
-                  <button
-                    onClick={() => setShowBulkFix(true)}
-                    disabled={checkedIds.size === 0}
-                    title={t(language, "library.fixMatch")}
-                    aria-label={t(language, "library.fixMatch")}
-                    style={{
-                      ...primaryBtn,
-                      opacity: checkedIds.size === 0 ? 0.5 : 1,
-                      cursor: checkedIds.size === 0 ? "default" : "pointer",
-                    }}
-                  >
-                    <Pencil
-                      size={14}
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                      style={{ display: "block", flexShrink: 0 }}
-                    />
-                    {isMobile
-                      ? `(${checkedIds.size})`
-                      : `${t(language, "library.fixMatch")} (${checkedIds.size})`}
-                  </button>
-                  <button
-                    onClick={exitSelect}
-                    title={t(language, "library.cancel")}
-                    aria-label={t(language, "library.cancel")}
-                    style={ghostBtn}
-                  >
-                    {isMobile ? (
-                      <Plus
-                        size={14}
-                        strokeWidth={2.2}
-                        aria-hidden="true"
-                        style={{
-                          display: "block",
-                          flexShrink: 0,
-                          transform: "rotate(45deg)",
-                        }}
-                      />
-                    ) : (
-                      t(language, "library.cancel")
-                    )}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    onClick={() => setSelecting(true)}
-                    title={t(language, "library.selectMultiple")}
-                    aria-label={t(language, "library.selectMultiple")}
-                    disabled={filtered.length === 0}
-                    style={{
-                      ...ghostBtn,
-                      opacity: filtered.length === 0 ? 0.5 : 1,
-                      cursor: filtered.length === 0 ? "default" : "pointer",
-                    }}
-                  >
-                    <CheckSquare
-                      size={14}
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                      style={{ display: "block", flexShrink: 0 }}
-                    />
-                    {!isMobile && t(language, "library.select")}
-                  </button>
-                  <button
-                    onClick={refreshLibrary}
-                    disabled={libraryBusy}
-                    title={t(language, "library.refreshHelp")}
-                    aria-label={t(language, "library.refresh")}
-                    aria-busy={libraryBusy}
-                    style={{
-                      ...ghostBtn,
-                      opacity: libraryBusy ? 0.6 : 1,
-                      cursor: libraryBusy ? "default" : "pointer",
-                    }}
-                  >
-                    <RefreshCw
-                      size={14}
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                      style={{
-                        display: "block",
-                        flexShrink: 0,
-                        animation: libraryBusy
-                          ? "spin 1s linear infinite"
-                          : undefined,
-                      }}
-                    />
-                    {!isMobile &&
-                      (libraryBusy
-                        ? t(language, "library.refreshing")
-                        : t(language, "library.refreshShort"))}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-          {/* closes main row */}
-
-        </div>
-
-        {/* Desktop filter chip row — slim, lives above the grid. Hidden on
-            downloads/uploads/watchlist where filters don't apply. */}
-        {!isMobile &&
-          activeTab !== "downloads" &&
-          activeTab !== "uploads" &&
-          activeTab !== "watchlist" &&
-          activeTab !== "peticiones" &&
-          activeTab !== "stats" &&
-          activeTab !== "lists" &&
-          activeTab !== "discover" && (
-            <div
-              style={{
-                padding: "10px 1.5rem",
-                borderBottom:
-                  "1px solid color-mix(in srgb, var(--color-border) 50%, transparent)",
-                flexShrink: 0,
-                display: "grid",
-                gap: 10,
-              }}
-            >
-              <AccountFilter
-                accounts={accounts}
-                selected={accountFilter}
-                onSelect={setAccountFilter}
-                label={t(language, "accounts.filter")}
-                allLabel={t(language, "accounts.all")}
-              />
-              <FilterChipRow
-                filters={filters}
-                items={filterableItems}
-                language={language}
-                onChange={setFilters}
-                onOpenFilters={() => setFilterSheetOpen(true)}
-                searchInputRef={searchInputRef}
-              />
-            </div>
-          )}
-
-        {isMobile &&
-          accounts.length > 1 &&
-          activeTab !== "downloads" &&
-          activeTab !== "uploads" &&
-          activeTab !== "watchlist" &&
-          activeTab !== "peticiones" &&
-          activeTab !== "stats" &&
-          activeTab !== "lists" &&
-          activeTab !== "discover" && (
-            <div style={{ padding: "8px 0.875rem 0", flexShrink: 0 }}>
-              <AccountFilter
-                accounts={accounts}
-                selected={accountFilter}
-                onSelect={setAccountFilter}
-                label={t(language, "accounts.filter")}
-                allLabel={t(language, "accounts.all")}
-                mobile
-              />
-            </div>
-          )}
-
-        {/* Mobile search — always visible above the grid so finding a
-            title doesn't require opening the filter sheet. */}
-        {isMobile &&
-          activeTab !== "downloads" &&
-          activeTab !== "uploads" &&
-          activeTab !== "watchlist" &&
-          activeTab !== "peticiones" &&
-          activeTab !== "stats" &&
-          activeTab !== "lists" &&
-          activeTab !== "discover" && (
-            <div
-              style={{
-                display: "flex",
-                gap: 8,
-                padding: "8px 0.875rem 4px",
-                flexShrink: 0,
-              }}
-            >
-              <div
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  height: 40,
-                  padding: "0 12px",
-                  borderRadius: "var(--radius)",
-                  border:
-                    "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-                  background:
-                    "color-mix(in srgb, var(--color-surface) 90%, transparent)",
-                }}
-              >
-                <Search
-                  size={15}
-                  strokeWidth={2.2}
-                  aria-hidden="true"
-                  style={{ color: "var(--color-text-muted)", flexShrink: 0 }}
-                />
-                <input
-                  type="search"
-                  value={filters.search}
-                  onChange={(e) =>
-                    setFilters({ ...filters, search: e.target.value })
-                  }
-                  placeholder={t(language, "filter.searchPlaceholder")}
-                  aria-label={t(language, "filter.searchPlaceholder")}
-                  enterKeyHint="search"
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    border: "none",
-                    outline: "none",
-                    background: "transparent",
-                    color: "var(--color-text)",
-                    // 16px keeps iOS Safari from zooming on focus.
-                    fontSize: 16,
-                    fontFamily: "inherit",
-                  }}
-                />
-                {filters.search && (
-                  <button
-                    type="button"
-                    onClick={() => setFilters({ ...filters, search: "" })}
-                    aria-label={t(language, "filter.clearSearch")}
-                    style={{
-                      flexShrink: 0,
-                      background: "none",
-                      border: "none",
-                      padding: 4,
-                      cursor: "pointer",
-                      color: "var(--color-text-muted)",
-                      lineHeight: 0,
-                    }}
-                  >
-                    <X size={14} strokeWidth={2.2} aria-hidden="true" />
-                  </button>
+            {pageTabs && (
+              <div className="page-toolbar-row">
+                <div style={{ flex: 1, minWidth: 0 }}>{pageTabs}</div>
+                {onLibraryPage && (
+                  <div className="page-toolbar-actions">
+                    {viewModes && <ViewSwitch label={viewLabel} modes={viewModes} />}
+                    {sectionActions}
+                  </div>
                 )}
               </div>
-              {mobileViewModes && (
-                <div
-                  role="group"
-                  aria-label={language === "es" ? "Vista" : "View"}
-                  style={{
-                    display: "flex",
-                    flexShrink: 0,
-                    gap: 2,
-                    padding: 3,
-                    height: 40,
-                    boxSizing: "border-box",
-                    borderRadius: "var(--radius)",
-                    border:
-                      "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-                    background:
-                      "color-mix(in srgb, var(--color-surface) 90%, transparent)",
-                  }}
-                >
-                  {mobileViewModes.map((mode) => (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      aria-pressed={mode.active}
-                      aria-label={mode.label}
-                      title={mode.label}
-                      onClick={mode.select}
-                      style={{
-                        width: 34,
-                        border: "none",
-                        borderRadius: "calc(var(--radius) - 3px)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        cursor: "pointer",
-                        background: mode.active
-                          ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-                          : "transparent",
-                        color: mode.active
-                          ? "var(--color-primary)"
-                          : "var(--color-text-muted)",
-                      }}
-                    >
-                      <mode.icon
-                        size={16}
-                        strokeWidth={2.2}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+            )}
+            {onLibraryPage && accounts.length > 1 && accountFilterRow}
+          </div>
+        )}
+        {isMobile && onLibraryPage && (
+          <div className="mobile-library-bar">
+            {pageTabs}
+            {accounts.length > 1 && accountFilterRow}
+            {pageCount !== null && <span className="mobile-library-count">{pageCount}</span>}
+          </div>
+        )}
 
         {/* Runs to the bottom edge on mobile: the grid scrolls behind the
             bottom tab bar, and every view inside (grid, episode list,
@@ -4003,6 +3190,7 @@ export default function Library({
               <DownloadsTab
                 language={language}
                 downloads={downloads}
+                posterOf={downloadPoster}
                 cancelDownload={cancelDownload}
                 pauseDownload={pauseDownload}
                 clearCompleted={clearCompleted}

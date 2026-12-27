@@ -163,8 +163,8 @@ export default function FilterChipRow({
           gap: 8,
           minHeight: 34,
           padding: "0 10px",
-          width: 280,
-          maxWidth: "100%",
+          flex: "1 1 180px",
+          maxWidth: 280,
           borderRadius: "var(--radius)",
           border:
             "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",

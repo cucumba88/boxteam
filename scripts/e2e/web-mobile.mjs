@@ -11,7 +11,7 @@
 // local install. Exits non-zero if any check failed.
 //
 // Checks, at iPhone size (393×852):
-//   1. The "Más secciones" menu offers the ES/EN switch, it changes the UI
+//   1. The "Más" sheet offers the ES/EN switch, it changes the UI
 //      language and the choice survives a reload.
 //   2. The library grid runs down to the bottom of the screen (behind the
 //      bottom tab bar) instead of stopping above it.
@@ -112,7 +112,7 @@ await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"))
 const shot = async (name) => {
   if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
 };
-const menuButton = page.locator('button[aria-label="Más secciones"], button[aria-label="More sections"]');
+const menuButton = page.locator(".mobile-tabbar button").last();
 
 let failed = false;
 const check = async (name, fn) => {
