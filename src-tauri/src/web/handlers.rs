@@ -1141,14 +1141,15 @@ pub async fn has_config_handler(State(state): State<AppState>) -> Json<Value> {
 /// password redacted (GET /settings returns it that way) — it is swapped back
 /// ONLY for the stored host/port/user. Otherwise a client could point the
 /// probe at its own server and receive the real FTP password in PASS.
-/// `editing` (admin-only callers) also allows another port of that account's
-/// host, so changing just the port doesn't ask for the password again.
+/// `editing` (admin-only callers) lets that account's password follow a new
+/// host or port, so moving a server doesn't ask for it again. An admin could
+/// use that to learn the password: accepted, and never open to other roles.
 fn ftp_probe_endpoint(state: &AppState, body: TestFtpRequest, editing: Option<i64>) -> ApiResult<crate::ftp::FtpEndpoint> {
     let pass = if body.pass == redact::REDACTED {
         // The stored password only ever goes to the server it belongs to.
         let accounts = state.db.ftp_accounts().unwrap_or_default();
         crate::accounts::stored_password(&accounts, editing, &body.host, body.port, &body.user)
-            .ok_or_else(|| ApiError::from("Vuelve a escribir la contraseña FTP para probar otro servidor o usuario".to_string()))?
+            .ok_or_else(|| ApiError::from("Vuelve a escribir la contraseña FTP para probar con otro usuario".to_string()))?
     } else {
         body.pass
     };
@@ -1172,6 +1173,9 @@ pub async fn test_ftp_handler(
     Ok(Json(serde_json::json!({"ok": true})))
 }
 
+/// How long the account editor waits for the FTP server.
+const FTP_FORM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Settings → "Cargar carpetas raíz FTP" in web mode (the desktop app uses
 /// the `ftp_list_root_dirs_preview` command). Admin-only, like saving settings.
 pub async fn ftp_root_dirs_handler(
@@ -1180,7 +1184,11 @@ pub async fn ftp_root_dirs_handler(
     Json(body): Json<crate::web::dto::FtpRootDirsRequest>,
 ) -> ApiResult<Json<Vec<String>>> {
     let ep = ftp_probe_endpoint(&state, body.ftp, body.account_id)?;
-    let entries = crate::ftp::list_raw(&ep, &body.root).await.map_err(ApiError::from)?;
+    // The form waits for this: a server that doesn't answer must not leave it
+    // on «Guardando…». The text has "timed out" so the UI explains it.
+    let entries = tokio::time::timeout(FTP_FORM_TIMEOUT, crate::ftp::list_raw(&ep, &body.root)).await
+        .map_err(|_| ApiError::from(format!("{}:{}: timed out after {}s", ep.host, ep.port, FTP_FORM_TIMEOUT.as_secs())))?
+        .map_err(ApiError::from)?;
     Ok(Json(crate::commands::parse_dir_names(entries)))
 }
 
@@ -1322,15 +1330,17 @@ pub async fn save_ftp_account_handler(
     let stored = state.db.ftp_accounts().map_err(ApiError::from)?
         .into_iter().find(|a| a.id == account.id);
     account.host = account.host.trim().to_string();
-    // A new port keeps the stored password; another host or user asks for it.
-    let same = stored.as_ref().is_some_and(|a| a.same_login(&account.host, &account.user));
+    // A new host or port keeps the stored password; another user asks for it.
+    let same = stored.as_ref().is_some_and(|a| a.user == account.user);
     if stored.is_none() && account.pass == redact::REDACTED {
         return Err(ApiError::bad_request("Escribe la contraseña de la cuenta."));
     }
     let (current, bot) = stored.map(|a| (a.pass, a.telegram_bot_token)).unwrap_or_default();
     account.telegram_bot_token = redact::preserve(account.telegram_bot_token.trim(), &bot);
-    account.pass = redact::preserve_for_endpoint(&account.pass, &current, same, "la contraseña FTP")
-        .map_err(ApiError::bad_request)?;
+    if account.pass == redact::REDACTED && !same {
+        return Err(ApiError::bad_request("Has cambiado el usuario: escribe su contraseña para guardar la cuenta."));
+    }
+    account.pass = redact::preserve(&account.pass, &current);
     state.db.save_ftp_account(account).map(Json).map_err(ApiError::from)
 }
 

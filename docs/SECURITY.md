@@ -24,6 +24,12 @@ response. Use the redaction sentinel pattern in
   so the client can round-trip the sentinel ("don't change") or send an empty
   string ("clear it") or a new value.
 
+**Endpoint-bound secrets:** a stored secret must not follow an address the
+caller picks (`redact::preserve_for_endpoint`). One accepted exception: in the
+admin-only FTP account editor the stored password follows a new host or port
+(not a new user), so an admin can move a server without retyping it. Never
+open that to other roles (`/api/ftp/test`, `PUT /api/settings`).
+
 Every time you add a new field to `AppConfig`, `WebGuiConfig`, or any
 DB-backed struct that's serialised over the API, ask:
 
