@@ -1,3 +1,4 @@
+import { useScrollMemory } from "../../hooks/useScrollMemory";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, RefreshCw, Send, Settings as SettingsIcon } from "lucide-react";
@@ -62,6 +63,7 @@ export default function StatsTab({
   const es = language === "es";
   const [picked, setView] = useState<View | null>(null);
   const view = picked ?? (accountsLoading || accounts.length > 0 ? "group" : "mine");
+  const scroller = useScrollMemory("stats", view);
   const [today] = useState(() => new Date());
   const thisYear = today.getFullYear();
   /** "2026-12" or "2026". */
@@ -215,7 +217,7 @@ export default function StatsTab({
   const problem = error || (view === "group" ? answer?.error : "");
 
   return (
-    <div className="stats-tab">
+    <div ref={scroller} className="stats-tab">
       <TransferToolbar
         left={
           <TransferFilterChips<View>

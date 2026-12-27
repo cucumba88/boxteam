@@ -1,3 +1,4 @@
+import { useScrollMemory } from "../../hooks/useScrollMemory";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import LoadFailed from "../../components/LoadFailed";
 import { useState, useEffect } from "react";
@@ -132,6 +133,7 @@ export default function UploadsTab({
   const showPaused = queueMode || pausedCount > 0;
   type Filter = "all" | "active" | "queued" | "paused" | "done" | "failed";
   const [filter, setFilter] = useState<Filter>("all");
+  const scroller = useScrollMemory("uploads", filter);
   const filteredActive =
     filter === "all" || filter === "active"
       ? active
@@ -229,6 +231,7 @@ export default function UploadsTab({
 
   return (
     <div
+      ref={scroller}
       style={{
         height: "100%",
         overflowY: "auto",

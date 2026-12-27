@@ -11,6 +11,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { MediaItem } from "../hooks/useIndexing";
 import type { DownloadItem } from "../hooks/useDownloads";
+import { savedScroll, useScrollMemory } from "../hooks/useScrollMemory";
 import MediaCard from "./MediaCard";
 import { firstCharBucket } from "../utils/alphaJump";
 import { getLocalizedTitle, type AppLanguage } from "../utils/mediaLanguage";
@@ -55,10 +56,8 @@ export default memo(function VirtualMediaGrid({
   disableQuickAction = false,
   jumpRequest,
   onVisibleRangeChange,
-  onFirstVisibleIndexChange,
   onActiveLetterChange,
-  initialScrollIndex,
-  onInitialScrollConsumed,
+  section,
 }: {
   items: MediaItem[];
   selecting: boolean;
@@ -88,28 +87,23 @@ export default memo(function VirtualMediaGrid({
   jumpRequest?: JumpRequest;
   onVisibleRangeChange?: (start: number, end: number) => void;
   /**
-   * Fires whenever the topmost visible item index changes — but only into
-   * a ref-style callback (parent should store in a ref, not state).
-   * Undebounced and called on every scroll-driven row change. Using setState
-   * here causes a re-render storm on every scroll tick.
-   */
-  onFirstVisibleIndexChange?: (index: number) => void;
-  /**
    * Fires when the bucket letter of the first visible item changes
    * (e.g. "M" → "N"). Safe to drive React state — changes roughly once per
    * row of scrolled content.
    */
   onActiveLetterChange?: (letter: string) => void;
-  /**
-   * If > 0, the grid scrolls (instantly, no animation) so the row containing
-   * this item index is at the top of the viewport on first mount. Used by
-   * the parent to restore scroll position when the user closes a detail
-   * takeover and returns to the grid. Fired once per mount.
-   */
-  initialScrollIndex?: number;
-  onInitialScrollConsumed?: () => void;
+  /** Whose position to keep (see useScrollMemory); `resetKey` is its view. */
+  section: string;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const memory = useScrollMemory(section, resetKey);
+  const attach = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      return memory(node);
+    },
+    [memory],
+  );
   const [containerWidth, setContainerWidth] = useState(0);
 
   // Track container width so column count + row height can react to resize.
@@ -156,44 +150,9 @@ export default memo(function VirtualMediaGrid({
     // gives a row above + below the viewport so cards never pop in
     // mid-scroll, but halves the per-render reconciliation work vs. 4.
     overscan: 2,
+    // The virtualizer scrolls here on mount.
+    initialOffset: () => savedScroll(section, resetKey),
   });
-
-  // Reset scroll on filter/sort/tab change. Skip when an `initialScrollIndex`
-  // is pending — that consumer (detail-page return) wants to restore a saved
-  // position, not snap back to the top.
-  useEffect(() => {
-    if (initialScrollIndex && initialScrollIndex > 0) return;
-    scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resetKey]);
-
-  // Restore scroll to a saved item index once per mount. Used by the parent
-  // when the user closes a detail / TV-show takeover so the grid lands back
-  // at the row they were on instead of at the top. We wait until columns
-  // and containerWidth are known so the target row math is correct.
-  const initialConsumedRef = useRef(false);
-  useLayoutEffect(() => {
-    if (initialConsumedRef.current) return;
-    if (!initialScrollIndex || initialScrollIndex <= 0) {
-      initialConsumedRef.current = true;
-      onInitialScrollConsumed?.();
-      return;
-    }
-    if (columns <= 0 || rowHeight <= 0 || containerWidth === 0) return;
-    const targetRow = Math.floor(initialScrollIndex / columns);
-    if (targetRow > 0) {
-      rowVirtualizer.scrollToIndex(targetRow, { align: "start" });
-    }
-    initialConsumedRef.current = true;
-    onInitialScrollConsumed?.();
-  }, [
-    initialScrollIndex,
-    columns,
-    rowHeight,
-    containerWidth,
-    rowVirtualizer,
-    onInitialScrollConsumed,
-  ]);
 
   // Re-measure when the row height changes (resize / column count change).
   useLayoutEffect(() => {
@@ -229,10 +188,6 @@ export default memo(function VirtualMediaGrid({
   useEffect(() => {
     onRangeRef.current = onVisibleRangeChange;
   }, [onVisibleRangeChange]);
-  const onFirstIdxRef = useRef(onFirstVisibleIndexChange);
-  useEffect(() => {
-    onFirstIdxRef.current = onFirstVisibleIndexChange;
-  }, [onFirstVisibleIndexChange]);
   const onActiveLetterRef = useRef(onActiveLetterChange);
   useEffect(() => {
     onActiveLetterRef.current = onActiveLetterChange;
@@ -275,14 +230,6 @@ export default memo(function VirtualMediaGrid({
   const overscanFirstRow = virtualRows[0]?.index ?? 0;
   const overscanLastRow =
     virtualRows[virtualRows.length - 1]?.index ?? overscanFirstRow;
-  // Cheap callback: stash the topmost visible item index in the parent via
-  // a ref-style callback. The parent should NOT setState on every fire —
-  // that re-renders the whole tree on every scroll tick (kills perf on iOS).
-  useEffect(() => {
-    if (!onFirstIdxRef.current) return;
-    if (items.length === 0) return;
-    onFirstIdxRef.current(firstVisibleRow * columns);
-  }, [firstVisibleRow, columns, items.length]);
   // Active-letter emission: only fires when the bucket of the top-visible
   // item changes (~once per row scrolled, not per pixel). Safe to drive
   // React state with this.
@@ -322,7 +269,7 @@ export default memo(function VirtualMediaGrid({
 
   return (
     <div
-      ref={scrollRef}
+      ref={attach}
       // Its scrollbar space is always reserved: card height depends on the
       // width, so a scrollbar that comes and goes resizes the cards forever.
       className="media-grid-scroller"
