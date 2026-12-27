@@ -14,7 +14,6 @@ import {
   Clapperboard,
   FileText,
   Layers,
-  LayoutGrid,
   List,
   Pencil,
   Plus,
@@ -36,6 +35,7 @@ import PhoneSort from "../shell/PhoneSort";
 import SectionTabs from "../shell/SectionTabs";
 import ViewSwitch, { type ViewMode } from "../shell/ViewSwitch";
 import { isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry } from "../shell/navGroups";
+import { rememberVisible, wasVisible } from "../shell/rememberedNav";
 import "../shell/navigation.css";
 import Button from "../components/ui/Button";
 import AppStatusBar from "../shell/AppStatusBar";
@@ -118,6 +118,9 @@ import { useQuitHandler } from "../hooks/useQuitHandler";
 import VirtualMediaGrid, {
   type JumpRequest,
 } from "../components/VirtualMediaGrid";
+import LibraryEmpty from "../features/library/LibraryEmpty";
+import { emptyReason } from "../features/library/emptyReason";
+import { SkeletonCards, SkeletonCollages, SkeletonStats } from "../components/Skeletons";
 import SkeletonGrid from "../components/SkeletonGrid";
 import AlphaJumpRail from "../components/AlphaJumpRail";
 import { buildAlphaIndex, titleSortKey } from "../utils/alphaJump";
@@ -519,6 +522,7 @@ export default function Library({
   const { startDownload, isDownloadPending } = useDownload();
   const {
     downloads,
+    ready: downloadsReady,
     cancelDownload,
     pauseDownload,
     clearCompleted,
@@ -569,6 +573,7 @@ export default function Library({
   // Uploads live in the desktop app. Its web GUI shows the queue to admins
   // so it can be steered from a phone; other web users never poll it.
   const { user: webUser } = useAuth();
+  const canConfigure = isTauri() || (!!webUser && webUser.role === "admin");
   const canSeeUploads = isTauri() || (!!webUser && webUser.role === "admin");
   const {
     uploads,
@@ -594,7 +599,10 @@ export default function Library({
   // uploads (without queue mode the web has no uploads, as before).
   const uploadsTabVisible = isTauri()
     ? ftpWriteState === true || uploads.length > 0
-    : canSeeUploads && uploadQueueMode && uploads.length > 0;
+    : canSeeUploads && (uploadsReady ? uploadQueueMode && uploads.length > 0 : wasVisible("uploads"));
+  useEffect(() => {
+    if (uploadsReady) rememberVisible("uploads", uploadsTabVisible);
+  }, [uploadsReady, uploadsTabVisible]);
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const isMobile = useIsMobile();
@@ -1270,7 +1278,12 @@ export default function Library({
   // Memoised so the memos that depend on it (sidebar, command palette)
   // don't rebuild on every Library render.
   // Peticiones and Listas only show once a request server is set up in Settings.
-  const peticionesTabVisible = peticiones.links.length > 0;
+  // Until the accounts are read, the menu keeps the entries it had last time:
+  // «Del grupo» showing up a moment later used to push the rest down.
+  const peticionesTabVisible = peticiones.loading ? wasVisible("peticiones") : peticiones.links.length > 0;
+  useEffect(() => {
+    if (!peticiones.loading) rememberVisible("peticiones", peticiones.links.length > 0);
+  }, [peticiones.loading, peticiones.links.length]);
   const peticionesOpen = usePeticionesOpenCount(peticiones.connected);
   const visibleTabs = useMemo(
     () =>
@@ -3117,6 +3130,7 @@ export default function Library({
             {activeTab === "uploads" ? (
               <UploadsTab
                 uploads={uploads}
+                ready={uploadsReady}
                 language={language}
                 writeOk={ftpWriteState}
                 onCancel={cancelUpload}
@@ -3138,7 +3152,7 @@ export default function Library({
                 }}
               />
             ) : activeTab === "discover" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<div style={{ padding: "20px 24px" }}><SkeletonCards label={t(language, "common.loading")} columns="repeat(auto-fill, minmax(140px, 1fr))" gap={16} /></div>}>
                 <DiscoverTab
                   language={language}
                   libraryKeys={discoverLibraryKeys}
@@ -3162,9 +3176,10 @@ export default function Library({
                 }}
               />
             ) : activeTab === "lists" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<div style={{ padding: "20px 24px" }}><SkeletonCollages label={t(language, "common.loading")} /></div>}>
                 <ListsTab
                   language={language}
+                  accountsLoading={peticiones.loading}
                   accounts={peticiones.connected}
                   libraryKeys={discoverLibraryKeys}
                   onOpenTitle={handleOpenFromDiscover}
@@ -3175,9 +3190,10 @@ export default function Library({
                 />
               </Suspense>
             ) : activeTab === "stats" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<div style={{ padding: "20px 24px" }}><SkeletonStats label={t(language, "common.loading")} /></div>}>
                 <StatsTab
                   language={language}
+                  accountsLoading={peticiones.loading}
                   links={peticiones.links}
                   accounts={peticiones.connected}
                   showShare={showStatsShare}
@@ -3193,6 +3209,7 @@ export default function Library({
               <DownloadsTab
                 language={language}
                 downloads={downloads}
+                ready={downloadsReady}
                 posterOf={downloadPoster}
                 cancelDownload={cancelDownload}
                 pauseDownload={pauseDownload}
@@ -3236,135 +3253,33 @@ export default function Library({
                 )}
 
                 {filtered.length === 0 && !progress && !initialLoading && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 16,
-                      padding: "40px 24px",
-                      color: "var(--color-text-muted)",
-                      textAlign: "center",
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: 64,
-                        height: 64,
-                        borderRadius: 999,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        background:
-                          "color-mix(in srgb, var(--color-primary) 12%, transparent)",
-                        color: "var(--color-primary)",
+                  <div style={{ position: "absolute", inset: 0, overflowY: "auto" }}>
+                    <LibraryEmpty
+                      language={language}
+                      reason={emptyReason({
+                        libraryEmpty: items.length === 0,
+                        sectionCount: tabItems.length,
+                        searching: filters.search.trim() !== "",
+                        filtering: hasNonSearchFilters,
+                        oneAccount: accountFilter != null,
+                      })}
+                      section={activeTab === "all" ? null : sectionTitle[activeTab]}
+                      sectionIcon={TABS.find((tab) => tab.id === activeTab)?.icon}
+                      query={filters.search.trim()}
+                      account={accounts.find((a) => a.id === accountFilter)?.name ?? "FTP"}
+                      canConfigure={canConfigure}
+                      busy={libraryBusy}
+                      onRefresh={refreshLibrary}
+                      onOpenSettings={() => setShowSettings(true)}
+                      onSeeAll={() => {
+                        const search = filters.search;
+                        switchTab("all");
+                        if (search.trim()) setFilters({ ...defaultFilters("all", prefs), search });
                       }}
-                    >
-                      <LayoutGrid
-                        size={26}
-                        strokeWidth={1.8}
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 15,
-                        fontWeight: 600,
-                        color: "var(--color-text)",
-                        maxWidth: 420,
-                      }}
-                    >
-                      {items.length === 0
-                        ? t(language, "library.noMediaStarting")
-                        : filters.search.trim() && !hasNonSearchFilters
-                          ? t(language, "library.noSearchResults", {
-                              query: filters.search.trim(),
-                            })
-                          : hasNonSearchFilters || accountFilter != null
-                            ? t(language, "library.noResultsFilters")
-                            : activeTab !== "all"
-                          ? t(language, "library.noCategory", {
-                              category: t(
-                                language,
-                                (TABS.find((tab) => tab.id === activeTab)
-                                  ?.labelKey ?? "nav.all") as never,
-                              ).toLowerCase(),
-                            })
-                          : t(language, "library.noResultsFilters")}
-                    </div>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-                      {items.length === 0 ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={refreshLibrary}
-                            style={{
-                              padding: "8px 16px",
-                              borderRadius: 999,
-                              border: "none",
-                              background: "var(--color-primary)",
-                              color: "#fff",
-                              fontSize: 13,
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 6,
-                            }}
-                          >
-                            <RefreshCw size={14} strokeWidth={2.2} aria-hidden="true" />
-                            {t(language, "library.refresh")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowSettings(true)}
-                            style={{
-                              padding: "8px 16px",
-                              borderRadius: 999,
-                              border:
-                                "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-                              background: "transparent",
-                              color: "var(--color-text)",
-                              fontSize: 13,
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 6,
-                            }}
-                          >
-                            <SettingsIcon size={14} strokeWidth={2.0} aria-hidden="true" />
-                            {t(language, "settings.title")}
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFilters(defaultFilters(activeTab, prefs));
-                            setAccountFilter(null);
-                          }}
-                          style={{
-                            padding: "8px 16px",
-                            borderRadius: 999,
-                            border:
-                              "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-                            background: "transparent",
-                            color: "var(--color-text)",
-                            fontSize: 13,
-                            fontWeight: 600,
-                            cursor: "pointer",
-                          }}
-                        >
-                          {filters.search.trim() && !hasNonSearchFilters
-                            ? t(language, "filter.clearSearch")
-                            : t(language, "filter.clear")}
-                        </button>
-                      )}
-                    </div>
+                      onClearSearch={() => setFilters({ ...filters, search: "" })}
+                      onClearFilters={() => setFilters({ ...defaultFilters(activeTab, prefs), search: filters.search })}
+                      onAllAccounts={() => setAccountFilter(null)}
+                    />
                   </div>
                 )}
               </>

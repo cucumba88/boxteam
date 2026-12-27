@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { LoaderCircle } from "lucide-react";
+import { SkeletonPoster } from "./Skeletons";
 import { useIsMobile } from "../hooks/useIsMobile";
 
 /**
@@ -31,15 +32,38 @@ function SkeletonGrid({ count = 12, caption, detail }: SkeletonGridProps) {
         padding: isMobile ? "6px 14px 0" : "24px 24px 0",
       }}
     >
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: isMobile ? "repeat(3, 1fr)" : "repeat(auto-fill, minmax(160px, 1fr))",
+          gap: isMobile ? 10 : 16,
+        }}
+      >
+        {Array.from({ length: count }, (_, i) => (
+          <SkeletonPoster key={i} />
+        ))}
+      </div>
       {caption && (
         <div
           role="status"
           aria-live="polite"
           style={{
+            // Over the cards: taking its own row made them jump up on loading.
+            position: "absolute",
+            left: "50%",
+            bottom: isMobile ? "calc(var(--mobile-tabbar-inset, 0px) + 16px)" : 28,
+            transform: "translateX(-50%)",
+            width: "max-content",
+            maxWidth: "calc(100% - 32px)",
+            boxSizing: "border-box",
+            padding: "10px 16px",
             display: "flex",
             alignItems: "center",
             gap: 10,
-            marginBottom: 18,
+            border: "1px solid var(--color-border)",
+            borderRadius: "var(--radius-lg)",
+            background: "var(--color-surface)",
+            boxShadow: "0 12px 32px rgb(0 0 0 / 0.35)",
             color: "var(--color-text)",
           }}
         >
@@ -63,40 +87,6 @@ function SkeletonGrid({ count = 12, caption, detail }: SkeletonGridProps) {
           </div>
         </div>
       )}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: isMobile ? "repeat(3, 1fr)" : "repeat(auto-fill, minmax(160px, 1fr))",
-          gap: isMobile ? 10 : 16,
-        }}
-      >
-        {Array.from({ length: count }, (_, i) => (
-          <div
-            key={i}
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "0.4rem",
-            }}
-          >
-            <div
-              className="skeleton"
-              style={{
-                aspectRatio: "2 / 3",
-                borderRadius: "var(--radius-lg)",
-              }}
-            />
-            <div
-              className="skeleton"
-              style={{ height: 12, width: "78%", borderRadius: 4 }}
-            />
-            <div
-              className="skeleton"
-              style={{ height: 10, width: "46%", borderRadius: 4 }}
-            />
-          </div>
-        ))}
-      </div>
     </div>
   );
 }

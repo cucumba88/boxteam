@@ -243,6 +243,10 @@ const messages = {
   "watchlist.statusAvailable": { es: "Disponible", en: "Available" },
   "watchlist.remove": { es: "Quitar", en: "Remove" },
   "watchlist.addTitleCta": { es: "Agregar título", en: "Add a title" },
+  "watchlist.emptyBody": {
+    es: "Añade una película o una serie y te avisamos cuando llegue al FTP. Si quieres, se descarga sola.",
+    en: "Add a film or series and we tell you when it reaches the FTP. It can download by itself too.",
+  },
   "watchlist.empty": {
     es: "Tu lista de seguimiento está vacía",
     en: "Your watchlist is empty",
@@ -253,22 +257,6 @@ const messages = {
     en: "No write permission on the FTP server",
   },
   "library.openSettings": { es: "Abrir ajustes", en: "Open Settings" },
-  "library.noMediaStarting": {
-    es: "Aún no hay nada indexado. Actualiza la librería para escanear el FTP.",
-    en: "Nothing indexed yet. Refresh the library to scan the FTP.",
-  },
-  "library.noResultsFilters": {
-    es: "Ningún resultado coincide con los filtros actuales.",
-    en: "No results match your filters.",
-  },
-  "library.noSearchResults": {
-    es: "Nada coincide con «{query}».",
-    en: "Nothing matches “{query}”.",
-  },
-  "library.noCategory": {
-    es: "No se encontraron {category}. Revisa la configuración de tipos de carpeta.",
-    en: "No {category} found. Check your folder type settings.",
-  },
 
   "filter.filters": { es: "Filtros", en: "Filters" },
   "filter.search": { es: "Buscar", en: "Search" },
@@ -617,8 +605,8 @@ const messages = {
     en: "No downloads yet",
   },
   "downloads.emptyBody": {
-    es: "Cuando envíes contenido a descargar, lo verás aquí con progreso, acciones rápidas y estado de reanudación.",
-    en: "When you queue content for download, it will appear here with progress, quick actions, and resume status.",
+    es: "Abre una película o una serie de tu biblioteca y pulsa «Descargar». Aquí verás cómo va.",
+    en: "Open a film or series in your library and press “Download”. You will follow it here.",
   },
   "downloads.activeSection": { es: "En curso", en: "In progress" },
   "downloads.activeSectionBody": {
