@@ -14,6 +14,7 @@ mod perf_bench;
 mod peticiones;
 mod plex;
 mod finale_card;
+mod request_card;
 mod poster_badge;
 mod recommend;
 mod season_folder;
@@ -276,6 +277,7 @@ pub fn run() {
             commands::link_peticiones_telegram,
             commands::disconnect_peticiones,
             commands::list_peticiones,
+            commands::get_peticion_missing_episodes,
             commands::ask_peticion,
             commands::unvote_peticion,
             commands::list_peticion_autodl,

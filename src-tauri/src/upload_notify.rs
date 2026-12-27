@@ -562,6 +562,39 @@ pub fn build_season_finale(n: &UploadNotice) -> String {
     format!("🏁 <b>{}</b>{season}\n{line}", html_escape(&n.title))
 }
 
+/// Text of the fulfilled request message. The card already shows who asked
+/// (`with_names` false); without a card, or when the name couldn't be drawn,
+/// the text says it.
+pub fn build_request_done(n: &UploadNotice, mark: &crate::uploads::PeticionMark, with_names: bool) -> String {
+    let season = request_season(&n.scope).map(|s| format!(" · Temporada {s}")).unwrap_or_default();
+    let mut out = format!("🙋 <b>{}</b>{}{season}", html_escape(&n.title), year_suffix(&n.year));
+    if with_names {
+        out.push_str(&format!("\n{}", request_line(mark)));
+    }
+    out
+}
+
+/// "Petición cumplida: la pidió ana y la votaron 3 más", on one line. Also
+/// closes the season finale message when the upload is both things.
+pub fn request_line(mark: &crate::uploads::PeticionMark) -> String {
+    let who = mark.lines().join(" ").replacen("La pidió", "la pidió", 1);
+    if who.is_empty() {
+        "Petición cumplida".to_string()
+    } else {
+        format!("Petición cumplida: {}", html_escape(&who))
+    }
+}
+
+fn request_season(scope: &Scope) -> Option<u8> {
+    match scope {
+        Scope::Episode { season, .. } => *season,
+        Scope::Batch { seasons, .. } => {
+            seasons.first().copied().filter(|first| seasons.iter().all(|s| s == first))
+        }
+        Scope::Whole => None,
+    }
+}
+
 /// Personal notice when one of *your* downloads finishes.
 pub fn build_download_done(media_title: Option<&str>, filename: &str, bytes: u64) -> String {
     let title = media_title.map(str::trim).filter(|t| !t.is_empty());
@@ -1054,6 +1087,26 @@ mod tests {
             build_season_finale(&n),
             "🏁 <b>Fargo &amp; Co</b>\nCon este episodio termina la temporada."
         );
+    }
+
+    #[test]
+    fn request_done_texts() {
+        use crate::uploads::PeticionMark;
+        let mark = |name: &str, others| PeticionMark { asked_by: Some(name.into()), others };
+        let mut n = bare(MediaKind::Movie, "Fargo & Co");
+        n.year = Some("1996".into());
+        assert_eq!(build_request_done(&n, &mark("ana", 3), false), "🙋 <b>Fargo &amp; Co</b> (1996)");
+        assert_eq!(
+            build_request_done(&n, &mark("<ana>", 3), true),
+            "🙋 <b>Fargo &amp; Co</b> (1996)\nPetición cumplida: la pidió &lt;ana&gt; y la votaron 3 más"
+        );
+        n.scope = Scope::Batch { seasons: vec![2, 2], files: 2 };
+        assert!(build_request_done(&n, &mark("ana", 0), false).ends_with(" · Temporada 2"));
+        n.scope = Scope::Batch { seasons: vec![1, 2], files: 2 };
+        assert!(!build_request_done(&n, &mark("ana", 0), false).contains("Temporada"));
+        assert_eq!(request_line(&mark("ana", 1)), "Petición cumplida: la pidió ana y la votó 1 más");
+        assert_eq!(request_line(&mark("ana", 0)), "Petición cumplida: la pidió ana");
+        assert_eq!(request_line(&PeticionMark::default()), "Petición cumplida");
     }
 
     #[test]

@@ -556,6 +556,25 @@ pub async fn send_finale_card(
     upload_photo(token, chat_id, card, caption, reply_to).await
 }
 
+/// Sends the fulfilled request card (`request_card`) built from the poster,
+/// as a reply to the upload's announcement.
+pub async fn send_request_card(
+    token: &str,
+    chat_id: &str,
+    poster_url: &str,
+    notice: &crate::upload_notify::UploadNotice,
+    mark: &crate::uploads::PeticionMark,
+    reply_to: Option<i64>,
+) -> Result<Option<i64>, String> {
+    let poster = download_poster(poster_url).await?;
+    let who = mark.clone();
+    let card = tokio::task::spawn_blocking(move || crate::request_card::render(&poster, &who))
+        .await
+        .map_err(|e| format!("Request card task failed: {e}"))??;
+    let caption = crate::upload_notify::build_request_done(notice, mark, !card.names_shown);
+    upload_photo(token, chat_id, card.jpeg, &caption, reply_to).await
+}
+
 async fn download_poster(url: &str) -> Result<Vec<u8>, String> {
     let bytes = TELEGRAM_CLIENT
         .get(url)

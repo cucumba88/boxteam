@@ -1298,6 +1298,34 @@ pub async fn is_season_finale(
     ))
 }
 
+/// Numbers of the episodes of a season that have already aired.
+pub async fn aired_episodes(api_key: &str, tmdb_id: i64, season: i64) -> Result<Vec<i64>, String> {
+    #[derive(Deserialize)]
+    struct Season {
+        #[serde(default)]
+        episodes: Vec<AiredEpisode>,
+    }
+    let url = format!("https://api.themoviedb.org/3/tv/{tmdb_id}/season/{season}?api_key={api_key}&language=es-ES");
+    let season: Season = fetch_json_with_retry(&url, "tv season episodes").await?;
+    Ok(aired_until(&season.episodes, &chrono::Utc::now().format("%Y-%m-%d").to_string()))
+}
+
+#[derive(Debug, Deserialize)]
+struct AiredEpisode {
+    episode_number: i64,
+    #[serde(default)]
+    air_date: Option<String>,
+}
+
+/// `today` as "YYYY-MM-DD". An episode without a date has not aired.
+fn aired_until(episodes: &[AiredEpisode], today: &str) -> Vec<i64> {
+    episodes
+        .iter()
+        .filter(|e| e.air_date.as_deref().is_some_and(|d| !d.is_empty() && d <= today))
+        .map(|e| e.episode_number)
+        .collect()
+}
+
 pub async fn validate_api_key(api_key: &str) -> bool {
     let url = format!("https://api.themoviedb.org/3/configuration?api_key={api_key}");
     reqwest::get(&url)
@@ -1342,6 +1370,13 @@ mod tests {
     }
 
     // ── parse_external_id ──────────────────────────────────────────────────
+
+    #[test]
+    fn only_episodes_with_a_past_date_have_aired() {
+        let ep = |n, d: Option<&str>| AiredEpisode { episode_number: n, air_date: d.map(String::from) };
+        let list = [ep(1, Some("2026-12-01")), ep(2, Some("2026-12-27")), ep(3, Some("2027-01-03")), ep(4, None), ep(5, Some(""))];
+        assert_eq!(aired_until(&list, "2026-12-27"), [1, 2]);
+    }
 
     fn eps(list: &[(i64, &str)]) -> Vec<FinaleEpisode> {
         list.iter()

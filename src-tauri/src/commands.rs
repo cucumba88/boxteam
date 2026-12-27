@@ -5664,15 +5664,23 @@ fn spawn_upload_job(
 
                         match notify_result {
                             Ok(message_id) => {
-                                let marked = {
+                                let (marked, peticion) = {
                                     let q = upload_queue.lock().unwrap();
-                                    q.items.iter().any(|i| i.id == id && i.season_finale)
+                                    q.items.iter().find(|i| i.id == id)
+                                        .map(|i| (i.season_finale, i.peticion.clone()))
+                                        .unwrap_or((false, None))
                                 };
+                                let peticion = peticion.filter(|_| config.telegram_request_done);
                                 if config.telegram_season_finale
                                     && is_finale_upload(&config.tmdb_api_key, &notice, marked).await
                                 {
                                     send_season_finale(
-                                        &tg_token, &tg_chat, &notice, poster_url.as_deref(), message_id,
+                                        &tg_token, &tg_chat, &notice, peticion.as_ref(),
+                                        poster_url.as_deref(), message_id,
+                                    ).await;
+                                } else if let Some(mark) = &peticion {
+                                    send_request_done(
+                                        &tg_token, &tg_chat, &notice, mark, poster_url.as_deref(), message_id,
                                     ).await;
                                 }
                             }
@@ -5747,15 +5755,20 @@ async fn is_finale_upload(
 }
 
 /// Season finale card, as a reply to the episode's announcement. Without a
-/// poster, or if the card fails, the same text goes out on its own.
+/// poster, or if the card fails, the same text goes out on its own. When the
+/// episode also answers a request, one more line says so: one card, not two.
 async fn send_season_finale(
     token: &str,
     chat_id: &str,
     notice: &crate::upload_notify::UploadNotice,
+    peticion: Option<&crate::uploads::PeticionMark>,
     poster_url: Option<&str>,
     reply_to: Option<i64>,
 ) {
-    let text = crate::upload_notify::build_season_finale(notice);
+    let mut text = crate::upload_notify::build_season_finale(notice);
+    if let Some(mark) = peticion {
+        text.push_str(&format!("\n🙋 {}", crate::upload_notify::request_line(mark)));
+    }
     if let Some(url) = poster_url {
         match crate::telegram::send_finale_card(token, chat_id, url, &text, reply_to).await {
             Ok(_) => return,
@@ -5764,6 +5777,28 @@ async fn send_season_finale(
     }
     if let Err(e) = crate::telegram::send_message_replying(token, chat_id, &text, reply_to).await {
         eprintln!("[upload] season finale notify failed: {e}");
+    }
+}
+
+/// Fulfilled request card, as a reply to the upload's announcement. Without a
+/// poster, or if the card fails, a text says the same.
+async fn send_request_done(
+    token: &str,
+    chat_id: &str,
+    notice: &crate::upload_notify::UploadNotice,
+    mark: &crate::uploads::PeticionMark,
+    poster_url: Option<&str>,
+    reply_to: Option<i64>,
+) {
+    if let Some(url) = poster_url {
+        match crate::telegram::send_request_card(token, chat_id, url, notice, mark, reply_to).await {
+            Ok(_) => return,
+            Err(e) => eprintln!("[upload] request card failed, sending text only: {e}"),
+        }
+    }
+    let text = crate::upload_notify::build_request_done(notice, mark, true);
+    if let Err(e) = crate::telegram::send_message_replying(token, chat_id, &text, reply_to).await {
+        eprintln!("[upload] request notify failed: {e}");
     }
 }
 
@@ -5789,6 +5824,7 @@ pub async fn queue_upload(
     video_encoder: Option<String>,
     bit_depth: Option<u8>,
     season_finale: Option<bool>,
+    peticion: Option<crate::uploads::PeticionMark>,
     account_id: Option<i64>,
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
     db: tauri::State<'_, crate::db::Db>,
@@ -5828,6 +5864,7 @@ pub async fn queue_upload(
             .filter(|e| !e.is_empty());
         item.bit_depth = bit_depth.filter(|&b| (8..=16).contains(&b));
         item.season_finale = season_finale.unwrap_or(false);
+        item.peticion = peticion;
         q.place_new(id);
         q.items.iter().find(|i| i.id == id).cloned().ok_or("Upload not found")?
     };
@@ -6369,6 +6406,18 @@ pub async fn disconnect_peticiones(
     account_id: Option<i64>,
 ) -> Result<(), String> {
     crate::peticiones::disconnect(&state, Who::new(0, account_id)).await.map_err(String::from)
+}
+
+/// Aired episodes a requested season still lacks (upload form).
+#[tauri::command]
+pub async fn get_peticion_missing_episodes(
+    state: tauri::State<'_, crate::db::Db>,
+    account_id: i64,
+    tmdb_id: i64,
+    season: i64,
+    uhd: bool,
+) -> Result<Vec<i64>, String> {
+    crate::peticiones::missing_episodes(&state, account_id, tmdb_id, season, uhd).await
 }
 
 #[tauri::command]

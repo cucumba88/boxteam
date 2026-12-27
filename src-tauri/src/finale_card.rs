@@ -6,7 +6,7 @@
 //! rendering: it blurs and darkens the poster as the background, puts the
 //! sharp poster on the left and the lettering on the right.
 
-use image::{imageops, GrayImage, ImageFormat, Luma, Rgb, RgbImage};
+use image::{imageops, GrayImage, ImageFormat, Luma, Rgb, RgbImage, RgbaImage};
 use std::io::Cursor;
 
 const TITLE: &[u8] = include_bytes!("../assets/telegram/finale-title.png");
@@ -36,19 +36,25 @@ pub fn render(poster: &[u8]) -> Result<Vec<u8>, String> {
     let title = image::load_from_memory_with_format(TITLE, ImageFormat::Png)
         .map_err(|e| format!("title decode failed: {e}"))?
         .to_rgba8();
+    compose(&poster, &title)
+}
+
+/// The blurred background, the sharp poster on the left and `title` (any
+/// transparent lettering) on the right, encoded as JPEG.
+pub(crate) fn compose(poster: &RgbImage, title: &RgbaImage) -> Result<Vec<u8>, String> {
     let (w, h) = poster.dimensions();
     if w == 0 || h == 0 {
         return Err("poster is empty".to_string());
     }
 
-    let mut card = background(&poster);
+    let mut card = background(poster);
 
     // Posters are 2:3; anything wider is cropped to that so the lettering
     // always has its place.
     let cover_h = CARD_H - 2 * MARGIN;
     let cover_w = CARD_W - 2 * MARGIN - GAP - title.width();
     let cover_w = (((w as f32) * (cover_h as f32) / (h as f32)).round() as u32).clamp(1, cover_w);
-    let cover = image::DynamicImage::ImageRgb8(poster)
+    let cover = image::DynamicImage::ImageRgb8(poster.clone())
         .resize_to_fill(cover_w, cover_h, imageops::FilterType::Lanczos3)
         .to_rgb8();
     let mask = rounded_mask(cover_w, cover_h, CORNER);

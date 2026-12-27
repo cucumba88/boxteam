@@ -76,6 +76,9 @@ pub struct UploadItem {
     /// leaves it to TMDB (see `tmdb::is_season_finale`).
     #[serde(default)]
     pub season_finale: bool,
+    /// The upload answers a request: detected or marked in the upload form.
+    #[serde(default)]
+    pub peticion: Option<PeticionMark>,
     /// The app quit while this upload was running. Its saved byte count may
     /// lag behind what the server got, so the next start resumes from any
     /// prefix of this file the server kept (see `ftp::upload_file`).
@@ -92,6 +95,34 @@ pub struct UploadItem {
     pub season: Option<u8>,
     #[serde(default)]
     pub episode: Option<u8>,
+}
+
+/// Who is behind the request an upload answers, for its Telegram card.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeticionMark {
+    /// `None` when the form was marked by hand without saying which request.
+    #[serde(default)]
+    pub asked_by: Option<String>,
+    /// How many voted for it besides who asked.
+    #[serde(default)]
+    pub others: i64,
+}
+
+impl PeticionMark {
+    /// "La pidió ana" and "y la votaron 3 más", as far as they are known.
+    pub fn lines(&self) -> Vec<String> {
+        let Some(name) = self.asked_by.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
+            return Vec::new();
+        };
+        let mut out = vec![format!("La pidió {name}")];
+        match self.others {
+            i64::MIN..=0 => {}
+            1 => out.push("y la votó 1 más".to_string()),
+            n => out.push(format!("y la votaron {n} más")),
+        }
+        out
+    }
 }
 
 /// Which show an upload belongs to, when it is an episode: the TMDB id when
@@ -245,6 +276,7 @@ impl UploadQueue {
             video_encoder: None,
             bit_depth: None,
             season_finale: false,
+            peticion: None,
             interrupted: false,
             series_key: None,
             season: None,

@@ -2,7 +2,8 @@
 # Renders the Telegram 4K bands (1040x140, 2x of the 520x70 design) from
 # band.html, and the season finale lettering (684x592, transparent) from
 # finale.html, with headless Chrome or Brave (macOS fonts: Arial Black, Avenir
-# Next Condensed). "render.sh finale" renders only the lettering.
+# Next Condensed). "render.sh finale" renders only that lettering, and
+# "render.sh request" only the fulfilled request one (request.html).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$(cd "$here/../../src-tauri/assets" && pwd)/telegram"
@@ -22,6 +23,12 @@ render() {
     --force-device-scale-factor=2 --window-size=520,70 \
     --screenshot="$out/$name.png" "file://$html" >/dev/null 2>&1
 }
+render_request() {
+  "$browser" --headless=new --disable-gpu --hide-scrollbars \
+    --default-background-color=00000000 \
+    --force-device-scale-factor=2 --window-size=342,146 \
+    --screenshot="$out/request-title.png" "file://$here/request.html" >/dev/null 2>&1
+}
 render_finale() {
   "$browser" --headless=new --disable-gpu --hide-scrollbars \
     --default-background-color=00000000 \
@@ -29,10 +36,16 @@ render_finale() {
     --screenshot="$out/finale-title.png" "file://$here/finale.html" >/dev/null 2>&1
 }
 mkdir -p "$out"
+if [ "${1:-}" = "request" ]; then
+  render_request
+  ls -l "$out"
+  exit
+fi
 if [ "${1:-}" != "finale" ]; then
   render band-4k ""
   render band-4k-dv "DOLBY VISION"
   render band-4k-hdr10plus "HDR10+"
 fi
 render_finale
+[ "${1:-}" = "finale" ] || render_request
 ls -l "$out"

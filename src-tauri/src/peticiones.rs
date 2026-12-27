@@ -899,6 +899,33 @@ pub fn library_report(rows: &[TaggedRow]) -> LibraryReport {
     }
 }
 
+/// Aired episodes of a requested season that the library still lacks (in
+/// 2160p when `uhd`), so the upload form knows whether an upload completes it.
+pub async fn missing_episodes(db: &Db, account_id: i64, tmdb_id: i64, season: i64, uhd: bool) -> Result<Vec<i64>, String> {
+    let api_key = db.load_config()?.tmdb_api_key;
+    if api_key.is_empty() {
+        return Err("Falta la clave de TMDB.".into());
+    }
+    let aired = crate::tmdb::aired_episodes(&api_key, tmdb_id, season).await?;
+    if aired.is_empty() {
+        return Err("TMDB no tiene los episodios de esta temporada.".into());
+    }
+    // The same FTP accounts that count when the server closes requests.
+    let targets = crate::accounts::report_targets(&db.ftp_accounts()?);
+    let ids = targets.into_values().find(|ids| ids.contains(&account_id)).unwrap_or_else(|| vec![account_id]);
+    Ok(still_missing(&aired, &library_report(&db.tagged_library_rows(&ids)?), tmdb_id, season, uhd))
+}
+
+fn still_missing(aired: &[i64], library: &LibraryReport, tmdb_id: i64, season: i64, uhd: bool) -> Vec<i64> {
+    let have = library
+        .tv
+        .iter()
+        .find(|s| s.tmdb_id == tmdb_id && s.season == season)
+        .map(|s| if uhd { s.episodes_uhd.as_slice() } else { s.episodes.as_slice() })
+        .unwrap_or_default();
+    aired.iter().copied().filter(|e| !have.contains(e)).collect()
+}
+
 #[derive(Deserialize)]
 struct SyncResult {
     #[serde(default)]
@@ -987,6 +1014,17 @@ mod tests {
         );
         let json = serde_json::to_value(&r).expect("json");
         assert_eq!(json["tv"][0]["episodes"], serde_json::json!([1, 2, 3]));
+    }
+
+    #[test]
+    fn missing_episodes_depend_on_the_quality_asked_for() {
+        let library = LibraryReport {
+            tv: vec![LibrarySeason { tmdb_id: 7, season: 2, episodes: vec![1, 2], episodes_uhd: vec![1] }],
+            ..Default::default()
+        };
+        assert_eq!(still_missing(&[1, 2, 3], &library, 7, 2, false), [3]);
+        assert_eq!(still_missing(&[1, 2, 3], &library, 7, 2, true), [2, 3]);
+        assert_eq!(still_missing(&[1, 2, 3], &library, 7, 1, false), [1, 2, 3]);
     }
 
     #[test]
