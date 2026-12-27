@@ -51,7 +51,7 @@ function SkeletonGrid({ count = 12, caption, detail }: SkeletonGridProps) {
             // Over the cards: taking its own row made them jump up on loading.
             position: "absolute",
             left: "50%",
-            bottom: isMobile ? "calc(var(--mobile-tabbar-inset, 0px) + 16px)" : 28,
+            bottom: isMobile ? "calc(var(--mobile-tabbar-height) + 16px)" : 28,
             transform: "translateX(-50%)",
             width: "max-content",
             maxWidth: "calc(100% - 32px)",

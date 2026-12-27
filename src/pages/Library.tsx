@@ -737,6 +737,8 @@ export default function Library({
   // user scrolling takes over quickly.
   const [pinnedLetter, setPinnedLetter] = useState<string | null>(null);
   const pinTimerRef = useRef<number | null>(null);
+  const [plexSettled, setPlexSettled] = useState(false);
+  const settlePlex = useCallback(() => setPlexSettled(true), []);
   const [moreOpen, setMoreOpen] = useState(false);
   // «Biblioteca» goes back to the kind you were looking at.
   const lastLibraryTab = useRef<TabId>("all");
@@ -3126,7 +3128,7 @@ export default function Library({
           <div className="mobile-library-bar">
             {pageTabs}
             {accounts.length > 1 && accountFilterRow}
-            {!selecting && (
+            {!selecting && (initialLoading || tabItems.length > 0) && (
               <div className="mobile-library-tools">
                 <PhoneSort language={language} value={filters.sort} onChange={(sort) => setFilters({ ...filters, sort })} />
                 {viewModes && <ViewSwitch label={viewLabel} modes={viewModes} />}
@@ -3252,8 +3254,11 @@ export default function Library({
                 onToggleCheck={toggleWatchlistCheck}
                 onOpenAdd={() => setWatchlistShowAdd(true)}
                 onVisibleIdsChange={handleWatchlistVisibleIds}
+                topLoading={!plexSettled}
                 top={
                   <PlexInbox
+                    settled={plexSettled}
+                    onSettled={settlePlex}
                     language={language}
                     watchlist={watchlist}
                     accounts={peticiones.connected}
