@@ -2,6 +2,7 @@
   "name": "boxteam",
   "private": true,
   "version": "0.30.0",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",

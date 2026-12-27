@@ -105,4 +105,10 @@ La base de datos `library.db` está en la carpeta de datos de la app (`boxteam/`
 
 ## Licencia
 
-Este repositorio aún no tiene archivo de licencia.
+BoxTeam se publica con la [licencia MIT](LICENSE): puedes usarla, copiarla, modificarla, distribuirla y venderla, siempre que conserves el aviso de copyright y el texto de la licencia. Se ofrece sin garantía.
+
+La licencia cubre el código de BoxTeam, no lo que pertenece a terceros:
+
+- Los logos y nombres de plataformas de streaming, TMDB e IMDb son marcas de sus dueños.
+- La fuente Inter usa la [SIL Open Font License 1.1](src-tauri/assets/fonts/inter-LICENSE.txt).
+- Las dependencias conservan sus propias licencias.
