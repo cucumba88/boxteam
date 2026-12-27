@@ -65,11 +65,13 @@ export default function DiscoverRow({
     });
   };
 
-  // New items (another platform or media type) start the row from the left.
+  // Another platform or media type starts the row from the left; fresher
+  // titles for the same row leave it where it is.
   useEffect(() => {
+    // Braces: newer browsers return a promise, which React would call.
     scroller.current?.scrollTo({ left: 0 });
-    updateEdges();
-  }, [items]);
+  }, [query.mediaType, query.provider]);
+  useEffect(updateEdges, [items]);
 
   const page = (dir: 1 | -1) => {
     const el = scroller.current;

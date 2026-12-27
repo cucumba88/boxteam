@@ -291,9 +291,11 @@ export default function DiscoverTab({
           marginBottom: 12,
         }}
       >
-        <p style={{ margin: 0, fontSize: 14, color: "var(--color-text-muted)" }}>
-          {es ? "Primero lo tuyo, después lo nuevo y lo que llega" : "Yours first, then what's new and what's coming"}
-        </p>
+        {!isMobile && (
+          <p style={{ margin: 0, fontSize: 14, color: "var(--color-text-muted)" }}>
+            {es ? "Primero lo tuyo, después lo nuevo y lo que llega" : "Yours first, then what's new and what's coming"}
+          </p>
+        )}
         <div
           role="tablist"
           aria-label={es ? "Tipo de contenido" : "Content type"}
