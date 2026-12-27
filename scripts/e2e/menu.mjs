@@ -262,11 +262,21 @@ try {
   // ── Welcome ──
   const next = (page) => page.locator(".welcome footer .ui-btn--primary").click();
   const hello = await open({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 }, true);
-  const items = () => hello.locator(".shell-sidebar-nav .shell-sidebar-item-label").allTextContents();
+  const items = () => hello.locator(".shell-sidebar > .shell-sidebar-nav .shell-sidebar-item-label").allTextContents();
   await check("welcome: «Ahora no» leaves everything as it was, for good", async () => {
     await hello.locator(".welcome").waitFor();
     const before = await items();
     await shot(hello, "welcome-desktop-menu");
+    // The previews are the real menu: level, with icons, Biblioteca lit.
+    const previews = await hello.locator(".welcome-mode .preview").evaluateAll((all) =>
+      all.map((el) => ({
+        top: Math.round(el.getBoundingClientRect().top),
+        icons: el.querySelectorAll(".shell-sidebar-item svg").length > 5,
+        lit: el.querySelector(".shell-sidebar-item.active")?.textContent.startsWith("Biblioteca"),
+      })),
+    );
+    assert.equal(previews.length, 3);
+    assert.ok(previews.every((p) => p.icons && p.lit && p.top === previews[0].top), JSON.stringify(previews));
     await hello.locator(".welcome-mode", { hasText: "Completo" }).click();
     assert.equal((await items()).length, 12);
     await next(hello);
@@ -303,6 +313,11 @@ try {
     await box.getByRole("group", { name: "Vista de Series" }).getByText("Episodios").click();
     await box.getByText("Un orden distinto en cada sección").click();
     await box.locator("details label").filter({ has: hello.getByText("Series", { exact: true }) }).locator("select").selectOption("year-desc");
+    const boxes = await hello.locator(".pf-each select").evaluateAll((all) => all.map((el) => el.getBoundingClientRect()).map(({ top, bottom, left }) => ({ top, bottom, left })));
+    assert.ok(boxes.every((a) => boxes.every((b) => a === b || a.left !== b.left || Math.abs(a.top - b.top) > a.bottom - a.top + 10)), "the lists stick together");
+    await hello.locator(".welcome-body").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await shot(hello, "welcome-desktop-sorts");
+    await hello.locator(".welcome summary").click();
     await shot(hello, "welcome-desktop-library");
     await next(hello);
     await box.getByRole("button", { name: "Grandes" }).click();
@@ -418,6 +433,9 @@ try {
     await hello.locator(".pf-colors").getByRole("button", { name: "Naranja" }).click();
     await hello.getByRole("button", { name: "Medianos" }).click();
     await shot(hello, "settings-look");
+    await hello.getByRole("button", { name: /^Preferencias/ }).last().click();
+    await hello.locator("#settings-field-1").scrollIntoViewIfNeeded();
+    await shot(hello, "settings-prefs");
     assert.equal(await hello.evaluate(() => document.documentElement.dataset.accent), "orange");
   });
   await check("no page errors", async () => assert.deepEqual(pageErrors, []));

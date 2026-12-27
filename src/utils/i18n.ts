@@ -76,7 +76,6 @@ const messages = {
   "personal.posterInfo.year": { es: "Año", en: "Year" },
   "personal.posterInfo.rating": { es: "Nota", en: "Rating" },
   "personal.posterInfo.extra": { es: "Tamaño e idiomas", en: "Size and languages" },
-  "personal.sampleTitle": { es: "Título", en: "Title" },
   "personal.genres": { es: "Géneros", en: "Genres" },
   "personal.platforms": { es: "Plataformas", en: "Platforms" },
   "welcome.skip": { es: "Ahora no", en: "Not now" },
@@ -96,6 +95,10 @@ const messages = {
   "menu.compactHint": {
     es: "Lo justo: Películas, Series y las demás van dentro de Biblioteca; Descargas y Subidas, dentro de Transferencias.",
     en: "Just the essentials: Movies, TV Shows and the rest are inside Library; Downloads and Uploads, inside Transfers.",
+  },
+  "menu.compactHintShort": {
+    es: "Lo justo: Películas, Series y las demás van dentro de Biblioteca.",
+    en: "Just the essentials: Movies, Series and the rest go inside Library.",
   },
   "menu.compactHintPhone": {
     es: "La barra de siempre. Películas, Series y las demás van dentro de Biblioteca.",

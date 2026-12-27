@@ -68,26 +68,18 @@ interface Props {
   headerSlot?: ReactNode;
 }
 
-export default function AppSidebar({
-  sections,
-  onOpenSettings,
-  settingsLabel,
-  settingsActive = false,
-  users,
-  footerSlot,
-  collapsedFooterSlot,
-  headerSlot,
-}: Props) {
-  const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed());
+interface SidebarMenuProps {
+  sections: SidebarSection[];
+  settingsActive?: boolean;
+  collapsed?: boolean;
+}
 
+/** The sections of the menu; the welcome draws its previews with it too. */
+export function SidebarMenu({ sections, settingsActive = false, collapsed = false }: SidebarMenuProps) {
   // Open from the start when the section on screen is one of those inside.
   const [moreOpen, setMoreOpen] = useState(() =>
     sections.some((section) => section.items.some((item) => item.children && item.active)),
   );
-
-  useEffect(() => {
-    writeCollapsed(collapsed);
-  }, [collapsed]);
 
   const renderItem = (item: SidebarItem, inside = false): ReactNode => {
     const Icon = item.icon;
@@ -120,6 +112,34 @@ export default function AppSidebar({
   };
 
   return (
+    <div className="shell-sidebar-nav">
+      {sections.map((section) => (
+        <div key={section.id} className="shell-sidebar-section">
+          {section.label && <div className="shell-sidebar-section-label">{section.label}</div>}
+          {section.items.map((item) => renderItem(item))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function AppSidebar({
+  sections,
+  onOpenSettings,
+  settingsLabel,
+  settingsActive = false,
+  users,
+  footerSlot,
+  collapsedFooterSlot,
+  headerSlot,
+}: Props) {
+  const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed());
+
+  useEffect(() => {
+    writeCollapsed(collapsed);
+  }, [collapsed]);
+
+  return (
     <aside className={`shell-sidebar${collapsed ? " collapsed" : ""}`}>
       <div className="shell-sidebar-header">
         {!collapsed && (
@@ -145,14 +165,7 @@ export default function AppSidebar({
         {collapsed && headerSlot}
       </div>
 
-      <div className="shell-sidebar-nav">
-        {sections.map((section) => (
-          <div key={section.id} className="shell-sidebar-section">
-            {section.label && <div className="shell-sidebar-section-label">{section.label}</div>}
-            {section.items.map((item) => renderItem(item))}
-          </div>
-        ))}
-      </div>
+      <SidebarMenu sections={sections} settingsActive={settingsActive} collapsed={collapsed} />
 
       <div className="shell-sidebar-footer">
         {users && (

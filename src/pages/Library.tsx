@@ -8,7 +8,7 @@ import { accountOf, accountsByTitle, compareVersions, fileKey, titleGroupKey } f
 import { checkWritableAccounts, useFtpAccounts } from "../features/accounts/accountsStore";
 import { useAccountFilter } from "../features/accounts/useAccountFilter";
 import { MAIN_ACCOUNT } from "../features/accounts/types";
-import { matchesHdrFilter } from "../utils/techTags";
+import { matchesHdrFilter, uhdBadge } from "../utils/techTags";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FTP_CONFIG_SAVED_EVENT } from "../components/FtpPermissionsPanel";
 import { createPortal } from "react-dom";
@@ -41,8 +41,8 @@ import { MobileTabBar, MoreSheet, type WebAccount } from "../shell/MobileNav";
 import PhoneSort from "../shell/PhoneSort";
 import SectionTabs from "../shell/SectionTabs";
 import ViewSwitch, { type ViewMode } from "../shell/ViewSwitch";
-import { isKind, isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry } from "../shell/navGroups";
-import { useMenu } from "../shell/menuPrefs";
+import { isKind, isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry, type NavGroup } from "../shell/navGroups";
+import { useMenu, type MenuPrefs } from "../shell/menuPrefs";
 import { navName } from "../shell/navNames";
 import WelcomeWizard from "../features/welcome/WelcomeWizard";
 import { useWelcomeOpen } from "../features/welcome/welcomeState";
@@ -2100,14 +2100,15 @@ export default function Library({
     showZero: showZero[entry.id] ?? (isLibraryTab(entry.tabs[0]) && !initialLoading),
     children: entry.children?.map(menuItem),
   });
-  const sidebarSections: SidebarSection[] = menuGroups.map((group) => ({
-    id: group.id,
-    label: groupLabels[group.id],
-    items: group.entries.map(menuItem),
-  }));
-  const phoneNav = mobileNav(visibleTabIds, menu);
+  const sectionsOf = (groups: NavGroup[]): SidebarSection[] =>
+    groups.map((group) => ({
+      id: group.id,
+      label: groupLabels[group.id],
+      items: group.entries.map(menuItem),
+    }));
+  const sidebarSections = sectionsOf(menuGroups);
   // Totals are noise in the bar: only pending transfers get a badge there.
-  const barItems = phoneNav.bar.map((entry) => {
+  const barItem = (entry: NavEntry) => {
     const view = entryView(entry);
     const short = entry.id === "classic" ? "nav.classicsShort" : entry.id === "classic_tv" ? "nav.classicTvShort" : null;
     return {
@@ -2115,8 +2116,22 @@ export default function Library({
       label: short ? t(language, short) : view.label,
       count: isTransferTab(entry.tabs[0]) ? view.count : undefined,
     };
-  });
-  const moreItems = phoneNav.more.map(entryView);
+  };
+  const phoneItems = (prefs: MenuPrefs) => {
+    const { bar, more } = mobileNav(visibleTabIds, prefs);
+    return { bar: bar.map(barItem), more: more.map(entryView) };
+  };
+  const { bar: barItems, more: moreItems } = phoneItems(menu);
+  /** What the welcome shows of a menu before it is chosen. */
+  const previewMenu = (prefs: MenuPrefs) => ({ sections: sectionsOf(sidebarGroups(visibleTabIds, prefs)), ...phoneItems(prefs) });
+  // Their own posters, so that Ajustes and the welcome show the real thing.
+  const samplesOpen = showSettings || welcomeOpen;
+  const samples = useMemo(() => {
+    if (!samplesOpen) return [];
+    const withPoster = items.filter((item) => item.tmdb_poster).slice(0, 400);
+    const uhd = withPoster.find((item) => uhdBadge(item.resolution, item.hdr));
+    return deduplicateByTitle(uhd ? [uhd, ...withPoster] : withPoster, defaultAccount).slice(0, 10);
+  }, [samplesOpen, items, defaultAccount]);
 
   // ─── Command palette items ────────────────────────────────────────────
   // Library item search for the palette, in its own memo: folding 4 000
@@ -3046,6 +3061,7 @@ export default function Library({
               canUpload={uploadsTabVisible}
               visibleTabs={visibleTabIds}
               uploadsNote={uploadsNote}
+              samples={samples}
               focusSection={settingsFocus}
               uploadQueueMode={uploadQueueMode}
               onUploadQueueModeChange={canSeeUploads ? (on) => void setUploadQueueMode(on) : undefined}
@@ -3581,6 +3597,8 @@ export default function Library({
           onAllView={setAllView}
           onLanguage={setLanguage}
           onDone={applyPrefs}
+          previewMenu={previewMenu}
+          samples={samples}
         />
       )}
       {/* One question at a time: its own offer waits for the welcome. */}

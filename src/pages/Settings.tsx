@@ -88,6 +88,7 @@ import {
 } from "../features/settings/settingsNav";
 import ApiKeysGuideLink from "../components/ApiKeysGuideLink";
 import { AccentField, PosterFields, TasteFields } from "../features/settings/PersonalFields";
+import type { MediaItem } from "../hooks/useIndexing";
 import MenuEditor from "../features/settings/MenuEditor";
 import SettingsNavMenu, {
   type SettingsIndexEntry,
@@ -541,7 +542,7 @@ function PreferencesSection({ language }: { language: AppLanguage }) {
               display: "grid",
               gridTemplateColumns:
                 "repeat(auto-fit, minmax(200px, 1fr))",
-              gap: 10,
+              gap: "16px 20px",
             }}
           >
             {sortableTabIds.map((tab) => (
@@ -953,6 +954,7 @@ export default function Settings({
   canUpload = false,
   visibleTabs,
   uploadsNote,
+  samples,
   focusSection = null,
   uploadQueueMode,
   onUploadQueueModeChange,
@@ -967,6 +969,8 @@ export default function Settings({
   onUploadQueueModeChange?: (on: boolean) => void;
   /** FTP write probe passed: shows the Telegram bot setup guide. */
   canUpload?: boolean;
+  /** Titles of the library, for the poster options. */
+  samples: MediaItem[];
   /** The sections this install shows, for Ajustes › Menú. */
   visibleTabs: TabId[];
   /** Why «Subidas» is missing, for those who could have it. */
@@ -1973,7 +1977,7 @@ export default function Settings({
               </div>
               <div className="pf-fields" style={{ marginTop: 18 }}>
                 <AccentField language={language} />
-                <PosterFields language={language} />
+                <PosterFields language={language} samples={samples} />
               </div>
             </SectionCard>
 

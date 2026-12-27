@@ -1,9 +1,9 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import Toggle from "../../components/Toggle";
+import type { MediaItem } from "../../hooks/useIndexing";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { setMark4kPosters, useMark4kPosters } from "../../lib/posterBadges";
-import { POSTER_LAYOUT } from "../../lib/posterSize";
 import { GENRE_MAP } from "../../utils/genres";
 import { t } from "../../utils/i18n";
 import type { AppLanguage } from "../../utils/mediaLanguage";
@@ -11,6 +11,7 @@ import { PROVIDER_BY_ID } from "../../utils/providers";
 import { ACCENTS, POSTER_SIZES, usePrefs, writePrefs } from "../../utils/userPrefs";
 import PlatformBadge from "../discover/PlatformBadge";
 import { DISCOVER_PLATFORMS } from "../discover/types";
+import { PosterPreview } from "./Previews";
 import "./personalFields.css";
 
 // The personal options that both Ajustes and the welcome show.
@@ -101,32 +102,17 @@ export function AccentField({ language }: { language: AppLanguage }) {
   );
 }
 
-export function PosterFields({ language }: { language: AppLanguage }) {
+export function PosterFields({ language, samples }: { language: AppLanguage; samples: MediaItem[] }) {
   const { posterSize, posterInfo } = usePrefs();
   const isMobile = useIsMobile();
   const mark4k = useMark4kPosters();
   // A phone has room for them only on big posters.
   const roomForExtra = isMobile ? posterSize === "large" : posterSize !== "small";
   const parts = (["title", "year", "rating", "extra"] as const).filter((id) => id !== "extra" || roomForExtra);
-  const meta = [
-    posterInfo.year && "2024",
-    posterInfo.rating && "★ 7,8",
-    posterInfo.extra && roomForExtra && "12 GB · ES",
-  ].filter(Boolean);
-  const { min, phoneColumns } = POSTER_LAYOUT[posterSize];
-  const sample = { "--pf-min": `${min * 0.62}px`, "--pf-columns": phoneColumns } as CSSProperties;
 
   return (
     <>
-      <div className="pf-sample" style={sample} aria-hidden="true">
-        {Array.from({ length: 8 }, (_, i) => (
-          <div key={i}>
-            <span className="pf-poster">{mark4k && i % 3 === 0 && <b>4K</b>}</span>
-            {posterInfo.title && <span className="pf-title">{t(language, "personal.sampleTitle")}</span>}
-            {meta.length > 0 && <span className="pf-meta">{meta.join(" · ")}</span>}
-          </div>
-        ))}
-      </div>
+      <PosterPreview language={language} samples={samples} />
       <Choice
         label={t(language, "personal.posterSize")}
         options={POSTER_SIZES.map((id) => ({ id, label: t(language, `personal.posterSize.${id}`) }))}

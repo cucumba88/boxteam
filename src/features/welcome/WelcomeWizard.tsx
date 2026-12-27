@@ -3,20 +3,22 @@ import { createPortal } from "react-dom";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { SORT_OPTIONS } from "../../components/FilterBar";
 import Button from "../../components/ui/Button";
+import type { MediaItem } from "../../hooks/useIndexing";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useTheme } from "../../hooks/useTheme";
 import { useBackClose } from "../../lib/backClose";
 import { formSelectStandard } from "../../lib/formStyles";
 import { setMark4kPosters, useMark4kPosters } from "../../lib/posterBadges";
-import { DEFAULT_MENU, setMenu, useMenu } from "../../shell/menuPrefs";
-import { pickMode, sidebarGroups } from "../../shell/navGroups";
+import { setMenu, useMenu, type MenuPrefs } from "../../shell/menuPrefs";
+import { pickMode } from "../../shell/navGroups";
 import { navName } from "../../shell/navNames";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { SORTABLE_TABS, TABS, type TabId } from "../../utils/tabs";
 import { usePrefs, writePrefs, type SortKey, type UserPrefs } from "../../utils/userPrefs";
 import { t } from "../../utils/i18n";
-import { MENU_MODES, MenuOrder } from "../settings/MenuEditor";
+import { MENU_MODES, MenuOrder, modeHint } from "../settings/MenuEditor";
 import { AccentField, Choice, PosterFields, Switch, TasteFields } from "../settings/PersonalFields";
+import { AppPreview, BarPreview, MenuPreview, type MenuLook } from "../settings/Previews";
 import { finishWelcome } from "./welcomeState";
 import "./welcome.css";
 
@@ -41,12 +43,16 @@ interface WelcomeWizardProps {
   onLanguage: (language: AppLanguage) => void;
   /** Finished: the page behind takes the order and views that changed. */
   onDone: (before: UserPrefs) => void;
+  /** Any menu, as this install would show it. */
+  previewMenu: (menu: MenuPrefs) => MenuLook;
+  /** Titles of the library, for the posters. */
+  samples: MediaItem[];
 }
 
 /** First time after the update, and again from Ajustes › Menú: everything
  *  that can be made yours on this device. Every choice is applied at once;
  *  «Ahora no» puts everything back. A new personal option belongs here too. */
-export default function WelcomeWizard({ language, visible, allView, onAllView, onLanguage, onDone }: WelcomeWizardProps) {
+export default function WelcomeWizard({ language, visible, allView, onAllView, onLanguage, onDone, previewMenu, samples }: WelcomeWizardProps) {
   const menu = useMenu();
   const prefs = usePrefs();
   const { theme, setTheme } = useTheme();
@@ -123,27 +129,19 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
         <div className="welcome-body">
           {step === "menu" && (
             <div className="welcome-modes" role="group" aria-labelledby={titleId}>
-              {MENU_MODES.map((mode) => (
-                <button
-                  key={mode.id}
-                  type="button"
-                  className="welcome-mode"
-                  aria-pressed={menu.mode === mode.id}
-                  onClick={() => setMenu(pickMode(mode.id, menu))}
-                >
-                  <strong>{t(language, mode.label)}</strong>
-                  <span>{t(language, mode.id === "custom" ? "welcome.customHint" : isMobile ? mode.phoneHint : mode.hint)}</span>
-                  {!isMobile && mode.id !== "custom" && (
-                    <span className="welcome-preview" aria-hidden="true">
-                      {sidebarGroups(visible, { ...DEFAULT_MENU, mode: mode.id })
-                        .flatMap((group) => group.entries)
-                        .map((entry) => (
-                          <span key={entry.id}>{navName(language, entry.id)}</span>
-                        ))}
-                    </span>
-                  )}
-                </button>
-              ))}
+              {MENU_MODES.map((mode) => {
+                const look = previewMenu({ ...menu, ...pickMode(mode.id, menu) });
+                const picked = menu.mode === mode.id;
+                return (
+                  <div key={mode.id} className="welcome-mode" data-picked={picked}>
+                    <button type="button" aria-pressed={picked} onClick={() => setMenu(pickMode(mode.id, menu))}>
+                      <strong>{t(language, mode.label)}</strong>
+                      <span>{t(language, mode.id === "custom" ? "welcome.customHint" : modeHint(mode, isMobile, visible))}</span>
+                    </button>
+                    {isMobile ? <BarPreview language={language} look={look} unfolded={picked} /> : <MenuPreview look={look} />}
+                  </div>
+                );
+              })}
             </div>
           )}
           {step === "order" && <MenuOrder language={language} visible={visible} />}
@@ -198,24 +196,26 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
               </label>
               <details>
                 <summary>{t(language, "welcome.sortEach")}</summary>
-                {SORTABLE_TABS.filter((id) => visible.includes(id)).map((id) => (
-                  <label key={id}>
-                    <span>{navName(language, id)}</span>
-                    <select
-                      style={formSelectStandard}
-                      value={prefs.defaultSort[id]}
-                      onChange={(e) => writePrefs({ defaultSort: { ...prefs.defaultSort, [id]: e.target.value as SortKey } })}
-                    >
-                      {sorts}
-                    </select>
-                  </label>
-                ))}
+                <div className="pf-each">
+                  {SORTABLE_TABS.filter((id) => visible.includes(id)).map((id) => (
+                    <label key={id}>
+                      <span>{navName(language, id)}</span>
+                      <select
+                        style={formSelectStandard}
+                        value={prefs.defaultSort[id]}
+                        onChange={(e) => writePrefs({ defaultSort: { ...prefs.defaultSort, [id]: e.target.value as SortKey } })}
+                      >
+                        {sorts}
+                      </select>
+                    </label>
+                  ))}
+                </div>
               </details>
             </div>
           )}
           {step === "posters" && (
             <div className="pf-fields">
-              <PosterFields language={language} />
+              <PosterFields language={language} samples={samples} />
             </div>
           )}
           {step === "tastes" && (
@@ -225,6 +225,7 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
           )}
           {step === "look" && (
             <div className="pf-fields">
+              <AppPreview language={language} samples={samples} look={previewMenu(menu)} />
               <Choice
                 label={t(language, "settings.uiLanguage")}
                 options={[{ id: "es", label: "Español" }, { id: "en", label: "English" }]}
