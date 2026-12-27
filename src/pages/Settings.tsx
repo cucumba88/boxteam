@@ -25,7 +25,6 @@ import {
 } from "lucide-react";
 import AppIcon from "../components/AppIcon";
 import Toggle from "../components/Toggle";
-import { setMark4kPosters, useMark4kPosters } from "../lib/posterBadges";
 import { useQualityProfiles } from "../features/watchlist/useQualityProfiles";
 import type { QualityProfile } from "../features/watchlist/types";
 import {
@@ -63,7 +62,7 @@ import {
   type TabId,
 } from "../utils/tabs";
 import {
-  resetPrefs,
+  DEFAULT_PREFS,
   usePrefs,
   writePrefs,
   type SortKey,
@@ -88,6 +87,7 @@ import {
   type SettingsGroupId,
 } from "../features/settings/settingsNav";
 import ApiKeysGuideLink from "../components/ApiKeysGuideLink";
+import { AccentField, PosterFields, TasteFields } from "../features/settings/PersonalFields";
 import MenuEditor from "../features/settings/MenuEditor";
 import SettingsNavMenu, {
   type SettingsIndexEntry,
@@ -213,44 +213,6 @@ const subtextStyle: React.CSSProperties = {
 };
 
 /** Ajustes › Apariencia: per-device switch for the gold 4K poster badge. */
-function Mark4kPostersRow({ language }: { language: AppLanguage }) {
-  const mark4k = useMark4kPosters();
-  return (
-    <div
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 16,
-        marginTop: 16,
-        paddingTop: 14,
-        borderTop:
-          "1px solid color-mix(in srgb, var(--color-border) 70%, transparent)",
-      }}
-    >
-      <div>
-        <div
-          style={{
-            fontSize: 14,
-            fontWeight: 600,
-            color: "var(--color-text)",
-            marginBottom: 2,
-          }}
-        >
-          {t(language, "settings.mark4kPosters")}
-        </div>
-        <div style={subtextStyle}>{t(language, "settings.mark4kPostersDesc")}</div>
-      </div>
-      <Toggle
-        label={t(language, "settings.mark4kPosters")}
-        checked={mark4k}
-        onChange={setMark4kPosters}
-      />
-    </div>
-  );
-}
-
-
 
 const sectionCardStyle: React.CSSProperties = {
   borderRadius: "var(--radius-lg)",
@@ -512,6 +474,10 @@ function SettingsSlot({
 // ProfileEditor + form helpers live in ../features/watchlist/ProfileEditor.tsx
 // so the watchlist add flow can reuse them when no profile exists yet.
 
+/** What «Restablecer valores» puts back: this card, not Apariencia. */
+const { defaultTab, defaultSort, defaultMovieView, defaultTvView, showTrailers, tastes } = DEFAULT_PREFS;
+const RESET = { defaultTab, defaultSort, defaultMovieView, defaultTvView, showTrailers, tastes };
+
 function PreferencesSection({ language }: { language: AppLanguage }) {
   const prefs = usePrefs();
   const sortableTabIds: SortableTab[] = SORTABLE_TABS;
@@ -541,7 +507,7 @@ function PreferencesSection({ language }: { language: AppLanguage }) {
   return (
     <SectionCard
       group="general"
-      keywords="pestaña inicial orden vista predeterminada tráiler trailer youtube default tab sort view"
+      keywords="pestaña inicial orden vista predeterminada tráiler trailer youtube gustos géneros plataformas favoritas descubrir default tab sort view tastes genres platforms discover"
       icon={SlidersHorizontal}
       title={t(language, "settings.preferencesTitle")}
       description={t(language, "settings.preferencesDescription")}
@@ -678,10 +644,18 @@ function PreferencesSection({ language }: { language: AppLanguage }) {
           />
         </div>
 
+        <div className="pf-fields">
+          <div>
+            <span style={labelStyle}>{t(language, "welcome.tastesTitle")}</span>
+            <div style={subtextStyle}>{t(language, "welcome.tastesText")}</div>
+          </div>
+          <TasteFields language={language} />
+        </div>
+
         <div style={{ display: "flex", justifyContent: "flex-end" }}>
           <button
             type="button"
-            onClick={() => resetPrefs()}
+            onClick={() => writePrefs(RESET)}
             style={{
               background: "none",
               border: "none",
@@ -1912,7 +1886,7 @@ export default function Settings({
           <div style={{ display: "grid", gap: 16 }}>
             <SectionCard
               group="general"
-              keywords="tema oscuro claro sistema idioma español inglés theme dark light language spanish english"
+              keywords="tema oscuro claro sistema idioma español inglés color morado azul verde pósters carátulas tamaño grande pequeño título año nota 4k theme dark light language spanish english accent colour posters size"
               icon={Palette}
               title={t(language, "settings.appearanceTitle")}
               description={t(language, "settings.appearanceDescription")}
@@ -1997,7 +1971,10 @@ export default function Settings({
                   ))}
                 </div>
               </div>
-              <Mark4kPostersRow language={language} />
+              <div className="pf-fields" style={{ marginTop: 18 }}>
+                <AccentField language={language} />
+                <PosterFields language={language} />
+              </div>
             </SectionCard>
 
             <SectionCard

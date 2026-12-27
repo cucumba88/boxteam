@@ -12,6 +12,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { MediaItem } from "../hooks/useIndexing";
 import type { DownloadItem } from "../hooks/useDownloads";
 import { savedScroll, useScrollMemory } from "../hooks/useScrollMemory";
+import { POSTER_LAYOUT } from "../lib/posterSize";
+import { usePrefs, type PosterInfo } from "../utils/userPrefs";
 import MediaCard from "./MediaCard";
 import { firstCharBucket } from "../utils/alphaJump";
 import { getLocalizedTitle, type AppLanguage } from "../utils/mediaLanguage";
@@ -23,12 +25,14 @@ export interface JumpRequest {
   tick: number;
 }
 
-const MIN_CARD_WIDTH = 160;
-// Phones get three posters per row whatever their width.
+// Phones get a fixed number of posters per row whatever their width.
 const PHONE_WIDTH = 520;
-const PHONE_COLUMNS = 3;
 const PADDING_BOTTOM = 104; // ~6.5rem, room for the pagination-less floating UI
-const META_OVERHEAD = 46; // gap + title line + meta row
+/** Height under the poster: the gap, the title line and the meta row. */
+function metaHeight(info: PosterInfo): number {
+  const meta = info.year || info.rating || info.extra;
+  return info.title ? (meta ? 46 : 28) : meta ? 27 : 0;
+}
 const VISIBLE_RANGE_DEBOUNCE_MS = 150;
 
 /** One array per account, so a card's props don't change on every render. */
@@ -117,29 +121,31 @@ export default memo(function VirtualMediaGrid({
     return () => ro.disconnect();
   }, []);
 
+  const { posterSize, posterInfo } = usePrefs();
+  const layout = POSTER_LAYOUT[posterSize];
   const phone = containerWidth > 0 && containerWidth <= PHONE_WIDTH;
   const gap = phone ? 10 : 16;
   const paddingX = phone ? 14 : 24;
   const paddingTop = phone ? 6 : 24;
 
   const columns = useMemo(() => {
-    if (phone) return PHONE_COLUMNS;
+    if (phone) return layout.phoneColumns;
     const usable = Math.max(0, containerWidth - paddingX * 2);
     if (usable <= 0) return 1;
-    return Math.max(1, Math.floor((usable + gap) / (MIN_CARD_WIDTH + gap)));
-  }, [containerWidth, phone, gap, paddingX]);
+    return Math.max(1, Math.floor((usable + gap) / (layout.min + gap)));
+  }, [containerWidth, phone, gap, paddingX, layout]);
 
   const rowCount = Math.ceil(items.length / columns);
 
   const cardWidth = useMemo(() => {
     const usable = Math.max(0, containerWidth - paddingX * 2);
-    if (usable <= 0 || columns <= 0) return MIN_CARD_WIDTH;
+    if (usable <= 0 || columns <= 0) return layout.min;
     return (usable - gap * (columns - 1)) / columns;
-  }, [containerWidth, columns, gap, paddingX]);
+  }, [containerWidth, columns, gap, paddingX, layout]);
 
   const rowHeight = useMemo(
-    () => cardWidth * 1.5 + META_OVERHEAD + gap,
-    [cardWidth, gap],
+    () => cardWidth * 1.5 + metaHeight(posterInfo) + gap,
+    [cardWidth, gap, posterInfo],
   );
 
   const rowVirtualizer = useVirtualizer({
@@ -370,7 +376,10 @@ export default memo(function VirtualMediaGrid({
                     showFileSize={showFileSize}
                     disableQuickAction={disableQuickAction}
                     selectionMode={selecting}
-                    compact={phone}
+                    compact={phone ? columns > 2 : posterSize === "small"}
+                    tiny={phone && columns > 3}
+                    large={posterSize === "large"}
+                    info={posterInfo}
                     onDownload={handleMediaDownload}
                     onSelect={handleMediaSelect}
                   />

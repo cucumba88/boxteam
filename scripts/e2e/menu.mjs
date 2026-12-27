@@ -50,7 +50,8 @@ const media = Array.from({ length: 24 }, (_, k) => {
     filename: `Film.${i}.2020.1080p.WEB-DL.mkv`,
     title: `Film ${i}`,
     year: 2000 + i,
-    resolution: "1080p",
+    resolution: i % 5 === 0 ? "2160p" : "1080p",
+    release_type: "WEB-DL",
     tmdb_id: 1000 + i,
     tmdb_type: "movie",
     media_type: ["movie", "tv", "classic", "documentary"][k % 4],
@@ -76,6 +77,17 @@ const STATIC = {
   "/api/settings/has-config": true,
   "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es" },
   "/api/indexing/status": { running: false },
+  "/api/discover": [35, 18, 27, 28, 12, 80, 53, 16].map((genre, i) => ({
+    id: i + 1,
+    media_type: "movie",
+    title: `Estreno ${i + 1}`,
+    release_date: "2026-12-20",
+    event_date: "2026-12-20",
+    poster_path: `/poster${i + 1}.jpg`,
+    genres: [genre],
+    providers: i % 2 ? [337] : [],
+    popularity: 1,
+  })),
 };
 
 const executablePath = process.env.BOXTEAM_E2E_BROWSER;
@@ -257,7 +269,17 @@ try {
     await shot(hello, "welcome-desktop-menu");
     await hello.locator(".welcome-mode", { hasText: "Completo" }).click();
     assert.equal((await items()).length, 12);
+    await next(hello);
+    await hello.getByLabel("Orden por defecto").selectOption("title-asc");
+    await next(hello);
+    await hello.getByRole("button", { name: "Grandes" }).click();
+    await next(hello);
+    await hello.getByRole("switch", { name: "Mostrar tráilers" }).click();
+    await hello.getByRole("button", { name: "Rosa" }).click();
+    for (let i = 0; i < 3; i += 1) await hello.locator(".welcome footer").getByRole("button", { name: "Atrás" }).click();
     await hello.getByRole("button", { name: "Ahora no" }).click();
+    const kept = await hello.evaluate(() => JSON.parse(localStorage.getItem("boxteam.prefs.v1")));
+    assert.deepEqual([kept.defaultSort.all, kept.showTrailers, kept.posterSize, kept.accent], ["added-desc", true, "medium", "violet"]);
     assert.deepEqual(await items(), before);
     await hello.reload();
     await hello.waitForSelector("[data-alpha] img");
@@ -270,18 +292,82 @@ try {
     await hello.getByRole("button", { name: "Abrir el asistente" }).click();
     await hello.locator(".welcome-mode", { hasText: "A mi gusto" }).click();
     await next(hello);
-    await hello.getByText("Paso 2 de 3").waitFor();
+    await hello.getByText("Paso 2 de 6").waitFor();
     await hello.locator(".welcome").getByRole("switch", { name: "Mostrar Listas en el menú" }).click();
     await shot(hello, "welcome-desktop-order");
     await next(hello);
-    await hello.locator(".welcome").getByRole("button", { name: "Descubrir" }).click();
-    await hello.locator(".welcome").getByRole("button", { name: "Claro" }).click();
-    await shot(hello, "welcome-desktop-start");
+    const box = hello.locator(".welcome");
+    await box.getByLabel("Al abrir, empezar en").selectOption("discover");
+    await box.getByLabel("Orden por defecto").selectOption("title-asc");
+    await box.getByRole("group", { name: "Vista de Biblioteca" }).getByText("Archivos").click();
+    await box.getByRole("group", { name: "Vista de Series" }).getByText("Episodios").click();
+    await box.getByText("Un orden distinto en cada sección").click();
+    await box.locator("details label").filter({ has: hello.getByText("Series", { exact: true }) }).locator("select").selectOption("year-desc");
+    await shot(hello, "welcome-desktop-library");
+    await next(hello);
+    await box.getByRole("button", { name: "Grandes" }).click();
+    await box.getByRole("group", { name: "Debajo del póster" }).getByText("Nota").click();
+    await box.getByRole("switch", { name: "Marcar pósters 4K" }).click();
+    await shot(hello, "welcome-desktop-posters");
+    await next(hello);
+    await box.getByRole("button", { name: "English" }).click();
+    await box.getByText("Step 5 of 6").waitFor();
+    await box.getByRole("button", { name: "Español" }).click();
+    await box.getByRole("button", { name: "Claro" }).click();
+    await box.getByRole("button", { name: "Turquesa" }).click();
+    await box.getByRole("switch", { name: "Mostrar tráilers" }).click();
+    await shot(hello, "welcome-desktop-look");
+    await next(hello);
+    await box.getByRole("button", { name: "Terror" }).click();
+    await box.getByRole("button", { name: "Netflix" }).click();
+    await shot(hello, "welcome-desktop-tastes");
     await next(hello);
     assert.equal(await hello.locator(".welcome").count(), 0);
     assert.ok((await items()).includes("Más"));
     assert.equal(await hello.evaluate(() => document.documentElement.dataset.theme), "light");
-    assert.equal(await hello.evaluate(() => JSON.parse(localStorage.getItem("boxteam.prefs.v1")).defaultTab), "discover");
+    const saved = await hello.evaluate(() => ({
+      ...JSON.parse(localStorage.getItem("boxteam.prefs.v1")),
+      all: localStorage.getItem("boxteam-all-view"),
+      mark4k: localStorage.getItem("boxteam_mark_4k_posters"),
+    }));
+    assert.deepEqual(
+      [saved.defaultTab, saved.defaultSort.all, saved.defaultSort.tv, saved.defaultTvView, saved.showTrailers, saved.all, saved.mark4k],
+      ["discover", "title-asc", "year-desc", "episodes", false, "files", "0"],
+    );
+    assert.deepEqual(
+      [saved.posterSize, saved.posterInfo, saved.accent, saved.tastes],
+      ["large", { title: true, year: true, rating: false, extra: true }, "teal", { genres: [27], platforms: [8] }],
+    );
+    assert.equal(await hello.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--color-primary").trim()), "#0f766e");
+  });
+  await check("posters: big ones, without the rating", async () => {
+    await hello.locator(".shell-sidebar-nav").getByRole("button", { name: "Biblioteca" }).first().click();
+    const card = hello.locator("[data-alpha]").first();
+    await card.locator("img").first().waitFor();
+    assert.ok((await card.boundingBox()).width >= 230);
+    assert.ok(!(await card.textContent()).includes("7.0"));
+    await shot(hello, "posters-large");
+  });
+  await check("posters: only the cover, and small", async () => {
+    await hello.evaluate(() => {
+      const prefs = JSON.parse(localStorage.getItem("boxteam.prefs.v1"));
+      localStorage.setItem("boxteam.prefs.v1", JSON.stringify({ ...prefs, posterSize: "small", posterInfo: { title: false, year: false, rating: false, extra: false } }));
+    });
+    await hello.reload();
+    await hello.locator(".shell-sidebar-nav").getByRole("button", { name: "Biblioteca" }).first().click();
+    const card = hello.locator("[data-alpha]").first();
+    await card.locator("img").first().waitFor();
+    const box = await card.boundingBox();
+    assert.ok(box.width < 150 && Math.abs(box.height - box.width * 1.5) < 4, JSON.stringify(box));
+    await shot(hello, "posters-small");
+  });
+  await check("Descubrir starts with their tastes", async () => {
+    await hello.goto(`http://localhost:${port}/descubrir`);
+    const first = hello.locator("[data-discover-card]").first();
+    await first.waitFor();
+    assert.equal(await first.getAttribute("data-discover-card"), "movie:3");
+    assert.equal(await hello.locator("[data-platform-chip]").nth(1).getAttribute("data-platform-chip"), "8");
+    await shot(hello, "discover-tastes");
   });
   const pocket = await open({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, true);
   await check("welcome, phone: fits, and back goes step by step", async () => {
@@ -294,8 +380,17 @@ try {
     assert.ok(await inside());
     await shot(pocket, "welcome-phone-order");
     await next(pocket);
-    await shot(pocket, "welcome-phone-start");
-    for (const step of ["Paso 2 de 3", "Paso 1 de 3"]) {
+    await shot(pocket, "welcome-phone-library");
+    assert.ok(await inside());
+    await next(pocket);
+    await shot(pocket, "welcome-phone-posters");
+    assert.ok(await inside());
+    await next(pocket);
+    await shot(pocket, "welcome-phone-look");
+    await next(pocket);
+    await shot(pocket, "welcome-phone-tastes");
+    assert.ok(await inside());
+    for (const step of ["Paso 5 de 6", "Paso 4 de 6", "Paso 3 de 6", "Paso 2 de 6", "Paso 1 de 6"]) {
       await pocket.goBack();
       await pocket.getByText(step).waitFor();
       await pocket.waitForTimeout(100);
@@ -303,6 +398,27 @@ try {
     await pocket.goBack();
     await pocket.locator(".welcome").waitFor({ state: "detached" });
     await pocket.waitForSelector("[data-alpha] img");
+  });
+  await check("phone: four small posters per row, or two big ones", async () => {
+    for (const [size, perRow] of [["small", 4], ["large", 2]]) {
+      await pocket.evaluate((posterSize) => {
+        localStorage.setItem("boxteam.welcome.v1", "1");
+        localStorage.setItem("boxteam.prefs.v1", JSON.stringify({ posterSize }));
+      }, size);
+      await pocket.reload();
+      await pocket.waitForSelector("[data-alpha] img");
+      const tops = await pocket.locator("[data-alpha]").evaluateAll((all) => all.map((el) => Math.round(el.getBoundingClientRect().top)));
+      assert.equal(tops.filter((top) => top === tops[0]).length, perRow);
+      await shot(pocket, `phone-posters-${size}`);
+    }
+  });
+  await check("Ajustes › Apariencia has colour and posters", async () => {
+    await hello.locator(".shell-sidebar-footer").getByRole("button", { name: "Ajustes" }).click();
+    await hello.getByRole("button", { name: /^Apariencia Tema/ }).click();
+    await hello.locator(".pf-colors").getByRole("button", { name: "Naranja" }).click();
+    await hello.getByRole("button", { name: "Medianos" }).click();
+    await shot(hello, "settings-look");
+    assert.equal(await hello.evaluate(() => document.documentElement.dataset.accent), "orange");
   });
   await check("no page errors", async () => assert.deepEqual(pageErrors, []));
 } finally {

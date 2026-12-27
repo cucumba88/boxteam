@@ -41,20 +41,15 @@
   font-size: 14px;
   line-height: 1.5;
 }
+.welcome-body > .welcome-later {
+  margin-top: 18px;
+}
 .welcome-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 2px 26px 20px;
-}
-.welcome h3 {
-  margin: 0 0 10px;
-  font-size: 14px;
-}
-.welcome-options + h3,
-.welcome-options + .welcome-later {
-  margin-top: 22px;
 }
 .welcome footer {
   display: flex;
@@ -107,32 +102,6 @@
   font-size: 11.5px;
   line-height: 1.35;
 }
-.welcome-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.welcome-options button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 0 15px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  color: var(--color-text);
-  font: inherit;
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.welcome-options button[aria-pressed="true"] {
-  border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
-  color: var(--color-primary);
-}
-
 @media (max-width: 767px) {
   .welcome-backdrop {
     place-items: end stretch;
@@ -153,9 +122,6 @@
   }
   .welcome-mode {
     font-size: 14px;
-  }
-  .welcome-options button {
-    min-height: 44px;
   }
   .welcome footer {
     padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px));

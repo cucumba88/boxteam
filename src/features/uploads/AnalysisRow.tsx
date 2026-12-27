@@ -1234,7 +1234,7 @@ export default function AnalysisRow({
                   }}
                   style={{
                     background: showFixSearch
-                      ? "rgba(124,110,247,0.15)"
+                      ? "color-mix(in srgb, var(--color-primary) 15%, transparent)"
                       : "var(--color-surface-2)",
                     border: `1px solid ${showFixSearch ? "var(--color-primary)" : "var(--color-border)"}`,
                     borderRadius: "var(--radius)",
@@ -1305,7 +1305,7 @@ export default function AnalysisRow({
                     alignItems: "center",
                     gap: 5,
                     background: showFixSearch
-                      ? "rgba(124,110,247,0.15)"
+                      ? "color-mix(in srgb, var(--color-primary) 15%, transparent)"
                       : "var(--color-surface-2)",
                     border: `1px solid ${showFixSearch ? "var(--color-primary)" : "var(--color-border)"}`,
                     borderRadius: "var(--radius)",
@@ -1448,7 +1448,7 @@ export default function AnalysisRow({
                       borderRadius: "var(--radius-full)",
                       border: `1px solid ${active ? "var(--color-primary)" : "var(--color-border)"}`,
                       background: active
-                        ? "rgba(124,110,247,0.15)"
+                        ? "color-mix(in srgb, var(--color-primary) 15%, transparent)"
                         : "var(--color-surface-2)",
                       color: active
                         ? "var(--color-primary)"
@@ -2014,7 +2014,7 @@ export default function AnalysisRow({
                   alignItems: "center",
                   gap: 5,
                   background: showBrowser
-                    ? "rgba(124,110,247,0.15)"
+                    ? "color-mix(in srgb, var(--color-primary) 15%, transparent)"
                     : "var(--color-surface-2)",
                   border: `1px solid ${showBrowser ? "var(--color-primary)" : "var(--color-border)"}`,
                   borderRadius: "var(--radius)",

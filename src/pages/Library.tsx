@@ -162,6 +162,7 @@ import {
 import {
   readLanguagePref,
   usePrefs,
+  readPrefs,
   writeLanguagePref,
   type UserPrefs,
 } from "../utils/userPrefs";
@@ -2071,6 +2072,15 @@ export default function Library({
   const menuEntries = menuGroups.flatMap((group) => group.entries);
   // On the desktop the tabs of a page go away once the menu has them all.
   const libraryInMenu = !isMobile && visibleTabIds.filter(isKind).every((id) => menuEntries.some((entry) => entry.id === id));
+  // The page on screen takes only what the welcome changed.
+  const applyPrefs = (before: UserPrefs) => {
+    const now = readPrefs();
+    if (now.defaultMovieView !== before.defaultMovieView) setMovieView(now.defaultMovieView);
+    if (now.defaultTvView !== before.defaultTvView) setTvView(now.defaultTvView);
+    if (!isSortableTab(activeTab)) return;
+    const sort = now.defaultSort[activeTab];
+    if (sort !== before.defaultSort[activeTab]) setFilters((current) => ({ ...current, sort }));
+  };
   const uploadsNote =
     !canSeeUploads || uploadsTabVisible || (isTauri() ? ftpWriteState === null : !uploadsReady)
       ? undefined
@@ -3563,7 +3573,16 @@ export default function Library({
           </div>,
           document.body,
         )}
-      {welcomeOpen && !initialLoading && !peticiones.loading && <WelcomeWizard language={language} visible={visibleTabIds} />}
+      {welcomeOpen && !initialLoading && !peticiones.loading && (
+        <WelcomeWizard
+          language={language}
+          visible={visibleTabIds}
+          allView={allView}
+          onAllView={setAllView}
+          onLanguage={setLanguage}
+          onDone={applyPrefs}
+        />
+      )}
       {/* One question at a time: its own offer waits for the welcome. */}
       <TelegramLinkPrompt language={language} links={peticiones.links} auto={!welcomeOpen} />
     </AppShell>
