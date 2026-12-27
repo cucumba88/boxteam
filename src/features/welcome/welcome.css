@@ -48,14 +48,6 @@
   overscroll-behavior: contain;
   padding: 2px 26px 20px;
 }
-.welcome h3 {
-  margin: 0 0 10px;
-  font-size: 14px;
-}
-.welcome-options + h3,
-.welcome-options + .welcome-later {
-  margin-top: 22px;
-}
 .welcome footer {
   display: flex;
   justify-content: space-between;
@@ -107,6 +99,41 @@
   font-size: 11.5px;
   line-height: 1.35;
 }
+.welcome-fields,
+.welcome-fields details[open] {
+  display: grid;
+  gap: 14px;
+}
+.welcome-fields label,
+.welcome-field,
+.welcome-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.welcome-fields select {
+  width: min(280px, 60%) !important;
+  min-height: 40px;
+}
+.welcome-fields summary {
+  width: fit-content;
+  padding: 4px 0;
+  color: var(--color-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.welcome-switch small {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+}
 .welcome-options {
   display: flex;
   flex-wrap: wrap;
@@ -154,6 +181,15 @@
   .welcome-mode {
     font-size: 14px;
   }
+  .welcome-fields label,
+  .welcome-field {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .welcome-fields select {
+    width: 100% !important;
+  }
+  .welcome-fields select,
   .welcome-options button {
     min-height: 44px;
   }

@@ -30,8 +30,8 @@ const messages = {
   "welcome.step": { es: "Paso {step} de {total}", en: "Step {step} of {total}" },
   "welcome.menuTitle": { es: "¿Cómo quieres el menú?", en: "How do you want the menu?" },
   "welcome.menuText": {
-    es: "Ahora puedes elegirlo en cada dispositivo. Son un par de preguntas.",
-    en: "You can now choose it on each device. It's just a couple of questions.",
+    es: "Deja BoxTeam a tu manera en este dispositivo. Son unas pocas preguntas.",
+    en: "Make BoxTeam yours on this device. It's just a few questions.",
   },
   "welcome.customHint": {
     es: "Tú eliges qué secciones salen y en qué orden. Lo haces en el paso siguiente.",
@@ -42,8 +42,15 @@ const messages = {
     es: "Usa las flechas para ordenar y quita lo que no uses. Lo que quites sigue en «Más» o dentro de Biblioteca.",
     en: "Use the arrows to sort, and take out what you don't use. It stays in More or inside Library.",
   },
-  "welcome.startTitle": { es: "Últimos detalles", en: "Last details" },
-  "welcome.startText": { es: "Con qué se abre BoxTeam y con qué aspecto.", en: "What BoxTeam opens with, and how it looks." },
+  "welcome.libraryTitle": { es: "Tu biblioteca", en: "Your library" },
+  "welcome.libraryText": { es: "Con qué se abre BoxTeam y cómo se ven las listas.", en: "What BoxTeam opens with, and how lists look." },
+  "welcome.lookTitle": { es: "Aspecto", en: "Look" },
+  "welcome.lookText": { es: "Idioma, tema y lo que sale en pósters y fichas.", en: "Language, theme, and what posters and detail pages show." },
+  "welcome.allView": { es: "Vista de Biblioteca", en: "Library view" },
+  "welcome.mark4kHint": { es: "Distintivo dorado «4K» en la esquina del póster.", en: "Gold “4K” badge in the corner of the poster." },
+  "welcome.trailersHint": { es: "Botón Tráiler en las fichas. Se conecta a YouTube solo al pulsarlo.", en: "Trailer button on detail pages. It connects to YouTube only when pressed." },
+  "welcome.sortEach": { es: "Un orden distinto en cada sección", en: "A different sort in each section" },
+  "welcome.sortMixed": { es: "Distinto en cada sección", en: "Different in each section" },
   "welcome.startSection": { es: "Al abrir, empezar en", en: "Start in" },
   "welcome.later": {
     es: "Podrás cambiarlo cuando quieras en Ajustes › General.",

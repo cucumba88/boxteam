@@ -257,7 +257,15 @@ try {
     await shot(hello, "welcome-desktop-menu");
     await hello.locator(".welcome-mode", { hasText: "Completo" }).click();
     assert.equal((await items()).length, 12);
+    await next(hello);
+    await hello.getByLabel("Orden por defecto").selectOption("title-asc");
+    await next(hello);
+    await hello.getByRole("switch", { name: "Mostrar tráilers" }).click();
+    await hello.getByRole("button", { name: "Atrás" }).click();
+    await hello.getByRole("button", { name: "Atrás" }).click();
     await hello.getByRole("button", { name: "Ahora no" }).click();
+    const kept = await hello.evaluate(() => JSON.parse(localStorage.getItem("boxteam.prefs.v1")));
+    assert.deepEqual([kept.defaultSort.all, kept.showTrailers], ["added-desc", true]);
     assert.deepEqual(await items(), before);
     await hello.reload();
     await hello.waitForSelector("[data-alpha] img");
@@ -270,18 +278,39 @@ try {
     await hello.getByRole("button", { name: "Abrir el asistente" }).click();
     await hello.locator(".welcome-mode", { hasText: "A mi gusto" }).click();
     await next(hello);
-    await hello.getByText("Paso 2 de 3").waitFor();
+    await hello.getByText("Paso 2 de 4").waitFor();
     await hello.locator(".welcome").getByRole("switch", { name: "Mostrar Listas en el menú" }).click();
     await shot(hello, "welcome-desktop-order");
     await next(hello);
-    await hello.locator(".welcome").getByRole("button", { name: "Descubrir" }).click();
-    await hello.locator(".welcome").getByRole("button", { name: "Claro" }).click();
-    await shot(hello, "welcome-desktop-start");
+    const box = hello.locator(".welcome");
+    await box.getByLabel("Al abrir, empezar en").selectOption("discover");
+    await box.getByLabel("Orden por defecto").selectOption("title-asc");
+    await box.getByRole("group", { name: "Vista de Biblioteca" }).getByText("Archivos").click();
+    await box.getByRole("group", { name: "Vista de Series" }).getByText("Episodios").click();
+    await box.getByText("Un orden distinto en cada sección").click();
+    await box.locator("details label").filter({ has: hello.getByText("Series", { exact: true }) }).locator("select").selectOption("year-desc");
+    await shot(hello, "welcome-desktop-library");
+    await next(hello);
+    await box.getByRole("button", { name: "English" }).click();
+    await box.getByText("Step 4 of 4").waitFor();
+    await box.getByRole("button", { name: "Español" }).click();
+    await box.getByRole("button", { name: "Claro" }).click();
+    await box.getByRole("switch", { name: "Marcar pósters 4K" }).click();
+    await box.getByRole("switch", { name: "Mostrar tráilers" }).click();
+    await shot(hello, "welcome-desktop-look");
     await next(hello);
     assert.equal(await hello.locator(".welcome").count(), 0);
     assert.ok((await items()).includes("Más"));
     assert.equal(await hello.evaluate(() => document.documentElement.dataset.theme), "light");
-    assert.equal(await hello.evaluate(() => JSON.parse(localStorage.getItem("boxteam.prefs.v1")).defaultTab), "discover");
+    const saved = await hello.evaluate(() => ({
+      ...JSON.parse(localStorage.getItem("boxteam.prefs.v1")),
+      all: localStorage.getItem("boxteam-all-view"),
+      mark4k: localStorage.getItem("boxteam_mark_4k_posters"),
+    }));
+    assert.deepEqual(
+      [saved.defaultTab, saved.defaultSort.all, saved.defaultSort.tv, saved.defaultTvView, saved.showTrailers, saved.all, saved.mark4k],
+      ["discover", "title-asc", "year-desc", "episodes", false, "files", "0"],
+    );
   });
   const pocket = await open({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, true);
   await check("welcome, phone: fits, and back goes step by step", async () => {
@@ -294,8 +323,11 @@ try {
     assert.ok(await inside());
     await shot(pocket, "welcome-phone-order");
     await next(pocket);
-    await shot(pocket, "welcome-phone-start");
-    for (const step of ["Paso 2 de 3", "Paso 1 de 3"]) {
+    await shot(pocket, "welcome-phone-library");
+    assert.ok(await inside());
+    await next(pocket);
+    await shot(pocket, "welcome-phone-look");
+    for (const step of ["Paso 3 de 4", "Paso 2 de 4", "Paso 1 de 4"]) {
       await pocket.goBack();
       await pocket.getByText(step).waitFor();
       await pocket.waitForTimeout(100);
