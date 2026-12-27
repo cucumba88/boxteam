@@ -122,9 +122,17 @@ test("a <!-- telegram --> block in the notes replaces the summary", () => {
 });
 
 test("release is complete only with Windows and Linux files", () => {
-  assert.deepEqual(missingAssets([{ name: "BoxTeam_0.18.0_amd64.deb" }]), ["Windows (.exe)"]);
+  assert.deepEqual(missingAssets([{ name: "BoxTeam_0.18.0_amd64.deb" }]), ["Windows (.exe)", "macOS (.dmg)"]);
   assert.deepEqual(
     missingAssets([{ name: "BoxTeam_0.18.0_x64-setup.exe" }, { name: "BoxTeam_0.18.0_amd64.AppImage" }]),
+    ["macOS (.dmg)"],
+  );
+  assert.deepEqual(
+    missingAssets([
+      { name: "BoxTeam_0.18.0_x64-setup.exe" },
+      { name: "BoxTeam_0.18.0_amd64.AppImage" },
+      { name: "BoxTeam_0.18.0_universal.dmg" },
+    ]),
     [],
   );
 });

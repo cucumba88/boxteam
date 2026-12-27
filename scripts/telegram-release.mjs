@@ -4,8 +4,9 @@
 // and a link to the release page.
 //
 // Run by .github/workflows/telegram-release.yml whenever a build of a v* tag
-// finishes. It only posts once the release is complete (.exe and Linux
-// packages attached, Docker build finished) and only once per release: after
+// finishes, and by release-mac.sh when the Mac installer is the last to
+// arrive. It only posts once the release is complete (.exe, Linux packages and
+// .dmg attached, Docker build finished) and only once per release: after
 // posting it appends a hidden marker to the release notes.
 //
 // To skip the announcement for a release, put <!-- no-telegram --> anywhere
@@ -310,6 +311,8 @@ export function missingAssets(assets) {
   const missing = [];
   if (!names.some((n) => /\.exe$/i.test(n))) missing.push("Windows (.exe)");
   if (!names.some((n) => /\.(AppImage|deb)$/i.test(n))) missing.push("Linux (AppImage/.deb)");
+  // Built by hand on a Mac (release-mac.sh), so it can arrive after the rest.
+  if (!names.some((n) => /\.dmg$/i.test(n))) missing.push("macOS (.dmg)");
   return missing;
 }
 

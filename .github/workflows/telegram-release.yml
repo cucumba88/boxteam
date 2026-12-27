@@ -6,7 +6,8 @@ name: Telegram release
 #
 # Runs after a successful Release run (release.yml) of a v* tag: by then every
 # check and build has passed and the release has been published. The script
-# still checks the release is complete (.exe + Linux packages attached) and
+# still checks the release is complete (.exe, Linux packages and .dmg attached;
+# if the Mac one is late, scripts/release-mac.sh runs this again) and
 # posts once per release (scripts/telegram-release.mjs leaves a hidden marker
 # in the release notes). To skip one release, add <!-- no-telegram --> to
 # its notes; the next announced release then also carries its notes.
