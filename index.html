@@ -13,12 +13,13 @@
     />
     <meta name="theme-color" content="#0d0d0f" />
     <meta name="color-scheme" content="dark light" />
-    <!-- iOS standalone-app metadata: hides the Safari chrome when launched
-         from the home screen, and tells iOS the status bar should adopt the
-         dark app background instead of the default white. -->
+    <!-- iOS home-screen app. The status bar must stay "default": with
+         "black-translucent", iOS 26 lays a dark blur over the top of the page
+         (see .status-bar-tint). iOS reads this when the app is added to the
+         home screen, so a change needs removing it and adding it again. -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="BoxTeam" />
     <!-- Posters come straight from TMDB: connect before the first one. -->
     <link rel="preconnect" href="https://image.tmdb.org" />
@@ -62,6 +63,7 @@
   </head>
 
   <body>
+    <div class="status-bar-tint" aria-hidden="true"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
