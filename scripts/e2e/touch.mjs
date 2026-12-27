@@ -12,7 +12,8 @@
 //   2. Buttons take a finger of 44px, and none covers its neighbour.
 //   3. Pulling a list down refreshes it; scrolling it does not.
 //   4. The download button is in sight on a series (phone) and a film (desktop).
-//   5. A section that breaks does not take the menu with it.
+//   5. Motion stays cheap and follows the system's «reduce motion».
+//   6. A section that breaks does not take the menu with it.
 
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -277,6 +278,37 @@ try {
       assert.ok(await button.evaluate((el) => el.getBoundingClientRect().bottom < innerHeight - 50 && el.getBoundingClientRect().right < innerWidth));
       await shot(page, "series");
       await page.close();
+    }),
+    check("motion only uses what the compositor runs, and stops with reduced motion", async () => {
+      const running = (page) => page.evaluate(() => document.getAnimations()
+        .filter((a) => !(a instanceof CSSTransition))
+        .map((a) => ({ name: a.animationName ?? "section", props: Object.keys(a.effect.getKeyframes()[0]).filter((k) => !["offset", "easing", "composite", "computedOffset"].includes(k)), ms: a.effect.getComputedTiming().duration })));
+      for (const reduce of [false, true]) {
+        const page = await open("", extra);
+        await page.emulateMedia({ reducedMotion: reduce ? "reduce" : "no-preference" });
+        await ready(page);
+        // Slowed down so that they can be caught in the act.
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Animation.enable");
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
+        await page.locator(".mobile-tabbar button", { hasText: "Más" }).click();
+        await page.locator(".more-sheet").waitFor();
+        const sheet = await running(page);
+        assert.ok(sheet.length > 0);
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(400);
+        await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.05 });
+        await page.locator(".mobile-tabbar button", { hasText: "Descargas" }).click();
+        await page.waitForTimeout(100);
+        const section = (await running(page)).filter((a) => a.name === "section");
+        assert.equal(section.length, reduce ? 0 : 1);
+        for (const a of [...sheet, ...section]) {
+          assert.ok(a.props.every((p) => ["opacity", "translate", "scale", "transform"].includes(p)), JSON.stringify(a));
+          assert.ok(a.ms <= (reduce ? 1 : 250), JSON.stringify(a));
+        }
+        await page.close();
+      }
     }),
     check("a title opened from the palette stays open, and back returns", async () => {
       const page = await open("", extra, { ...both, width: 1280, height: 800 });
