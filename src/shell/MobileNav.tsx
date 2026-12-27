@@ -37,7 +37,7 @@ export function MobileTabBar({ language, items, moreActive, moreOpen, onMore }: 
         >
           <Icon size={22} strokeWidth={item.active ? 2.4 : 2} aria-hidden="true" />
           <span>{item.label}</span>
-          {!!item.count && <span className="mobile-tabbar-count">{item.count}</span>}
+          {!!item.count && <span key={item.count} className="mobile-tabbar-count">{item.count}</span>}
         </button>
       ))}
       <button

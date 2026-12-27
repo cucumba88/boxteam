@@ -3,6 +3,7 @@ import "./lib/legacyStorage";
 // and the desktop app shouldn't need the network to draw its UI.
 import "@fontsource-variable/inter";
 import "./index.css";
+import "./motion.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import Router from "./router";

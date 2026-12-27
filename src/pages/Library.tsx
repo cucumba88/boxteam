@@ -1,4 +1,5 @@
 import PullToRefresh from "../components/PullToRefresh";
+import SectionFade from "../components/SectionFade";
 import SectionErrorBoundary from "../components/SectionErrorBoundary";
 import { pushPath, replaceQuery, useBackClose } from "../lib/backClose";
 import LoadFailed from "../components/LoadFailed";
@@ -3170,7 +3171,7 @@ export default function Library({
             transfers) pads its own end so the last row clears the bar. */}
         <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
           {/* Scrollable content grid */}
-          <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
+          <SectionFade section={activeTab} style={{ flex: 1, overflow: "hidden", position: "relative" }}>
             {activeTab === "uploads" ? (
               <UploadsTab
                 uploads={uploads}
@@ -3346,7 +3347,7 @@ export default function Library({
                 )}
               </PullToRefresh>
             )}
-          </div>
+          </SectionFade>
         </div>
           </>
         )}
