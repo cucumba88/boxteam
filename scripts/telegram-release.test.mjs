@@ -68,6 +68,8 @@ test("download links: installers only, in a fixed order", () => {
   );
   const withMac = [...ASSETS, { name: "BoxTeam_0.18.0_aarch64.dmg", browser_download_url: `${REPO_RELEASES}/download/v0.18.0/BoxTeam_0.18.0_aarch64.dmg` }];
   assert.equal(downloadLinks(withMac)[2].label, "macOS (Apple Silicon)");
+  const universal = [...ASSETS, { name: "BoxTeam_0.18.0_universal.dmg", browser_download_url: `${REPO_RELEASES}/download/v0.18.0/BoxTeam_0.18.0_universal.dmg` }];
+  assert.equal(downloadLinks(universal)[2].label, "macOS (Apple Silicon e Intel)");
 });
 
 test("message has header, notes, download links and the release page", () => {

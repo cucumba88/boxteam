@@ -62,15 +62,18 @@ export function findRelease(releases, tag) {
 
 
 /**
- * Updater platform of a release asset (Tauri `latest.json` keys), or null
- * when the asset isn't something the in-app updater installs.
+ * Updater platforms a release asset serves (Tauri `latest.json` keys); empty
+ * when the asset isn't something the in-app updater installs. The universal
+ * macOS app is listed under both architectures: installed apps look for
+ * their own, never for "universal".
  */
-export function updaterPlatform(assetName) {
-  if (/-setup\.exe$/i.test(assetName)) return "windows-x86_64";
-  if (/\.AppImage$/.test(assetName)) return "linux-x86_64";
-  if (/_aarch64\.app\.tar\.gz$/.test(assetName)) return "darwin-aarch64";
-  if (/_x64\.app\.tar\.gz$/.test(assetName)) return "darwin-x86_64";
-  return null;
+export function updaterPlatforms(assetName) {
+  if (/-setup\.exe$/i.test(assetName)) return ["windows-x86_64"];
+  if (/\.AppImage$/.test(assetName)) return ["linux-x86_64"];
+  if (/_universal\.app\.tar\.gz$/.test(assetName)) return ["darwin-aarch64", "darwin-x86_64"];
+  if (/_aarch64\.app\.tar\.gz$/.test(assetName)) return ["darwin-aarch64"];
+  if (/_x64\.app\.tar\.gz$/.test(assetName)) return ["darwin-x86_64"];
+  return [];
 }
 
 /**
@@ -83,13 +86,14 @@ export function buildUpdaterManifest({ repo, tag, notes, pubDate, assetNames, si
   if (!version) throw new Error(`«${tag}» no es un tag de release (vX.Y.Z)`);
   const platforms = {};
   for (const name of assetNames) {
-    const platform = updaterPlatform(name);
     const signature = signatures[name];
-    if (!platform || !signature) continue;
-    platforms[platform] = {
-      signature: signature.trim(),
-      url: `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`,
-    };
+    if (!signature) continue;
+    for (const platform of updaterPlatforms(name)) {
+      platforms[platform] = {
+        signature: signature.trim(),
+        url: `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`,
+      };
+    }
   }
   return { version, notes: notes ?? "", pub_date: pubDate, platforms };
 }
@@ -231,7 +235,7 @@ async function updaterManifest(repo, tag) {
   for (const asset of release.assets) {
     if (!asset.name.endsWith(".sig")) continue;
     const target = asset.name.slice(0, -".sig".length);
-    if (updaterPlatform(target)) signatures[target] = await downloadAsset(repo, asset);
+    if (updaterPlatforms(target).length) signatures[target] = await downloadAsset(repo, asset);
   }
   const manifest = buildUpdaterManifest({
     repo,

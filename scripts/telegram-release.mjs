@@ -284,7 +284,8 @@ function escapeAttr(url) {
 const DOWNLOAD_KINDS = [
   { test: /-setup\.exe$/i, label: "Windows (instalador)" },
   { test: /portable.*\.zip$/i, label: "Windows (portable)" },
-  { test: /\.dmg$/i, label: "macOS (Apple Silicon)" },
+  { test: /_universal\.dmg$/i, label: "macOS (Apple Silicon e Intel)" },
+  { test: /_aarch64\.dmg$/i, label: "macOS (Apple Silicon)" },
   { test: /\.AppImage$/, label: "Linux (AppImage)" },
   { test: /\.deb$/i, label: "Linux (.deb)" },
   { test: /\.rpm$/i, label: "Linux (.rpm)" },
