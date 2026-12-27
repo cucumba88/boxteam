@@ -23,6 +23,7 @@ import {
   waitingPositions,
   type QueueBlock,
 } from "./queueOrder";
+import { SkeletonRows } from "../../components/Skeletons";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import StatusBadge from "../../components/ui/StatusBadge";
 import {
@@ -43,6 +44,8 @@ import { t } from "../../utils/i18n";
 
 interface UploadsTabProps {
   uploads: UploadItem[];
+  /** The queue has been read: an empty one is really empty. */
+  ready: boolean;
   language: AppLanguage;
   /** Result of the FTP write probe done by the library (null = checking). */
   writeOk: boolean | null;
@@ -69,6 +72,7 @@ interface UploadsTabProps {
 
 export default function UploadsTab({
   uploads,
+  ready,
   language,
   writeOk,
   onCancel,
@@ -214,6 +218,8 @@ export default function UploadsTab({
     );
   };
 
+  const shown = (n: number) => (ready ? n : undefined);
+
   return (
     <div
       style={{
@@ -233,14 +239,14 @@ export default function UploadsTab({
               active={filter}
               onChange={setFilter}
               chips={[
-                { id: "all", label: es ? "Todo" : "All", count: uploads.length },
-                { id: "active", label: es ? "Activas" : "Active", count: showPaused ? active.length : uploading + queued },
-                { id: "queued", label: es ? "En cola" : "Queued", count: queued },
+                { id: "all", label: es ? "Todo" : "All", count: shown(uploads.length) },
+                { id: "active", label: es ? "Activas" : "Active", count: shown(showPaused ? active.length : uploading + queued) },
+                { id: "queued", label: es ? "En cola" : "Queued", count: shown(queued) },
                 ...(showPaused && pausedCount > 0
                   ? [{ id: "paused" as const, label: es ? "Pausadas" : "Paused", count: pausedCount }]
                   : []),
-                { id: "done", label: es ? "Completadas" : "Done", count: done },
-                { id: "failed", label: es ? "Con error" : "Failed", count: errors },
+                { id: "done", label: es ? "Completadas" : "Done", count: shown(done) },
+                { id: "failed", label: es ? "Con error" : "Failed", count: shown(errors) },
               ]}
             />
             {uploadBlocked && (
@@ -293,6 +299,7 @@ export default function UploadsTab({
 
       <TransferBody>
         <TransferStats
+          ready={ready}
           stats={[
             { icon: Loader2, label: es ? "Subiendo" : "Uploading", value: uploading, tone: "primary" },
             { icon: Clock, label: es ? "En cola" : "Queued", value: queued, tone: "neutral" },
@@ -304,7 +311,9 @@ export default function UploadsTab({
           ]}
         />
 
-        {uploads.length === 0 ? (
+        {uploads.length === 0 && !ready ? (
+          <SkeletonRows label={t(language, "common.loading")} />
+        ) : uploads.length === 0 ? (
           <TransferEmpty
             icon={Upload}
             title={t(language, "upload.noUploads")}

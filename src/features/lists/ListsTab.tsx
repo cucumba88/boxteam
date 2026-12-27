@@ -8,6 +8,7 @@ import { useFtpAccounts } from "../accounts/accountsStore";
 import PeticionAskModal from "../peticiones/PeticionAskModal";
 import { usePeticiones } from "../peticiones/usePeticiones";
 import type { Downloaded } from "../stats/types";
+import { SkeletonCollages } from "../../components/Skeletons";
 import { TransferEmpty } from "../transfers/TransferUI";
 import { ListForm } from "./ListDialogs";
 import ListPage from "./ListPage";
@@ -28,6 +29,7 @@ let lastOpen: Open | null = null;
 export default function ListsTab({
   language,
   accounts,
+  accountsLoading,
   libraryKeys,
   onOpenTitle,
   onOpenSettings,
@@ -35,6 +37,7 @@ export default function ListsTab({
   language: AppLanguage;
   /** FTP accounts signed in on their request server. */
   accounts: number[];
+  accountsLoading: boolean;
   /** "movie:603" of every title on the FTP. */
   libraryKeys: Set<string>;
   onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
@@ -65,6 +68,14 @@ export default function ListsTab({
       alive = false;
     };
   }, []);
+
+  if (account == null && accountsLoading) {
+    return (
+      <div className="lists-tab">
+        <SkeletonCollages label={es ? "Cargando…" : "Loading…"} />
+      </div>
+    );
+  }
 
   if (account == null) {
     return (
@@ -123,8 +134,8 @@ export default function ListsTab({
                   ))}
                 </select>
               )}
-              {index && (
-                <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+              {index !== null && (
+                <Button variant="primary" icon={Plus} disabled={!index} onClick={() => setCreating(true)}>
                   {es ? "Nueva lista" : "New list"}
                 </Button>
               )}
@@ -135,6 +146,7 @@ export default function ListsTab({
               {error}
             </p>
           )}
+          {index === undefined && !error && <SkeletonCollages label={es ? "Cargando listas…" : "Loading lists…"} />}
           {index === null && (
             <TransferEmpty
               icon={ListIcon}

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bookmark, Plus, Search, X } from "lucide-react";
+import { TransferEmpty } from "../transfers/TransferUI";
+import { SkeletonCards } from "../../components/Skeletons";
 import Button from "../../components/ui/Button";
 import type { UseWatchlistReturn } from "./useWatchlist";
 import type { WatchlistItem } from "./types";
@@ -360,63 +362,26 @@ export default function WatchlistTab({
       >
         {top}
         {watchlist.loading ? (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              height: 200,
-              color: "var(--color-text-muted)",
-            }}
-          >
-            {t(language, "common.loading")}
-          </div>
+          <SkeletonCards label={t(language, "common.loading")} columns="repeat(auto-fill, minmax(140px, 1fr))" gap="18px 14px" />
         ) : filtered.length === 0 ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              minHeight: 260,
-              gap: 14,
-              textAlign: "center",
-              color: "var(--color-text-muted)",
-            }}
-          >
-            <div
-              style={{
-                width: 64,
-                height: 64,
-                borderRadius: 999,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                background:
-                  "color-mix(in srgb, var(--color-primary) 12%, transparent)",
-                color: "var(--color-primary)",
-              }}
-            >
-              <Bookmark size={26} strokeWidth={1.8} aria-hidden="true" />
-            </div>
-            <span
-              style={{ fontSize: 15, fontWeight: 600, color: "var(--color-text)" }}
-            >
-              {watchlist.items.length === 0
-                ? t(language, "watchlist.empty")
-                : t(language, "watchlist.noResults")}
-            </span>
-            {watchlist.items.length === 0 && onOpenAdd && (
-              <Button variant="primary" icon={Plus} onClick={onOpenAdd}>
-                {t(language, "watchlist.addTitleCta")}
-              </Button>
-            )}
-            {watchlist.items.length > 0 && hasActiveFilters && (
-              <Button variant="secondary" icon={X} onClick={clearFilters}>
-                {t(language, "watchlist.clearFilters")}
-              </Button>
-            )}
-          </div>
+          <TransferEmpty
+            icon={Bookmark}
+            title={t(language, watchlist.items.length === 0 ? "watchlist.empty" : "watchlist.noResults")}
+            body={watchlist.items.length === 0 ? t(language, "watchlist.emptyBody") : ""}
+            action={
+              watchlist.items.length === 0
+                ? onOpenAdd && (
+                    <Button variant="primary" icon={Plus} onClick={onOpenAdd}>
+                      {t(language, "watchlist.addTitleCta")}
+                    </Button>
+                  )
+                : hasActiveFilters && (
+                    <Button variant="secondary" icon={X} onClick={clearFilters}>
+                      {t(language, "watchlist.clearFilters")}
+                    </Button>
+                  )
+            }
+          />
         ) : (
           <div
             style={{

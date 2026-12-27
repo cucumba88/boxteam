@@ -191,7 +191,7 @@ export interface StatDef {
 }
 
 /** Four summary cards: icon, big number, label. */
-export function TransferStats({ stats }: { stats: StatDef[] }) {
+export function TransferStats({ stats, ready = true }: { stats: StatDef[]; /** False while the queue is read: a 0 would be a lie. */ ready?: boolean }) {
   return (
     <div
       style={{
@@ -241,7 +241,7 @@ export function TransferStats({ stats }: { stats: StatDef[] }) {
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                {value}
+                {ready ? value : <span className="skeleton" style={{ display: "inline-block", width: 22, height: 18 }} />}
               </div>
               <div style={{ fontSize: 12, color: "var(--color-text-muted)", marginTop: 2 }}>
                 {label}
