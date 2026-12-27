@@ -265,7 +265,7 @@ try {
   });
 
   await check("fix match: a bare TMDB id finds the series (TV)", async () => {
-    await fixType("TV");
+    await fixType("Serie");
     const text = await fixSearch("1399");
     await shot("03b-fix-match-bare-tv-id");
     assert.match(text, /TMDB #1399/);
@@ -301,7 +301,7 @@ try {
 
   await check("seguimiento add: IMDb id finds the title", async () => {
     await page.locator('input[aria-label="Buscar"]:visible').first().fill("");
-    await page.locator('button[title="Agregar título"]:visible').first().click();
+    await page.locator('button[title="Añadir título"]:visible').first().click();
     const input = page.locator('input[placeholder*="IMDb"], input[placeholder="Buscar título…"]').first();
     await input.waitFor({ timeout: 5000 });
     await input.fill("tt0133093");
@@ -314,7 +314,7 @@ try {
   });
 
   await check("seguimiento add: a bare TMDB id finds the series (TV)", async () => {
-    await page.getByRole("button", { name: "TV", exact: true }).first().click();
+    await page.getByRole("button", { name: "Serie", exact: true }).first().click();
     const input = page.locator('input[placeholder*="IMDb"], input[placeholder="Buscar título…"]').first();
     await input.fill("1399");
     await input.press("Enter");

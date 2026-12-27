@@ -471,6 +471,7 @@ button.more-sheet-row {
   bottom: var(--mobile-tabbar-height);
   z-index: 9;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin-bottom: var(--mobile-tabbar-height);
   padding: 18px 18px 10px;
   background: linear-gradient(transparent, var(--color-bg) 14px);

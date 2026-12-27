@@ -236,7 +236,7 @@ export default function DetailPage({
     void onDownload(item, itemIsDone ? { replace: true } : undefined);
   };
 
-  // The phone's fixed button says which version it takes.
+  // With several versions, and on the phone's fixed button, it says which version it takes.
   const quality = [
     item.resolution && formatResolution(item.resolution),
     item.hdr && hdrLabel(item.hdr),
@@ -293,7 +293,7 @@ export default function DetailPage({
         <Download size={16} strokeWidth={2.4} aria-hidden="true" />
       )}
       <span>{downloadLabel}</span>
-      {isMobile && quality && <span style={{ fontWeight: 600, opacity: 0.9 }}>{quality}</span>}
+      {(isMobile || relatedVersions.length > 0) && quality && <span style={{ fontWeight: 600, opacity: 0.9 }}>{quality}</span>}
     </button>
   );
 
@@ -756,7 +756,7 @@ export default function DetailPage({
                 only one version the "pick below" hint has nothing to pick,
                 so we fall back to the direct download button. Matches the
                 TV show detail behavior. */}
-            {!isMobile && (!groupedView || relatedVersions.length === 0) && downloadButton}
+            {!isMobile && downloadButton}
 
             {item.tmdb_id != null && (
               <TrailerButton
@@ -824,8 +824,8 @@ export default function DetailPage({
             {!isMobile && groupedView && relatedVersions.length > 0 && (
               <span style={{ opacity: 0.75 }}>
                 {language === "es"
-                  ? "Elige una versión más abajo para descargar."
-                  : "Pick a version below to download."}
+                  ? "Hay más versiones abajo."
+                  : "More versions below."}
               </span>
             )}
           </div>

@@ -1,3 +1,4 @@
+import { useBackClose } from "../lib/backClose";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, Ellipsis, Languages, LogOut, Monitor, Moon, Palette, Settings as SettingsIcon, Sun, Users, type LucideIcon } from "lucide-react";
@@ -90,6 +91,7 @@ interface MoreSheetProps {
 
 /** «Más»: account, the sections that don't fit in the bar, users, settings, language and theme. */
 export function MoreSheet({ language, items, settingsActive, onOpenSettings, onLanguageChange, account, usersActive, onClose }: MoreSheetProps) {
+  useBackClose(onClose);
   const { theme, setTheme } = useTheme();
   const sheet = useRef<HTMLDivElement | null>(null);
   const close = useRef(onClose);

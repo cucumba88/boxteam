@@ -1,3 +1,4 @@
+import PullToRefresh from "../../components/PullToRefresh";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -231,6 +232,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   };
 
   return (
+    <PullToRefresh language={language} onRefresh={() => pet.refresh()}>
     <div
       data-peticiones-pane
       // Same reserved scrollbar space as the library: same card size in both.
@@ -448,5 +450,6 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
         />
       )}
     </div>
+    </PullToRefresh>
   );
 }

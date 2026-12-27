@@ -1,3 +1,4 @@
+import { pushPath } from "../../lib/backClose";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bookmark, Plus, Search, X } from "lucide-react";
@@ -99,7 +100,7 @@ export default function WatchlistTab({
     if (!isTauri() && item.tmdb_id) {
       const target = `/watchlist/${item.tmdb_id}`;
       if (window.location.pathname !== target) {
-        window.history.pushState({}, "", target);
+        pushPath(target);
       }
     }
   };
@@ -107,7 +108,7 @@ export default function WatchlistTab({
   const closeDetail = () => {
     setSelected(null);
     if (!isTauri() && window.location.pathname.startsWith("/watchlist/")) {
-      window.history.pushState({}, "", "/watchlist");
+      pushPath("/watchlist");
     }
   };
 

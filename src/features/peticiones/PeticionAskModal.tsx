@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Search, ThumbsUp, X } from "lucide-react";
@@ -80,6 +81,7 @@ export default function PeticionAskModal({
   initialSeason,
   initialSearch,
 }: PeticionAskModalProps) {
+  useBackClose(onClose);
   const es = language === "es";
   const isMobile = useIsMobile();
   const [mediaType, setMediaType] = useState<"movie" | "tv">(initial?.media_type ?? initialSearch?.mediaType ?? "movie");

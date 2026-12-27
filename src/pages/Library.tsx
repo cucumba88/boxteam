@@ -1,3 +1,6 @@
+import PullToRefresh from "../components/PullToRefresh";
+import SectionErrorBoundary from "../components/SectionErrorBoundary";
+import { pushPath, replaceQuery, useBackClose } from "../lib/backClose";
 import LoadFailed from "../components/LoadFailed";
 import AccountFilter from "../features/accounts/AccountFilter";
 import { accountOf, accountsByTitle, compareVersions, fileKey, titleGroupKey } from "../features/accounts/accountItems";
@@ -950,7 +953,7 @@ export default function Library({
       ? prefs.defaultSort[activeTab]
       : "added-desc";
     const qs = filtersToSearchParams(filters, tabDefaultSort);
-    window.history.replaceState({}, "", window.location.pathname + qs);
+    replaceQuery(qs);
   }, [filters, activeTab, prefs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync showSettings state → URL (web mode). Opening pushes /ajustes;
@@ -960,7 +963,7 @@ export default function Library({
     if (isTauri()) return;
     const onSettingsUrl = window.location.pathname === "/ajustes";
     if (showSettings && !onSettingsUrl) {
-      window.history.pushState({}, "", "/ajustes");
+      pushPath("/ajustes");
     } else if (!showSettings && onSettingsUrl) {
       // We were on /ajustes and someone closed Settings without using the
       // back button — restore the active tab in the URL.
@@ -970,7 +973,7 @@ export default function Library({
       const target =
         TAB_SLUGS[activeTab] +
         filtersToSearchParams(filters, tabDefaultSort);
-      window.history.pushState({}, "", target);
+      pushPath(target);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showSettings]);
@@ -1005,6 +1008,7 @@ export default function Library({
   // backend re-indexes, then tops up missing metadata, ratings and
   // streaming platforms (see `start_indexing`).
   const libraryBusy = isIndexing || refreshingLibrary;
+  useBackClose(() => setFilterDrawerOpen(false), isMobile && filterDrawerOpen);
   const refreshLibrary = async () => {
     if (libraryBusy) return;
     setRefreshingLibrary(true);
@@ -1021,7 +1025,7 @@ export default function Library({
 
   // Add from a detail page. Without any quality profile the title can't be
   // followed properly, so invite the user to create one first (same modal
-  // as "Agregar" in Seguimiento, already on that title).
+  // as "Añadir" in Seguimiento, already on that title).
   const addToWatchlistFromItem = async (params: AddWatchlistParams) => {
     const profiles = await call<QualityProfile[]>("get_quality_profiles");
     if (profiles.length === 0) {
@@ -1044,7 +1048,7 @@ export default function Library({
     if (showUsers && onLeaveUsers) onLeaveUsers();
     setActiveTab(tab);
     if (!isTauri()) {
-      window.history.pushState({}, "", TAB_SLUGS[tab]);
+      pushPath(TAB_SLUGS[tab]);
     }
     setSelected(null);
     setSelectedGroupedView(false);
@@ -1099,7 +1103,7 @@ export default function Library({
               : TAB_SLUGS[item.media_type === "classic" ? "classic" : "movie"];
         const target = `${slug}/${item.tmdb_id}`;
         if (window.location.pathname !== target) {
-          window.history.pushState({}, "", target);
+          pushPath(target);
         }
       }
     },
@@ -1111,7 +1115,7 @@ export default function Library({
     if (isTauri()) return;
     const tabSlug = TAB_SLUGS[activeTab];
     if (window.location.pathname !== tabSlug) {
-      window.history.pushState({}, "", tabSlug);
+      pushPath(tabSlug);
     }
   };
 
@@ -2030,7 +2034,7 @@ export default function Library({
   const shellLabels =
     language === "es"
       ? {
-          library: "Librería",
+          library: "Biblioteca",
           transfers: "Transferencias",
           navigation: "Navegación",
           actions: "Acciones",
@@ -2407,7 +2411,7 @@ export default function Library({
                 the user's expectation for tap order. */}
             <button
               onClick={() => setWatchlistShowAdd(true)}
-              title={language === "es" ? "Agregar título" : "Add title"}
+              title={language === "es" ? "Añadir título" : "Add title"}
               style={{
                 ...primaryBtn,
               }}
@@ -2418,7 +2422,7 @@ export default function Library({
                 aria-hidden="true"
                 style={{ display: "block", flexShrink: 0 }}
               />
-              {!isMobile && (language === "es" ? "Agregar" : "Add")}
+              {!isMobile && (language === "es" ? "Añadir" : "Add")}
             </button>
             <button
               onClick={() => setWatchlistSelecting(true)}
@@ -2714,7 +2718,7 @@ export default function Library({
         items={commandItems}
         placeholder={
           language === "es"
-            ? "Buscar en la librería y acciones…"
+            ? "Buscar en la biblioteca y acciones…"
             : "Search library and actions…"
         }
         emptyMessage={language === "es" ? "Sin resultados" : "No matches"}
@@ -2996,6 +3000,10 @@ export default function Library({
           overflow: "hidden",
         }}
       >
+        <SectionErrorBoundary
+          language={language}
+          section={showSettings ? "settings" : showUsers ? "users" : `${activeTab}:${selected?.id ?? tvShow?.id ?? ""}`}
+        >
         {/* Settings takes precedence over media views — opening it always
             replaces the current content area. */}
         {showSettings && (
@@ -3248,6 +3256,7 @@ export default function Library({
                 />
               </Suspense>
             ) : activeTab === "downloads" ? (
+              <PullToRefresh language={language} onRefresh={async () => void refreshDownloads()}>
               <DownloadsTab
                 language={language}
                 downloads={downloads}
@@ -3262,6 +3271,7 @@ export default function Library({
                 openDownloadFolder={openDownloadFolder}
                 deleteDownload={deleteDownload}
               />
+              </PullToRefresh>
             ) : activeTab === "watchlist" ? (
               <WatchlistTab
                 watchlist={watchlist}
@@ -3289,7 +3299,7 @@ export default function Library({
                 }
               />
             ) : (
-              <>
+              <PullToRefresh language={language} onRefresh={refreshLibrary}>
                 {mediaContent}
 
                 {initialLoading && items.length === 0 && (
@@ -3334,12 +3344,13 @@ export default function Library({
                     />
                   </div>
                 )}
-              </>
+              </PullToRefresh>
             )}
           </div>
         </div>
           </>
         )}
+        </SectionErrorBoundary>
       </div>
 
       {/* Indexing progress, metadata-refresh progress, ratings-refresh progress,

@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ThumbsUp, X } from "lucide-react";
@@ -19,6 +20,7 @@ interface PeticionVoteDialogProps {
 /** Card → 👍: choose the quality and leave a note before voting. Opened on a
  *  request already voted, it changes them. */
 export default function PeticionVoteDialog({ language, request, busy, onSave, onClose }: PeticionVoteDialogProps) {
+  useBackClose(onClose);
   const es = language === "es";
   const isMobile = useIsMobile();
   const [wish, setWish] = useState<PeticionWish>(() => initialWish(request));

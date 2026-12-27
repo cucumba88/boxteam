@@ -8,7 +8,7 @@ import {
   isPremiumAudio,
   videoFormatLabel,
 } from "../utils/techTags";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -38,6 +38,7 @@ import {
 import { t } from "../utils/i18n";
 import { GENRE_MAP } from "../utils/genres";
 import { folderPath, formatBytes, formatQuality, formatReleaseType, formatResolution } from "../lib/format";
+import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
 import TrailerButton from "../features/trailers/TrailerButton";
 import WatchlistButton from "../features/watchlist/WatchlistButton";
@@ -406,6 +407,15 @@ export default function TVShowPage({
         ),
       ),
     );
+
+  // The phone's fixed button: the best release of the season on screen.
+  const episodesRef = useRef<HTMLDivElement>(null);
+  const best = activeSeason === "all" ? null : (renderSections[0]?.groups[0] ?? null);
+  const bestPending = best ? filterDownloadable(best.episodes) : [];
+  const bestActive = !!best?.episodes.some(
+    (ep) => localCopyOf(downloadMap.get(fileKey(ep)), undefined, isDownloadPending(fileKey(ep))) === "active",
+  );
+  const seasonShort = (s: number) => (s === -1 ? "" : `${language === "es" ? "T" : "S"}${String(s).padStart(2, "0")}`);
 
   const tmdbUrl = show.tmdb_id
     ? `https://www.themoviedb.org/${show.tmdb_type === "movie" ? "movie" : "tv"}/${show.tmdb_id}`
@@ -823,9 +833,9 @@ export default function TVShowPage({
       {/* Content body */}
       <div
         style={{
-          // Mobile bottom padding clears the fixed bottom tab bar (~64px).
+          // On a phone the fixed bar below keeps clear of the tabs.
           padding: isMobile
-            ? "12px 18px calc(80px + env(safe-area-inset-bottom, 0px))"
+            ? "12px 18px 16px"
             : "12px 40px 60px",
           maxWidth: 1200,
           margin: "0 auto",
@@ -850,6 +860,7 @@ export default function TVShowPage({
           </Section>
         )}
 
+        <div ref={episodesRef} style={{ scrollMarginTop: 56 }}>
         <Section title={language === "es" ? "Episodios" : "Episodes"}>
           {seasonKeys.length > 1 && (
             <div
@@ -964,6 +975,7 @@ export default function TVShowPage({
             )}
           </div>
         </Section>
+        </div>
 
         {(tmdbUrl || imdbUrl) && (
           <Section title={t(language, "detail.links")}>
@@ -986,6 +998,30 @@ export default function TVShowPage({
           </Section>
         )}
       </div>
+
+      {isMobile && renderSections.some((s) => s.groups.length > 0) && (
+        <div className="detail-download-bar">
+          {best ? (
+            <Button
+              variant="primary"
+              size="lg"
+              icon={bestPending.length > 0 || bestActive ? Download : Check}
+              disabled={bestPending.length === 0}
+              onClick={() => onDownloadSeason(bestPending)}
+            >
+              {bestPending.length > 0
+                ? `${t(language, "detail.download")} ${seasonShort(activeSeason as number)} · ${best.resolution ? `${formatResolution(best.resolution)} · ` : ""}${countEpisodes(bestPending.length, language)}`
+                : bestActive
+                  ? (language === "es" ? "Descargando…" : "Downloading…")
+                  : language === "es" ? "Ya la tienes" : "You have it"}
+            </Button>
+          ) : (
+            <Button variant="primary" size="lg" icon={Download} onClick={() => episodesRef.current?.scrollIntoView({ behavior: "smooth" })}>
+              {language === "es" ? "Elegir temporada" : "Pick a season"}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1020,7 +1056,10 @@ function ReleaseGroupBlock({
   // details; beside them it squeezed the chips and the folder path.
   const stacked = useIsMobile();
   const downloadable = filterDownloadable(group.episodes);
-  const doneCount = group.episodes.length - downloadable.length;
+  const active = group.episodes.filter(
+    (ep) => localCopyOf(downloadMap.get(fileKey(ep)), undefined, isDownloadPending(fileKey(ep))) === "active",
+  ).length;
+  const doneCount = group.episodes.length - downloadable.length - active;
 
   return (
     <section
@@ -1148,7 +1187,7 @@ function ReleaseGroupBlock({
             {doneCount > 0 && (
               <span style={{ color: "var(--color-success)" }}>
                 · {doneCount}{" "}
-                {language === "es" ? "descargados" : "downloaded"}
+                {language === "es" ? (doneCount === 1 ? "descargado" : "descargados") : "downloaded"}
               </span>
             )}
           </div>
@@ -1219,7 +1258,7 @@ function ReleaseGroupBlock({
           {downloadable.length === 0 ? (
             <>
               <Check size={13} strokeWidth={2.4} aria-hidden="true" />
-              {language === "es" ? "Completo" : "Complete"}
+              {active > 0 ? (language === "es" ? "Descargando…" : "Downloading…") : language === "es" ? "Completo" : "Complete"}
             </>
           ) : (
             <>

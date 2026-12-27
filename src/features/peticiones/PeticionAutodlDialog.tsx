@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Download, X } from "lucide-react";
@@ -28,6 +29,7 @@ export default function PeticionAutodlDialog({
   onSave,
   onClose,
 }: PeticionAutodlDialogProps) {
+  useBackClose(onClose);
   const es = language === "es";
   const isMobile = useIsMobile();
   const [profileId, setProfileId] = useState<number | null>(currentProfile);
