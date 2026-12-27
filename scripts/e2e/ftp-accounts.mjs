@@ -267,10 +267,11 @@ await check("settings: the main account is edited in the same place as the rest"
   await page.waitForTimeout(400);
   assert.equal(settingsSaved.at(-1)?.ftp_host, "nuevo.example.invalid");
 });
-await check("settings: changing only the port keeps the stored password", async () => {
+await check("settings: changing host and port keeps the stored password", async () => {
   await page.getByRole("button", { name: "Editar Casa" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: /^Conexión/ }).click();
+  await dialog.getByLabel("Host").fill("mudanza.example.invalid");
   await dialog.getByLabel("Puerto").fill("2121");
   await dialog.getByRole("button", { name: "Guardar" }).click();
   await dialog.waitFor({ state: "detached" });

@@ -47,7 +47,7 @@ export function listRootFolders(a: FtpAccount): Promise<string[]> {
     tls: a.tls,
     tlsAcceptInvalidCerts: a.tls_accept_invalid_certs,
     // On the web the stored password comes back redacted; the server finds it
-    // by account, so changing only the port keeps it. New accounts have none.
+    // by account, so a new host or port keeps it. New accounts have none.
     accountId: a.id || null,
   }).catch((e: unknown) => {
     throw new FtpConnectError(e instanceof Error ? e.message : String(e));

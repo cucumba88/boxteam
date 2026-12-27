@@ -100,8 +100,8 @@ impl std::fmt::Debug for FtpAccount {
 
 /// The stored password a connection test may use when the form sends it
 /// redacted. `editing` is the account open in an admin's editor: its password
-/// also works on another port of the same host. Otherwise only the exact
-/// server, port and user of a stored account match.
+/// follows a change of host or port, as long as the user is the same.
+/// Otherwise only the exact server, port and user of a stored account match.
 pub fn stored_password(
     accounts: &[FtpAccount],
     editing: Option<i64>,
@@ -111,7 +111,7 @@ pub fn stored_password(
 ) -> Option<String> {
     accounts
         .iter()
-        .find(|a| Some(a.id) == editing && a.same_login(host, user))
+        .find(|a| Some(a.id) == editing && a.user == user)
         .or_else(|| accounts.iter().find(|a| a.same_endpoint(host, port, user)))
         .map(|a| a.pass.clone())
 }
@@ -142,13 +142,7 @@ impl From<&FtpAccount> for FtpAccountSummary {
 impl FtpAccount {
     /// Same server, port and user.
     pub fn same_endpoint(&self, host: &str, port: u16, user: &str) -> bool {
-        self.port == port && self.same_login(host, user)
-    }
-
-    /// Same server and user, on any port. When an admin edits an account, its
-    /// stored password may follow a port change but never go to another host.
-    pub fn same_login(&self, host: &str, user: &str) -> bool {
-        self.host == host && self.user == user
+        self.host == host && self.port == port && self.user == user
     }
 
     /// Trims and checks what came from a form.
@@ -336,21 +330,22 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_password_follows_the_port_but_not_the_host_or_user() {
+    fn a_stored_password_follows_the_edited_account_but_not_its_user() {
         let acc = |id, port, pass: &str| FtpAccount {
             id, port, host: "ftp.example.test".into(), pass: pass.into(), ..account()
         };
         let all = [acc(1, 21, "one"), acc(2, 2121, "two")];
         let find = |editing, host: &str, port, user: &str| stored_password(&all, editing, host, port, user);
-        // Editing an account: its own password, whatever the port.
+        // Editing an account: its own password, whatever the host and port.
         assert_eq!(find(Some(1), "ftp.example.test", 990, "u").as_deref(), Some("one"));
         assert_eq!(find(Some(1), "ftp.example.test", 2121, "u").as_deref(), Some("one"));
-        // Another host or user never gets it.
-        assert_eq!(find(Some(1), "evil.example.test", 21, "u"), None);
+        assert_eq!(find(Some(1), "new.example.test", 990, "u").as_deref(), Some("one"));
+        // Another user never gets it.
         assert_eq!(find(Some(1), "ftp.example.test", 21, "other"), None);
         // Not editing (any signed-in user can test): exact match only.
         assert_eq!(find(None, "ftp.example.test", 2121, "u").as_deref(), Some("two"));
         assert_eq!(find(None, "ftp.example.test", 990, "u"), None);
+        assert_eq!(find(None, "new.example.test", 21, "u"), None);
         assert_eq!(find(Some(0), "ftp.example.test", 990, "u"), None);
     }
 
