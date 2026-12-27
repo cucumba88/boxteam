@@ -7,6 +7,7 @@ import { useFtpAccounts } from "../accounts/accountsStore";
 import { openTelegramLink } from "../peticiones/telegramPrompt";
 import type { PeticionesStatus } from "../peticiones/types";
 import { useTelegramLogin } from "../peticiones/useTelegramLogin";
+import { SkeletonStats } from "../../components/Skeletons";
 import { TransferBody, TransferEmpty, TransferFilterChips, TransferToolbar } from "../transfers/TransferUI";
 import { MonthChart } from "./Charts";
 import { downloadFigures, Figures, genreName, Habits, Hero, Rail, type CoverTitle } from "./Cover";
@@ -34,6 +35,7 @@ export default function StatsTab({
   language,
   links,
   accounts,
+  accountsLoading,
   showShare,
   onShareShown,
   onOpenTitle,
@@ -44,6 +46,7 @@ export default function StatsTab({
   links: PeticionesStatus[];
   /** FTP accounts signed in on theirs. */
   accounts: number[];
+  accountsLoading: boolean;
   /** Go to the switch of the group's totals. */
   showShare: boolean;
   onShareShown: () => void;
@@ -52,7 +55,7 @@ export default function StatsTab({
 }) {
   const es = language === "es";
   const [picked, setView] = useState<View | null>(null);
-  const view = picked ?? (accounts.length > 0 ? "group" : "mine");
+  const view = picked ?? (accountsLoading || accounts.length > 0 ? "group" : "mine");
   const [today] = useState(() => new Date());
   const thisYear = today.getFullYear();
   /** "2026-12" or "2026". */
@@ -201,6 +204,8 @@ export default function StatsTab({
       />
     ) : null;
 
+  // Also while the group being looked at has not answered yet.
+  const waiting = accountsLoading || (loading && (view === "group" ? account != null && !answer : downloads.length === 0 && groups.size === 0));
   const problem = error || (view === "group" ? answer?.error : "");
 
   return (
@@ -273,7 +278,7 @@ export default function StatsTab({
         {asking.map((id) => (
           <NamedQuestion key={id} es={es} group={accounts.length > 1 ? nameOf(id) : undefined} save={(named) => setNamed(id, named)} />
         ))}
-        {loading && downloads.length === 0 && groups.size === 0 ? null : view === "group" ? groupView : view === "year" ? yearView : mineView}
+        {waiting ? <SkeletonStats label={es ? "Cargando estadísticas…" : "Loading statistics…"} /> : view === "group" ? groupView : view === "year" ? yearView : mineView}
       </TransferBody>
     </div>
   );

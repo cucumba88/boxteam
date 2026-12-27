@@ -9,6 +9,7 @@ import { GENRE_MAP } from "../../utils/genres";
 import { t } from "../../utils/i18n";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { errorMessage, type Peticion } from "../peticiones/types";
+import { SkeletonRows } from "../../components/Skeletons";
 import { TransferEmpty } from "../transfers/TransferUI";
 import { AddTitles, ListForm, Poster } from "./ListDialogs";
 import { People } from "./People";
@@ -119,6 +120,7 @@ export default function ListPage({
             {error}
           </p>
         )}
+        {!error && <SkeletonRows label={es ? "Cargando la lista…" : "Loading the list…"} />}
       </>
     );
   }

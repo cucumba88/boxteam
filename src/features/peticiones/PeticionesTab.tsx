@@ -7,6 +7,7 @@ import {
   Send,
   Settings as SettingsIcon,
 } from "lucide-react";
+import { SkeletonCards } from "../../components/Skeletons";
 import Button from "../../components/ui/Button";
 import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
@@ -59,6 +60,8 @@ function savedSort(): PeticionesSort {
   }
   return "votes";
 }
+
+const COLUMNS = "repeat(auto-fill, minmax(160px, 1fr))";
 
 interface PeticionesTabProps {
   language: AppLanguage;
@@ -152,7 +155,8 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   const count = (f: PeticionesFilter) =>
     pet.loaded ? filterRequests(pet.requests, f).length : undefined;
 
-  if (linksLoading) return null;
+  const skeleton = <SkeletonCards label={es ? "Cargando peticiones…" : "Loading requests…"} columns={COLUMNS} gap={16} />;
+  if (linksLoading) return <TransferBody>{skeleton}</TransferBody>;
 
   if (connected.length === 0) {
     const noServer = links.length === 0;
@@ -328,7 +332,9 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
             {pet.error}
           </div>
         )}
-        {!pet.loading && inTab.length > 0 && shown.length === 0 ? (
+        {!pet.loaded && !pet.error ? (
+          skeleton
+        ) : !pet.loading && inTab.length > 0 && shown.length === 0 ? (
           <TransferEmpty
             icon={Search}
             title={es ? "Nada coincide con el filtro" : "Nothing matches the filter"}
@@ -363,7 +369,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
             style={{
               display: "grid",
               // Same columns and gap as VirtualMediaGrid.
-              gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
+              gridTemplateColumns: COLUMNS,
               gap: 16,
             }}
           >

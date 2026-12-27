@@ -125,6 +125,8 @@ export function usePlexAccount(expiredText: string): UsePlexAccountReturn {
 }
 
 export interface UsePlexTitlesReturn {
+  /** The first answer has arrived, or failed. */
+  loaded: boolean;
   titles: PlexTitle[];
   /** Chosen or let go: one, or without `id` all that were there on connecting. */
   answer: (id?: number) => Promise<void>;
@@ -135,6 +137,7 @@ export interface UsePlexTitlesReturn {
 /** What the Plex list left to choose. `onChange` runs when it changes. */
 export function usePlexTitles(onChange: () => void): UsePlexTitlesReturn {
   const [titles, setTitles] = useState<PlexTitle[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const changed = useRef(onChange);
   useEffect(() => {
     changed.current = onChange;
@@ -145,6 +148,8 @@ export function usePlexTitles(onChange: () => void): UsePlexTitlesReturn {
       setTitles(await call<PlexTitle[]>("list_plex_titles"));
     } catch (e) {
       console.error("[plex] titles failed:", errorMessage(e));
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -169,5 +174,5 @@ export function usePlexTitles(onChange: () => void): UsePlexTitlesReturn {
     [],
   );
 
-  return { titles, answer, missingSeason };
+  return { titles, loaded, answer, missingSeason };
 }
