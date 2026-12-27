@@ -1,0 +1,10 @@
+# Advisories `cargo audit` (CI) skips. Each entry needs a reason and the
+# condition to remove it; everything else still fails the build.
+[advisories]
+ignore = [
+  # zbus 5: a D-Bus peer can cut the app off from the bus (denial of service,
+  # Linux only, local). Fixed in zbus 6.9, but tauri-plugin-single-instance and
+  # tauri-plugin-opener still require zbus 5. Remove once both use zbus >= 6.9
+  # (https://github.com/tauri-apps/plugins-workspace/pull/3759).
+  "RUSTSEC-2026-0724",
+]
