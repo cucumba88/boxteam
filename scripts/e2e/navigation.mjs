@@ -159,6 +159,15 @@ async function desktop() {
     assert.equal(new URL(page.url()).pathname, "/subidas");
     assert.match(await side("Transferencias").getAttribute("class"), /active/);
   });
+  await check("desktop: every row of the menu has the same size, folded too", async () => {
+    const sizes = () => page.locator(".shell-sidebar-item").evaluateAll((rows) => new Set(rows.map((r) => [r.getBoundingClientRect()].map((b) => `${b.x} ${b.width} ${b.height}`)[0])).size);
+    assert.ok((await page.locator(".shell-sidebar-footer .shell-sidebar-item").count()) >= 2);
+    assert.equal(await sizes(), 1);
+    await page.locator(".shell-sidebar-collapse").click();
+    await page.waitForTimeout(400);
+    assert.equal(await sizes(), 1);
+    await page.locator(".shell-sidebar-collapse").click();
+  });
   await check("desktop: the language is in Ajustes", async () => {
     await side("Ajustes").click();
     await page.getByRole("button", { name: /^Apariencia/ }).last().click();

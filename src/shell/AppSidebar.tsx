@@ -56,14 +56,8 @@ interface Props {
   settingsActive?: boolean;
   /** Web admins: the user management, over the Settings button. */
   users?: { label: string; active: boolean; onOpen: () => void };
-  /** Optional footer slot — theme button, user avatar menu. */
+  /** More rows under Settings: the theme (desktop), the account (web). */
   footerSlot?: ReactNode;
-  /**
-   * When the sidebar is collapsed, the wide footerSlot doesn't fit. Provide
-   * a single compact element (typically just the avatar button) to keep
-   * essential profile / menu access reachable.
-   */
-  collapsedFooterSlot?: ReactNode;
   /** Next to the wordmark; under the arrow when collapsed (the bell). */
   headerSlot?: ReactNode;
 }
@@ -130,7 +124,6 @@ export default function AppSidebar({
   settingsActive = false,
   users,
   footerSlot,
-  collapsedFooterSlot,
   headerSlot,
 }: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed());
@@ -182,91 +175,20 @@ export default function AppSidebar({
             <span className="shell-sidebar-item-label">{users.label}</span>
           </button>
         )}
-        {collapsed ? (
-          <>
-            {/* Collapsed: stack the icon-only settings button and any
-                compact footer slot vertically; both stay reachable at 64px. */}
-            <button
-              type="button"
-              className={`shell-sidebar-item${settingsActive ? " active" : ""}`}
-              onClick={onOpenSettings}
-              title={settingsLabel}
-              aria-label={settingsLabel}
-            >
-              <span className="shell-sidebar-item-icon">
-                <SettingsIcon
-                  size={18}
-                  strokeWidth={settingsActive ? 2.4 : 2.0}
-                  aria-hidden="true"
-                />
-              </span>
-            </button>
-            {collapsedFooterSlot && (
-              <div
-                className="shell-sidebar-footer-row"
-                style={{ justifyContent: "center" }}
-              >
-                {collapsedFooterSlot}
-              </div>
-            )}
-          </>
-        ) : (
-          /* Expanded: one row → Settings | Theme (desktop) | avatar (web). */
-          <div
-            className="shell-sidebar-footer-row"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              flexWrap: "wrap",
-            }}
-          >
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              title={settingsLabel}
-              aria-label={settingsLabel}
-              className={settingsActive ? "active" : ""}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "6px 12px",
-                borderRadius: 999,
-                border: "none",
-                background: settingsActive
-                  ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-                  : "color-mix(in srgb, var(--color-surface) 70%, transparent)",
-                color: settingsActive
-                  ? "var(--color-primary)"
-                  : "var(--color-text)",
-                fontSize: 12.5,
-                fontWeight: 600,
-                cursor: "pointer",
-                fontFamily: "inherit",
-                flex: 1,
-                minWidth: 0,
-                justifyContent: "flex-start",
-              }}
-            >
-              <SettingsIcon
-                size={15}
-                strokeWidth={settingsActive ? 2.4 : 2.0}
-                aria-hidden="true"
-              />
-              <span
-                style={{
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {settingsLabel}
-              </span>
-            </button>
-            {footerSlot}
-          </div>
-        )}
+        <button
+          type="button"
+          className={`shell-sidebar-item${settingsActive ? " active" : ""}`}
+          aria-current={settingsActive ? "page" : undefined}
+          onClick={onOpenSettings}
+          title={collapsed ? settingsLabel : undefined}
+          aria-label={settingsLabel}
+        >
+          <span className="shell-sidebar-item-icon">
+            <SettingsIcon size={18} strokeWidth={settingsActive ? 2.4 : 2.0} aria-hidden="true" />
+          </span>
+          <span className="shell-sidebar-item-label">{settingsLabel}</span>
+        </button>
+        {footerSlot}
       </div>
     </aside>
   );

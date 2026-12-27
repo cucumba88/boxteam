@@ -186,30 +186,6 @@ function WebRouter() {
 
   const isAdmin = user.role === "admin";
 
-  // Single avatar button — opens a dropdown with user info, theme, and admin links
-  const avatarBtn: React.CSSProperties = {
-    width: 40,
-    height: 40,
-    borderRadius: 999,
-    border: menuOpen
-      ? "1px solid color-mix(in srgb, var(--color-primary) 50%, transparent)"
-      : "1px solid color-mix(in srgb, var(--color-border) 84%, transparent)",
-    background: menuOpen
-      ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-      : "color-mix(in srgb, var(--color-surface) 94%, transparent)",
-    color: menuOpen ? "var(--color-primary)" : "var(--color-text)",
-    cursor: "pointer",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    fontSize: 13,
-    fontWeight: 700,
-    boxShadow: "inset 0 1px 0 color-mix(in srgb, white 4%, transparent)",
-    transition: "background 0.15s ease, border-color 0.15s ease, color 0.15s ease",
-    userSelect: "none",
-    flexShrink: 0,
-  };
-
   const openUsers = () => {
     if (window.location.pathname !== "/usuarios") pushPath("/usuarios");
     setPage("users");
@@ -218,7 +194,6 @@ function WebRouter() {
 
   const headerSlot = (
     <UserMenu
-      buttonStyle={avatarBtn}
       menuOpen={menuOpen}
       setMenuOpen={setMenuOpen}
       email={user.email}
@@ -275,7 +250,6 @@ function WebRouter() {
 }
 
 interface UserMenuProps {
-  buttonStyle: React.CSSProperties;
   menuOpen: boolean;
   setMenuOpen: (open: boolean | ((prev: boolean) => boolean)) => void;
   email: string;
@@ -294,7 +268,6 @@ interface UserMenuProps {
  * handler (which only checks the button container) doesn't close it instantly.
  */
 function UserMenu({
-  buttonStyle,
   menuOpen,
   setMenuOpen,
   email,
@@ -358,10 +331,15 @@ function UserMenu({
       <button
         ref={buttonRef}
         onClick={() => setMenuOpen((v) => !v)}
-        style={buttonStyle}
+        type="button"
+        className={`shell-sidebar-item${menuOpen ? " open" : ""}`}
+        aria-expanded={menuOpen}
         title={email}
       >
-        {email.charAt(0).toUpperCase()}
+        <span className="shell-sidebar-item-icon">
+          <span className="shell-sidebar-avatar" aria-hidden="true">{email.charAt(0).toUpperCase()}</span>
+        </span>
+        <span className="shell-sidebar-item-label">{email}</span>
       </button>
 
       {menuOpen && anchor &&

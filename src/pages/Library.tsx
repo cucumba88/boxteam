@@ -142,7 +142,7 @@ import { SkeletonCards, SkeletonCollages, SkeletonStats } from "../components/Sk
 import SkeletonGrid from "../components/SkeletonGrid";
 import AlphaJumpRail from "../components/AlphaJumpRail";
 import { buildAlphaIndex, titleSortKey } from "../utils/alphaJump";
-import ThemeToggle from "../components/ThemeToggle";
+import ThemeRow from "../shell/ThemeRow";
 import MobileProgressStrip from "../components/MobileProgressStrip";
 import { AppLanguage, getLocalizedPosterPath, getLocalizedTitle } from "../utils/mediaLanguage";
 import { t } from "../utils/i18n";
@@ -2692,7 +2692,7 @@ export default function Library({
   // language is in Ajustes → Apariencia.
   const sidebarFooter = (
     <>
-      {isTauri() && <ThemeToggle />}
+      {isTauri() && <ThemeRow language={language} />}
       {headerSlot}
     </>
   );
@@ -2710,7 +2710,6 @@ export default function Library({
       // returns a zero-rect, and its portal renders at (8,8) overlapping
       // the real mobile menu.
       footerSlot={isMobile ? undefined : sidebarFooter}
-      collapsedFooterSlot={isMobile ? undefined : headerSlot}
       headerSlot={isMobile ? undefined : bell}
     />
   );
