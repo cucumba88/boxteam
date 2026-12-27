@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Bookmark, ChevronDown, Film, Plus, Search, ThumbsUp, Tv } from "lucide-react";
 import { pushToast } from "../../components/Toaster";
 import Button from "../../components/ui/Button";
@@ -31,6 +31,8 @@ export default function PlexInbox({
   accounts,
   onOpenAdd,
   onOpenSettings,
+  settled,
+  onSettled,
 }: {
   language: AppLanguage;
   watchlist: UseWatchlistReturn;
@@ -38,12 +40,23 @@ export default function PlexInbox({
   accounts: number[];
   onOpenAdd?: () => void;
   onOpenSettings: () => void;
+  /** Drawn only then, together with the list below, so it pushes nothing. */
+  settled: boolean;
+  onSettled: () => void;
 }) {
   const es = language === "es";
   const status = usePlexStatus();
   const { refresh } = watchlist;
   const onChange = useCallback(() => void refresh(), [refresh]);
-  const { titles, answer, missingSeason } = usePlexTitles(onChange);
+  const { titles, loaded, answer, missingSeason } = usePlexTitles(onChange);
+  const known = loaded && status !== null;
+  useEffect(() => {
+    if (settled) return;
+    if (known) return onSettled();
+    // Plex must not keep the list waiting.
+    const timer = window.setTimeout(onSettled, 2500);
+    return () => window.clearTimeout(timer);
+  }, [known, settled, onSettled]);
   const missing = titles.some((t) => !t.has && t.tmdb_id != null);
   const peticiones = usePeticiones(missing ? accounts : NO_ACCOUNTS);
   const [busy, setBusy] = useState<number | "all" | null>(null);
@@ -142,6 +155,7 @@ export default function PlexInbox({
     );
   };
 
+  if (!settled) return null;
   if (status && !status.connected) {
     if (hidden) return null;
     return (

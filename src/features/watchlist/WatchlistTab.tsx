@@ -44,6 +44,8 @@ interface WatchlistTabProps {
   onVisibleIdsChange?: (ids: number[]) => void;
   /** Above the followed titles (what the Plex list left to choose). */
   top?: ReactNode;
+  /** `top` is still finding out what to show: the list waits for it. */
+  topLoading?: boolean;
 }
 
 type TypeFilter = "all" | "movie" | "tv";
@@ -59,6 +61,7 @@ export default function WatchlistTab({
   onOpenAdd,
   onVisibleIdsChange,
   top,
+  topLoading = false,
 }: WatchlistTabProps) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
@@ -215,9 +218,11 @@ export default function WatchlistTab({
           the movies/tv pages. */}
       <div
         style={{
-          padding: "10px 1.5rem",
+          padding: isMobile ? "10px 14px" : "10px 1.5rem",
+          boxSizing: "border-box",
           width: "100%",
-          display: "flex",
+          // Nothing to search or filter in an empty list.
+          display: !watchlist.loading && watchlist.items.length === 0 ? "none" : "flex",
           flexDirection: "column",
           gap: isMobile ? 8 : 14,
           flexShrink: 0,
@@ -357,11 +362,11 @@ export default function WatchlistTab({
           flex: 1,
           overflowY: "auto",
           overscrollBehavior: "contain",
-          padding: isMobile ? "16px 1.5rem 6.5rem" : "1.5rem",
+          padding: isMobile ? "16px 14px 6.5rem" : "1.5rem",
         }}
       >
         {top}
-        {watchlist.loading ? (
+        {watchlist.loading || topLoading ? (
           <SkeletonCards label={t(language, "common.loading")} columns="repeat(auto-fill, minmax(140px, 1fr))" gap="18px 14px" />
         ) : filtered.length === 0 ? (
           <TransferEmpty
