@@ -75,6 +75,7 @@ let accounts = [full(1, "Principal", "violet", { folder_types: JSON.stringify({ 
 const saved = [];
 const queued = [];
 const probed = [];
+const folderTests = [];
 const settingsSaved = [];
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
@@ -130,7 +131,10 @@ await page.route(/\/api\//, async (route) => {
     const { host, port, user, pass, root, tls, folder_types } = accounts.find((a) => a.id === 1);
     return json({ ...STATIC[path], ftp_host: host, ftp_port: port, ftp_user: user, ftp_pass: pass, ftp_root: root, ftp_tls: tls, folder_types });
   }
-  if (path === "/api/ftp/root-dirs") return json(["Peliculas", "Series HD", "Copias"]);
+  if (path === "/api/ftp/root-dirs") {
+    folderTests.push(request.postDataJSON());
+    return json(["Peliculas", "Series HD", "Copias"]);
+  }
   if (path === "/api/downloads" && request.method() === "POST") {
     queued.push(request.postDataJSON());
     return json(queued.length);
@@ -262,6 +266,18 @@ await check("settings: the main account is edited in the same place as the rest"
   await page.getByRole("button", { name: /^Guardar/ }).first().click();
   await page.waitForTimeout(400);
   assert.equal(settingsSaved.at(-1)?.ftp_host, "nuevo.example.invalid");
+});
+await check("settings: changing only the port keeps the stored password", async () => {
+  await page.getByRole("button", { name: "Editar Casa" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /^Conexión/ }).click();
+  await dialog.getByLabel("Puerto").fill("2121");
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await dialog.waitFor({ state: "detached" });
+  // The server only finds the stored password if it knows which account it is.
+  const { account_id, port: tested, pass } = folderTests.at(-1);
+  assert.deepEqual([account_id, tested, pass], [2, 2121, full(2).pass]);
+  assert.deepEqual([saved.at(-1).id, saved.at(-1).port, saved.at(-1).pass], [2, 2121, full(2).pass]);
 });
 await check("settings: removing an account asks first and drops its titles", async () => {
   await page.getByRole("button", { name: "Quitar Amigo" }).click();
