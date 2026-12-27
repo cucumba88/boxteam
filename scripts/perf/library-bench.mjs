@@ -89,7 +89,7 @@ await page.route(/\/api\//, (route) => {
 });
 
 await page.addInitScript(() => {
-  localStorage.setItem("boxteam_web_token", "bench-token");
+  (localStorage.setItem("boxteam_web_token", "bench-token"), localStorage.setItem("boxteam.welcome.v1", "1"));
   window.__longTasks = [];
   new PerformanceObserver((list) => {
     for (const e of list.getEntries()) window.__longTasks.push({ start: e.startTime, duration: e.duration });

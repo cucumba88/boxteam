@@ -94,7 +94,7 @@ async function open(width, height, over = {}) {
     r.fulfill({ contentType: "application/json", body: JSON.stringify(path in over ? over[path] : (API[path] ?? [])) });
   });
   await page.addInitScript(() => {
-    localStorage.setItem("boxteam_web_token", "e2e");
+    (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1"));
     localStorage.setItem("boxteam.cuenta.telegramLater", "1");
   });
   await page.goto(`http://localhost:${port}/`);

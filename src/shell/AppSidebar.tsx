@@ -1,5 +1,6 @@
-import { ReactNode, useEffect, useState } from "react";
+import { Fragment, ReactNode, useEffect, useState } from "react";
 import {
+  ChevronDown,
   ChevronsLeft,
   ChevronsRight,
   Settings as SettingsIcon,
@@ -36,6 +37,8 @@ export interface SidebarItem {
   showZero?: boolean;
   active: boolean;
   onSelect: () => void;
+  /** «Más»: the entry unfolds these instead of opening a section. */
+  children?: SidebarItem[];
 }
 
 export interface SidebarSection {
@@ -77,9 +80,44 @@ export default function AppSidebar({
 }: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsed());
 
+  // Open from the start when the section on screen is one of those inside.
+  const [moreOpen, setMoreOpen] = useState(() =>
+    sections.some((section) => section.items.some((item) => item.children && item.active)),
+  );
+
   useEffect(() => {
     writeCollapsed(collapsed);
   }, [collapsed]);
+
+  const renderItem = (item: SidebarItem, inside = false): ReactNode => {
+    const Icon = item.icon;
+    const unfolded = !!item.children && moreOpen;
+    // When Settings is open we suppress the library/transfer active
+    // accent so the sidebar reflects "you're on Settings now".
+    const active = !settingsActive && item.active && !unfolded;
+    return (
+      <Fragment key={item.id}>
+        <button
+          type="button"
+          className={`shell-sidebar-item${active ? " active" : ""}${inside ? " inside" : ""}`}
+          aria-current={active ? "page" : undefined}
+          aria-expanded={item.children ? moreOpen : undefined}
+          onClick={item.children ? () => setMoreOpen((open) => !open) : item.onSelect}
+          title={collapsed ? item.label : undefined}
+        >
+          <span className="shell-sidebar-item-icon">
+            <Icon size={18} strokeWidth={active ? 2.4 : 2.0} aria-hidden="true" />
+          </span>
+          <span className="shell-sidebar-item-label">{item.label}</span>
+          {item.count !== undefined && (item.count > 0 || item.showZero) && (
+            <span className="shell-sidebar-item-count">{item.count}</span>
+          )}
+          {item.children && <ChevronDown className="shell-sidebar-item-arrow" size={16} strokeWidth={2.2} aria-hidden="true" />}
+        </button>
+        {unfolded && item.children?.map((child) => renderItem(child, true))}
+      </Fragment>
+    );
+  };
 
   return (
     <aside className={`shell-sidebar${collapsed ? " collapsed" : ""}`}>
@@ -107,38 +145,14 @@ export default function AppSidebar({
         {collapsed && headerSlot}
       </div>
 
-      {sections.map((section) => (
-        <div key={section.id} className="shell-sidebar-section">
-          {section.label && <div className="shell-sidebar-section-label">{section.label}</div>}
-          {section.items.map((item) => {
-            const Icon = item.icon;
-            // When Settings is open we suppress the library/transfer active
-            // accent so the sidebar reflects "you're on Settings now".
-            const active = !settingsActive && item.active;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`shell-sidebar-item${active ? " active" : ""}`}
-                aria-current={active ? "page" : undefined}
-                onClick={item.onSelect}
-                title={collapsed ? item.label : undefined}
-              >
-                <span className="shell-sidebar-item-icon">
-                  <Icon size={18} strokeWidth={active ? 2.4 : 2.0} aria-hidden="true" />
-                </span>
-                <span className="shell-sidebar-item-label">{item.label}</span>
-                {item.count !== undefined &&
-                  (item.count > 0 || item.showZero) && (
-                  <span className="shell-sidebar-item-count">{item.count}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      ))}
-
-      <div className="shell-sidebar-spacer" />
+      <div className="shell-sidebar-nav">
+        {sections.map((section) => (
+          <div key={section.id} className="shell-sidebar-section">
+            {section.label && <div className="shell-sidebar-section-label">{section.label}</div>}
+            {section.items.map((item) => renderItem(item))}
+          </div>
+        ))}
+      </div>
 
       <div className="shell-sidebar-footer">
         {users && (

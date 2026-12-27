@@ -96,7 +96,7 @@ await page.route(/\/api\//, (route) => {
 page.setDefaultTimeout(5000);
 // The dialog that opens by itself once is another matter: peticiones.mjs.
 await page.addInitScript(() => {
-  localStorage.setItem("boxteam_web_token", "e2e");
+  (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1"));
   localStorage.setItem("boxteam.cuenta.telegramLater", "1");
 });
 

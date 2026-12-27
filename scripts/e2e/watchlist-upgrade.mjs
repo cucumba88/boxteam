@@ -65,7 +65,7 @@ await page.route(/\/api\//, (route) => {
   const body = path.endsWith("/coverage") ? coverage : path.endsWith("/seasons") ? seasons : STATIC[path] ?? [];
   return route.fulfill({ body: JSON.stringify(body), contentType: "application/json" });
 });
-await page.addInitScript(() => localStorage.setItem("boxteam_web_token", "e2e"));
+await page.addInitScript(() => (localStorage.setItem("boxteam_web_token", "e2e"), localStorage.setItem("boxteam.welcome.v1", "1")));
 const suffix = mobile ? "-movil" : "";
 
 const base = `http://localhost:${server.address().port}`;

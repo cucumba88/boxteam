@@ -14,6 +14,7 @@ import { FTP_CONFIG_SAVED_EVENT } from "../components/FtpPermissionsPanel";
 import { createPortal } from "react-dom";
 import {
   ArrowDownUp,
+  Ellipsis,
   CheckSquare,
   ChevronRight,
   Clapperboard,
@@ -32,6 +33,7 @@ import { getConfig, prefetchConfig } from "../lib/configCache";
 import { prefetchMedia } from "../lib/mediaCache";
 import AppShell from "../shell/AppShell";
 import AppSidebar, {
+  type SidebarItem,
   type SidebarSection,
 } from "../shell/AppSidebar";
 import MobileHeader from "../shell/MobileHeader";
@@ -39,7 +41,11 @@ import { MobileTabBar, MoreSheet, type WebAccount } from "../shell/MobileNav";
 import PhoneSort from "../shell/PhoneSort";
 import SectionTabs from "../shell/SectionTabs";
 import ViewSwitch, { type ViewMode } from "../shell/ViewSwitch";
-import { isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry } from "../shell/navGroups";
+import { isKind, isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry } from "../shell/navGroups";
+import { useMenu } from "../shell/menuPrefs";
+import { navName } from "../shell/navNames";
+import WelcomeWizard from "../features/welcome/WelcomeWizard";
+import { useWelcomeOpen } from "../features/welcome/welcomeState";
 import { rememberVisible, wasVisible } from "../shell/rememberedNav";
 import "../shell/navigation.css";
 import Button from "../components/ui/Button";
@@ -574,6 +580,8 @@ export default function Library({
     [accountItems, accounts],
   );
   const prefs = usePrefs();
+  const menu = useMenu();
+  const welcomeOpen = useWelcomeOpen();
   // Capture a stable snapshot of prefs at mount so the initial state lookups
   // below match the values we'll read in switchTab / popstate. `usePrefs`
   // keeps the live ref updated; we only need a one-shot read at mount.
@@ -2049,17 +2057,24 @@ export default function Library({
   };
   const entryView = (entry: NavEntry) => {
     const def = TABS.find((tab) => tab.id === entry.tabs[0])!;
-    const group = { library: "nav.library", transfers: "nav.transfers" } as const;
     return {
       id: entry.id,
-      label: entry.id === "library" || entry.id === "transfers" ? t(language, group[entry.id]) : t(language, def.labelKey as never),
-      icon: entry.id === "transfers" ? ArrowDownUp : def.icon,
+      label: navName(language, entry.id),
+      icon: entry.id === "transfers" ? ArrowDownUp : entry.id === "more" ? Ellipsis : def.icon,
       active: !showSettings && !showUsers && entry.tabs.includes(activeTab),
       count: entry.id === "library" ? tabCounts.all : entry.tabs.reduce((sum, id) => sum + (tabCounts[id] ?? 0), 0),
       onSelect: () => openEntry(entry),
     };
   };
   const visibleTabIds = visibleTabs.map((tab) => tab.id);
+  const menuGroups = sidebarGroups(visibleTabIds, menu);
+  const menuEntries = menuGroups.flatMap((group) => group.entries);
+  // On the desktop the tabs of a page go away once the menu has them all.
+  const libraryInMenu = !isMobile && visibleTabIds.filter(isKind).every((id) => menuEntries.some((entry) => entry.id === id));
+  const uploadsNote =
+    !canSeeUploads || uploadsTabVisible || (isTauri() ? ftpWriteState === null : !uploadsReady)
+      ? undefined
+      : t(language, isTauri() ? "menu.uploadsNoWrite" : "menu.uploadsWeb");
   // A section shows its count even when it is 0, but not before the first
   // load lands, or every one would flash "0". Transfers only while active.
   const showZero: Partial<Record<NavEntry["id"], boolean>> = {
@@ -2068,16 +2083,28 @@ export default function Library({
     peticiones: peticionesOpen !== null,
   };
   const groupLabels = { main: undefined, group: t(language, "nav.groupSection"), mine: t(language, "nav.mineSection") };
-  const sidebarSections: SidebarSection[] = sidebarGroups(visibleTabIds).map((group) => ({
+  const menuItem = (entry: NavEntry): SidebarItem => ({
+    ...entryView(entry),
+    // «Más» would add up things that have nothing to do with each other.
+    count: entry.children ? undefined : entryView(entry).count,
+    showZero: showZero[entry.id] ?? (isLibraryTab(entry.tabs[0]) && !initialLoading),
+    children: entry.children?.map(menuItem),
+  });
+  const sidebarSections: SidebarSection[] = menuGroups.map((group) => ({
     id: group.id,
     label: groupLabels[group.id],
-    items: group.entries.map((entry) => ({ ...entryView(entry), showZero: showZero[entry.id] })),
+    items: group.entries.map(menuItem),
   }));
-  const phoneNav = mobileNav(visibleTabIds);
+  const phoneNav = mobileNav(visibleTabIds, menu);
   // Totals are noise in the bar: only pending transfers get a badge there.
   const barItems = phoneNav.bar.map((entry) => {
     const view = entryView(entry);
-    return { ...view, count: entry.id === "downloads" ? view.count : undefined };
+    const short = entry.id === "classic" ? "nav.classicsShort" : entry.id === "classic_tv" ? "nav.classicTvShort" : null;
+    return {
+      ...view,
+      label: short ? t(language, short) : view.label,
+      count: isTransferTab(entry.tabs[0]) ? view.count : undefined,
+    };
   });
   const moreItems = phoneNav.more.map(entryView);
 
@@ -2247,8 +2274,8 @@ export default function Library({
   const viewLabel = language === "es" ? "Vista" : "View";
   const onLibraryPage = isLibraryTab(activeTab);
   // The phone has Descargas and Subidas apart, one in the bar and one in «Más».
-  const onTransfersPage = !isMobile && isTransferTab(activeTab) && uploadsTabVisible;
-  const pageTitle = onLibraryPage
+  const onTransfersPage = isTransferTab(activeTab) && !isMobile && menuEntries.some((entry) => entry.id === "transfers");
+  const pageTitle = onLibraryPage && (!libraryInMenu || activeTab === "all")
     ? t(language, "nav.library")
     : onTransfersPage
       ? t(language, "nav.transfers")
@@ -2262,7 +2289,7 @@ export default function Library({
         ? t(language, "library.titlesCountOne")
         : t(language, "library.titlesCount", { count: shownCount })
       : null;
-  const pageTabs = (onLibraryPage || onTransfersPage) && (
+  const pageTabs = ((onLibraryPage && !libraryInMenu) || onTransfersPage) && (
     <SectionTabs
       label={pageTitle}
       active={activeTab}
@@ -2839,7 +2866,7 @@ export default function Library({
         <MobileTabBar
           language={language}
           items={barItems}
-          moreActive={showSettings || showUsers || moreItems.some((item) => item.active)}
+          moreActive={showSettings || showUsers || (moreItems.some((item) => item.active) && !barItems.some((item) => item.active))}
           moreOpen={moreOpen}
           onMore={() => setMoreOpen(true)}
         />
@@ -3007,6 +3034,8 @@ export default function Library({
               language={language}
               onLanguageChange={setLanguage}
               canUpload={uploadsTabVisible}
+              visibleTabs={visibleTabIds}
+              uploadsNote={uploadsNote}
               focusSection={settingsFocus}
               uploadQueueMode={uploadQueueMode}
               onUploadQueueModeChange={canSeeUploads ? (on) => void setUploadQueueMode(on) : undefined}
@@ -3122,7 +3151,7 @@ export default function Library({
                   />
                 </div>
               )}
-              {activeTab === "watchlist" && <div className="page-toolbar-actions">{sectionActions}</div>}
+              {(activeTab === "watchlist" || (onLibraryPage && !pageTabs)) && <div className="page-toolbar-actions">{sectionActions}</div>}
             </div>
             {pageTabs && (
               <div className="page-toolbar-row">
@@ -3534,7 +3563,9 @@ export default function Library({
           </div>,
           document.body,
         )}
-      <TelegramLinkPrompt language={language} links={peticiones.links} />
+      {welcomeOpen && !initialLoading && !peticiones.loading && <WelcomeWizard language={language} visible={visibleTabIds} />}
+      {/* One question at a time: its own offer waits for the welcome. */}
+      <TelegramLinkPrompt language={language} links={peticiones.links} auto={!welcomeOpen} />
     </AppShell>
   );
 }

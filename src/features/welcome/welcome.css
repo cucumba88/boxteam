@@ -1,0 +1,166 @@
+/* First time: how do you want the app? */
+.welcome-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 240;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  padding: 20px;
+  background: color-mix(in srgb, black 62%, transparent);
+}
+.welcome {
+  display: flex;
+  flex-direction: column;
+  width: min(760px, 100%);
+  max-height: min(760px, 100%);
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 24px 64px color-mix(in srgb, black 50%, transparent);
+  outline: none;
+}
+.welcome header {
+  padding: 22px 26px 16px;
+}
+.welcome-step {
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.welcome h2 {
+  margin: 4px 0 6px;
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+.welcome header p,
+.welcome-later {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.welcome-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 26px 20px;
+}
+.welcome h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+.welcome-options + h3,
+.welcome-options + .welcome-later {
+  margin-top: 22px;
+}
+.welcome footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 26px;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+}
+.welcome footer .ui-btn {
+  min-height: 40px;
+}
+
+.welcome-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.welcome-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+.welcome-mode strong {
+  color: var(--color-text);
+  font-size: 15.5px;
+}
+.welcome-mode[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+.welcome-preview {
+  display: grid;
+  gap: 4px;
+  margin-top: auto;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.welcome-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.welcome-options button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 15px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.welcome-options button[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  color: var(--color-primary);
+}
+
+@media (max-width: 767px) {
+  .welcome-backdrop {
+    place-items: end stretch;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 0 0;
+  }
+  .welcome {
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
+  }
+  .welcome header {
+    padding: 20px 18px 14px;
+  }
+  .welcome-body {
+    padding: 2px 18px 18px;
+  }
+  .welcome-modes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .welcome-mode {
+    font-size: 14px;
+  }
+  .welcome-options button {
+    min-height: 44px;
+  }
+  .welcome footer {
+    padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .welcome footer .ui-btn {
+    min-height: 44px;
+  }
+}

@@ -15,6 +15,7 @@ import {
   ListOrdered,
   ListPlus,
   MonitorPlay,
+  PanelLeft,
   Palette,
   Server,
   SlidersHorizontal,
@@ -87,6 +88,7 @@ import {
   type SettingsGroupId,
 } from "../features/settings/settingsNav";
 import ApiKeysGuideLink from "../components/ApiKeysGuideLink";
+import MenuEditor from "../features/settings/MenuEditor";
 import SettingsNavMenu, {
   type SettingsIndexEntry,
 } from "../features/settings/SettingsNavMenu";
@@ -975,6 +977,8 @@ export default function Settings({
   onClose,
   onLibraryReset,
   canUpload = false,
+  visibleTabs,
+  uploadsNote,
   focusSection = null,
   uploadQueueMode,
   onUploadQueueModeChange,
@@ -989,6 +993,10 @@ export default function Settings({
   onUploadQueueModeChange?: (on: boolean) => void;
   /** FTP write probe passed: shows the Telegram bot setup guide. */
   canUpload?: boolean;
+  /** The sections this install shows, for Ajustes › Menú. */
+  visibleTabs: TabId[];
+  /** Why «Subidas» is missing, for those who could have it. */
+  uploadsNote?: string;
   /** Section to open and scroll to on mount. */
   focusSection?: "telegram" | "peticiones" | "notices" | "plex" | null;
   /** Library wiped from the danger zone: clear the grid and re-index. */
@@ -1990,6 +1998,17 @@ export default function Settings({
                 </div>
               </div>
               <Mark4kPostersRow language={language} />
+            </SectionCard>
+
+            <SectionCard
+              group="general"
+              keywords="menu barra lateral secciones ordenar orden ocultar mostrar personalizar compacto completo subidas transferencias mas sidebar sections reorder hide show customize compact full uploads"
+              icon={PanelLeft}
+              title={t(language, "menu.title")}
+              description={t(language, "menu.description")}
+              defaultOpen={false}
+            >
+              <MenuEditor language={language} visible={visibleTabs} uploadsNote={uploadsNote} />
             </SectionCard>
 
             {/* ── Preferences (default tab/sort/view) ───────────────────────── */}
