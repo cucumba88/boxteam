@@ -325,7 +325,7 @@ try {
   await step("account", async () => {
     await go("/");
     await page.locator(".mobile-tabbar button").last().click();
-    await page.locator('button:text-is("A")').first().click();
+    await page.locator(".more-sheet-account").click();
   });
   await step("movie-detail", async () => go("/peliculas/900001"));
   await step("fix-match", async () => {

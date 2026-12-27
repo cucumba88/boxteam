@@ -31,7 +31,7 @@ import AppSidebar, {
   type SidebarSection,
 } from "../shell/AppSidebar";
 import MobileHeader from "../shell/MobileHeader";
-import { MobileTabBar, MoreSheet } from "../shell/MobileNav";
+import { MobileTabBar, MoreSheet, type WebAccount } from "../shell/MobileNav";
 import PhoneSort from "../shell/PhoneSort";
 import SectionTabs from "../shell/SectionTabs";
 import ViewSwitch, { type ViewMode } from "../shell/ViewSwitch";
@@ -461,12 +461,15 @@ function deduplicateByTitle(entries: MediaItem[], defaultAccount: number): Media
 export default function Library({
   startIndexingOnMount = false,
   headerSlot,
+  account,
   showUsers = false,
   onCloseUsers,
   onLeaveUsers,
 }: {
   startIndexingOnMount?: boolean;
   headerSlot?: React.ReactNode;
+  /** Web only: who is signed in and what they can open. */
+  account?: WebAccount;
   /** Web mode only — render the user-management page as a content-area
    *  takeover instead of swapping out the whole shell. Keeps the sidebar
    *  + status bar around the users page. */
@@ -1673,10 +1676,20 @@ export default function Library({
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [viewResetKey]);
 
-  // The account menu can open the user management from inside «Más».
+  // Settings and the user management take the same space: the last one opened
+  // stays.
   useEffect(() => {
-    if (showUsers) setMoreOpen(false);
+    if (showUsers) setShowSettings(false);
   }, [showUsers]);
+  useEffect(() => {
+    if (showSettings) onLeaveUsers?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSettings]);
+  const usersOpener = account?.onUsers;
+  const openUsers = usersOpener && (() => {
+    setMoreOpen(false);
+    usersOpener();
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -2550,8 +2563,9 @@ export default function Library({
       onOpenSettings={() => setShowSettings(true)}
       settingsLabel={t(language, "settings.title")}
       settingsActive={showSettings}
-      // headerSlot (UserMenu) is rendered in the mobile «Más» sheet.
-      // Mount it ONLY in the visible location — otherwise the
+      users={openUsers && { label: t(language, "nav.users"), active: showUsers && !showSettings, onOpen: openUsers }}
+      // Phones have the account in «Más». Don't mount headerSlot (UserMenu)
+      // there too — otherwise the
       // display:none sidebar instance also mounts, its hidden button
       // returns a zero-rect, and its portal renders at (8,8) overlapping
       // the real mobile menu.
@@ -2816,7 +2830,17 @@ export default function Library({
             setShowSettings(true);
           }}
           onLanguageChange={setLanguage}
-          account={headerSlot}
+          usersActive={showUsers && !showSettings}
+          account={
+            account && {
+              ...account,
+              onOpen: () => {
+                setMoreOpen(false);
+                account.onOpen();
+              },
+              onUsers: openUsers,
+            }
+          }
           onClose={() => setMoreOpen(false)}
         />
       )}

@@ -3,6 +3,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Settings as SettingsIcon,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 import BoxTeamMark from "../components/BoxTeamMark";
@@ -50,6 +51,8 @@ interface Props {
   /** When true, the Settings button gets the active accent (the user is on
    *  the Settings page). The library tabs should appear unselected. */
   settingsActive?: boolean;
+  /** Web admins: the user management, over the Settings button. */
+  users?: { label: string; active: boolean; onOpen: () => void };
   /** Optional footer slot — theme button, user avatar menu. */
   footerSlot?: ReactNode;
   /**
@@ -67,6 +70,7 @@ export default function AppSidebar({
   onOpenSettings,
   settingsLabel,
   settingsActive = false,
+  users,
   footerSlot,
   collapsedFooterSlot,
   headerSlot,
@@ -137,6 +141,20 @@ export default function AppSidebar({
       <div className="shell-sidebar-spacer" />
 
       <div className="shell-sidebar-footer">
+        {users && (
+          <button
+            type="button"
+            className={`shell-sidebar-item${users.active ? " active" : ""}`}
+            aria-current={users.active ? "page" : undefined}
+            onClick={users.onOpen}
+            title={collapsed ? users.label : undefined}
+          >
+            <span className="shell-sidebar-item-icon">
+              <Users size={18} strokeWidth={users.active ? 2.4 : 2.0} aria-hidden="true" />
+            </span>
+            <span className="shell-sidebar-item-label">{users.label}</span>
+          </button>
+        )}
         {collapsed ? (
           <>
             {/* Collapsed: stack the icon-only settings button and any

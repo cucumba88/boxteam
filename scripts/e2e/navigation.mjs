@@ -184,7 +184,7 @@ async function phone() {
     assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Biblioteca", "Descubrir", "Peticiones", "Descargas", "Más"]);
     assert.deepEqual(await lit(), ["Biblioteca"]);
     await go("Más");
-    assert.deepEqual(await texts(sheet.locator(".more-sheet-label")), ["Seguimiento", "Listas", "Estadísticas", "Subidas", "Ajustes", "Idioma", "Tu cuenta"]);
+    assert.deepEqual(await texts(sheet.locator(".more-sheet-label")), ["Mi cuenta", "Seguimiento", "Listas", "Estadísticas", "Subidas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
     await shot("more");
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "detached" });
@@ -225,13 +225,28 @@ async function phone() {
     await go("Biblioteca");
     assert.deepEqual(await lit(), ["Biblioteca"]);
   });
-  await check("phone: the whole account row opens its menu", async () => {
+  await check("phone: account, users, theme and sign out are in «Más»", async () => {
     await go("Más");
-    await sheet.getByText("Tu cuenta").click();
-    await page.getByText("Gestionar usuarios").click();
-    await sheet.waitFor({ state: "detached" });
+    await sheet.getByText("Mi cuenta").click();
+    await page.getByText("Cambiar contraseña").waitFor();
+    assert.equal(await sheet.count(), 0);
+    await page.getByRole("button", { name: "Cancelar" }).click();
+    await go("Más");
+    await sheet.getByRole("button", { name: "Claro" }).click();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
+    await sheet.getByRole("button", { name: "Oscuro" }).click();
+    await sheet.getByRole("button", { name: "Usuarios" }).click();
+    await page.getByRole("heading", { name: "Usuarios" }).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/usuarios");
     assert.deepEqual(await lit(), ["Más"]);
+    await go("Más");
+    await sheet.getByRole("button", { name: "Ajustes" }).click();
+    await page.getByRole("heading", { name: "Usuarios" }).waitFor({ state: "detached" });
+    await go("Más");
+    await sheet.getByRole("button", { name: "Usuarios" }).click();
+    await page.getByRole("heading", { name: "Usuarios" }).waitFor();
     await go("Biblioteca");
+    assert.deepEqual(await lit(), ["Biblioteca"]);
   });
   await check("phone: the fixed download button follows the version", async () => {
     await page.locator(".section-tab", { hasText: "Películas" }).first().click();
@@ -261,13 +276,42 @@ async function phone() {
   await page.close();
 }
 
+async function users() {
+  const admin = await open(1280, 800);
+  const entry = (page) => page.locator(".shell-sidebar-footer .shell-sidebar-item", { hasText: "Usuarios" });
+  await check("desktop web: admins have Usuarios in the menu", async () => {
+    await admin.getByRole("button", { name: "Ajustes" }).first().click();
+    await entry(admin).click();
+    await admin.getByRole("heading", { name: "Usuarios" }).waitFor();
+    assert.deepEqual(await texts(admin.locator(".shell-sidebar [aria-current]")), ["Usuarios"]);
+    await admin.locator(".shell-sidebar-item", { hasText: "Biblioteca" }).click();
+    await admin.getByRole("heading", { name: "Usuarios" }).waitFor({ state: "detached" });
+  });
+  await admin.close();
+  const MEMBER = { "/api/auth/me": { id: 2, email: "luis@example.invalid", role: "user", disabled: false } };
+  const member = await open(1280, 800, MEMBER);
+  await check("others don't: desktop", async () => {
+    await member.locator(".shell-sidebar-item", { hasText: "Biblioteca" }).waitFor();
+    assert.equal(await entry(member).count(), 0);
+  });
+  await member.close();
+  const phone = await open(393, 852, MEMBER);
+  await check("others don't: phone", async () => {
+    await phone.locator(".mobile-tabbar button").last().click();
+    const labels = await texts(phone.locator(".more-sheet-label"));
+    assert.ok(labels.includes("Mi cuenta") && labels.includes("Cerrar sesión"));
+    assert.ok(!labels.includes("Usuarios"), labels.join());
+  });
+  await phone.close();
+}
+
 async function bare() {
   const phonePage = await open(393, 852, BARE);
   await check("no requests nor uploads: phone", async () => {
     const bar = phonePage.locator(".mobile-tabbar button");
     assert.deepEqual(await texts(bar.locator("span:first-of-type")), ["Biblioteca", "Descubrir", "Seguimiento", "Descargas", "Más"]);
     await bar.last().click();
-    assert.deepEqual(await texts(phonePage.locator(".more-sheet-label")), ["Estadísticas", "Ajustes", "Idioma", "Tu cuenta"]);
+    assert.deepEqual(await texts(phonePage.locator(".more-sheet-label")), ["Mi cuenta", "Estadísticas", "Usuarios", "Ajustes", "Idioma", "Tema", "Cerrar sesión"]);
   });
   const desk = await open(1280, 800, BARE);
   await check("no requests nor uploads: desktop", async () => {
@@ -279,7 +323,7 @@ async function bare() {
 }
 
 try {
-  await Promise.all([desktop(), phone(), bare()]);
+  await Promise.all([desktop(), phone(), bare(), users()]);
   await check("no page errors", async () => assert.deepEqual(pageErrors, []));
 } finally {
   await browser.close();

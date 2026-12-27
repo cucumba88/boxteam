@@ -17,6 +17,10 @@ const messages = {
   "nav.library": { es: "Biblioteca", en: "Library" },
   "nav.transfers": { es: "Transferencias", en: "Transfers" },
   "nav.more": { es: "Más", en: "More" },
+  "nav.account": { es: "Mi cuenta", en: "My account" },
+  "nav.users": { es: "Usuarios", en: "Users" },
+  "nav.theme": { es: "Tema", en: "Theme" },
+  "nav.logout": { es: "Cerrar sesión", en: "Sign out" },
   "nav.groupSection": { es: "Del grupo", en: "The group" },
   "nav.mineSection": { es: "Lo tuyo", en: "Yours" },
 

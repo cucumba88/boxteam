@@ -56,7 +56,8 @@ export default function Router() {
 }
 
 function WebRouter() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const [showAccount, setShowAccount] = useState(false);
   const [bootstrapRequired, setBootstrapRequired] = useState<boolean | null>(
     null,
   );
@@ -207,6 +208,12 @@ function WebRouter() {
     flexShrink: 0,
   };
 
+  const openUsers = () => {
+    if (window.location.pathname !== "/usuarios") window.history.pushState({}, "", "/usuarios");
+    setPage("users");
+    setMenuOpen(false);
+  };
+
   const headerSlot = (
     <UserMenu
       buttonStyle={avatarBtn}
@@ -216,9 +223,9 @@ function WebRouter() {
       role={user.role}
       isAdmin={isAdmin}
       page={page}
-      onGoToUsers={() => {
-        window.history.pushState({}, "", "/usuarios");
-        setPage("users");
+      onGoToUsers={openUsers}
+      onOpenAccount={() => {
+        setShowAccount(true);
         setMenuOpen(false);
       }}
     />
@@ -240,13 +247,27 @@ function WebRouter() {
   };
 
   return (
+    <>
     <Library
       startIndexingOnMount={startIndexingAfterSetup}
       headerSlot={headerSlot}
+      account={{
+        email: user.email,
+        role: user.role,
+        onOpen: () => setShowAccount(true),
+        onUsers: isAdmin ? openUsers : undefined,
+        onLogout: logout,
+      }}
       showUsers={page === "users" && isAdmin}
       onCloseUsers={closeUsers}
       onLeaveUsers={leaveUsers}
     />
+    {showAccount && (
+      <Suspense fallback={null}>
+        <AccountModal email={user.email} role={user.role} onClose={() => setShowAccount(false)} />
+      </Suspense>
+    )}
+    </>
   );
 }
 
@@ -259,6 +280,7 @@ interface UserMenuProps {
   isAdmin: boolean;
   page: "library" | "users";
   onGoToUsers: () => void;
+  onOpenAccount: () => void;
 }
 
 /**
@@ -277,9 +299,9 @@ function UserMenu({
   isAdmin,
   page,
   onGoToUsers,
+  onOpenAccount,
 }: UserMenuProps) {
   const { logout } = useAuth();
-  const [showAccount, setShowAccount] = useState(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const portalRef = useRef<HTMLDivElement | null>(null);
   // Anchor either to the button's TOP (menu above) or BOTTOM (menu below).
@@ -419,8 +441,7 @@ function UserMenu({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setShowAccount(true);
-                setMenuOpen(false);
+                onOpenAccount();
               }}
               style={menuItemStyle(false)}
             >
@@ -479,15 +500,6 @@ function UserMenu({
           document.body,
         )}
 
-      {showAccount && (
-        <Suspense fallback={null}>
-          <AccountModal
-            email={email}
-            role={role}
-            onClose={() => setShowAccount(false)}
-          />
-        </Suspense>
-      )}
     </div>
   );
 }
