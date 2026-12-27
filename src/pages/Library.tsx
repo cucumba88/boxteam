@@ -1,3 +1,8 @@
+import PullToRefresh from "../components/PullToRefresh";
+import SectionFade from "../components/SectionFade";
+import SectionErrorBoundary from "../components/SectionErrorBoundary";
+import { pushPath, replaceQuery, useBackClose } from "../lib/backClose";
+import LoadFailed from "../components/LoadFailed";
 import AccountFilter from "../features/accounts/AccountFilter";
 import { accountOf, accountsByTitle, compareVersions, fileKey, titleGroupKey } from "../features/accounts/accountItems";
 import { checkWritableAccounts, useFtpAccounts } from "../features/accounts/accountsStore";
@@ -14,7 +19,6 @@ import {
   Clapperboard,
   FileText,
   Layers,
-  LayoutGrid,
   List,
   Pencil,
   Plus,
@@ -31,11 +35,12 @@ import AppSidebar, {
   type SidebarSection,
 } from "../shell/AppSidebar";
 import MobileHeader from "../shell/MobileHeader";
-import { MobileTabBar, MoreSheet } from "../shell/MobileNav";
+import { MobileTabBar, MoreSheet, type WebAccount } from "../shell/MobileNav";
 import PhoneSort from "../shell/PhoneSort";
 import SectionTabs from "../shell/SectionTabs";
 import ViewSwitch, { type ViewMode } from "../shell/ViewSwitch";
 import { isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry } from "../shell/navGroups";
+import { rememberVisible, wasVisible } from "../shell/rememberedNav";
 import "../shell/navigation.css";
 import Button from "../components/ui/Button";
 import AppStatusBar from "../shell/AppStatusBar";
@@ -118,6 +123,9 @@ import { useQuitHandler } from "../hooks/useQuitHandler";
 import VirtualMediaGrid, {
   type JumpRequest,
 } from "../components/VirtualMediaGrid";
+import LibraryEmpty from "../features/library/LibraryEmpty";
+import { emptyReason } from "../features/library/emptyReason";
+import { SkeletonCards, SkeletonCollages, SkeletonStats } from "../components/Skeletons";
 import SkeletonGrid from "../components/SkeletonGrid";
 import AlphaJumpRail from "../components/AlphaJumpRail";
 import { buildAlphaIndex, titleSortKey } from "../utils/alphaJump";
@@ -461,12 +469,15 @@ function deduplicateByTitle(entries: MediaItem[], defaultAccount: number): Media
 export default function Library({
   startIndexingOnMount = false,
   headerSlot,
+  account,
   showUsers = false,
   onCloseUsers,
   onLeaveUsers,
 }: {
   startIndexingOnMount?: boolean;
   headerSlot?: React.ReactNode;
+  /** Web only: who is signed in and what they can open. */
+  account?: WebAccount;
   /** Web mode only — render the user-management page as a content-area
    *  takeover instead of swapping out the whole shell. Keeps the sidebar
    *  + status bar around the users page. */
@@ -497,6 +508,8 @@ export default function Library({
     appendLog,
     clearLog,
     initialLoading,
+    loadError,
+    reloadLibrary,
     resetItems,
   } = useIndexing();
 
@@ -519,6 +532,9 @@ export default function Library({
   const { startDownload, isDownloadPending } = useDownload();
   const {
     downloads,
+    ready: downloadsReady,
+    failed: downloadsFailed,
+    refresh: refreshDownloads,
     cancelDownload,
     pauseDownload,
     clearCompleted,
@@ -569,6 +585,7 @@ export default function Library({
   // Uploads live in the desktop app. Its web GUI shows the queue to admins
   // so it can be steered from a phone; other web users never poll it.
   const { user: webUser } = useAuth();
+  const canConfigure = isTauri() || (!!webUser && webUser.role === "admin");
   const canSeeUploads = isTauri() || (!!webUser && webUser.role === "admin");
   const {
     uploads,
@@ -576,6 +593,8 @@ export default function Library({
     queueMode: uploadQueueMode,
     setQueueMode: setUploadQueueMode,
     ready: uploadsReady,
+    failed: uploadsFailed,
+    refresh: refreshUploads,
     cancelUpload,
     retryUpload,
     retryGroup,
@@ -594,7 +613,10 @@ export default function Library({
   // uploads (without queue mode the web has no uploads, as before).
   const uploadsTabVisible = isTauri()
     ? ftpWriteState === true || uploads.length > 0
-    : canSeeUploads && uploadQueueMode && uploads.length > 0;
+    : canSeeUploads && (uploadsReady ? uploadQueueMode && uploads.length > 0 : wasVisible("uploads"));
+  useEffect(() => {
+    if (uploadsReady) rememberVisible("uploads", uploadsTabVisible);
+  }, [uploadsReady, uploadsTabVisible]);
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const isMobile = useIsMobile();
@@ -726,6 +748,8 @@ export default function Library({
   // user scrolling takes over quickly.
   const [pinnedLetter, setPinnedLetter] = useState<string | null>(null);
   const pinTimerRef = useRef<number | null>(null);
+  const [plexSettled, setPlexSettled] = useState(false);
+  const settlePlex = useCallback(() => setPlexSettled(true), []);
   const [moreOpen, setMoreOpen] = useState(false);
   // «Biblioteca» goes back to the kind you were looking at.
   const lastLibraryTab = useRef<TabId>("all");
@@ -735,6 +759,9 @@ export default function Library({
   const [language, setLanguageState] = useState<AppLanguage>(
     () => readLanguagePref() ?? "es",
   );
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
   const setLanguage = useCallback((next: AppLanguage) => {
     setLanguageState(next);
     writeLanguagePref(next);
@@ -927,7 +954,7 @@ export default function Library({
       ? prefs.defaultSort[activeTab]
       : "added-desc";
     const qs = filtersToSearchParams(filters, tabDefaultSort);
-    window.history.replaceState({}, "", window.location.pathname + qs);
+    replaceQuery(qs);
   }, [filters, activeTab, prefs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync showSettings state → URL (web mode). Opening pushes /ajustes;
@@ -937,7 +964,7 @@ export default function Library({
     if (isTauri()) return;
     const onSettingsUrl = window.location.pathname === "/ajustes";
     if (showSettings && !onSettingsUrl) {
-      window.history.pushState({}, "", "/ajustes");
+      pushPath("/ajustes");
     } else if (!showSettings && onSettingsUrl) {
       // We were on /ajustes and someone closed Settings without using the
       // back button — restore the active tab in the URL.
@@ -947,7 +974,7 @@ export default function Library({
       const target =
         TAB_SLUGS[activeTab] +
         filtersToSearchParams(filters, tabDefaultSort);
-      window.history.pushState({}, "", target);
+      pushPath(target);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showSettings]);
@@ -982,6 +1009,7 @@ export default function Library({
   // backend re-indexes, then tops up missing metadata, ratings and
   // streaming platforms (see `start_indexing`).
   const libraryBusy = isIndexing || refreshingLibrary;
+  useBackClose(() => setFilterDrawerOpen(false), isMobile && filterDrawerOpen);
   const refreshLibrary = async () => {
     if (libraryBusy) return;
     setRefreshingLibrary(true);
@@ -998,7 +1026,7 @@ export default function Library({
 
   // Add from a detail page. Without any quality profile the title can't be
   // followed properly, so invite the user to create one first (same modal
-  // as "Agregar" in Seguimiento, already on that title).
+  // as "Añadir" in Seguimiento, already on that title).
   const addToWatchlistFromItem = async (params: AddWatchlistParams) => {
     const profiles = await call<QualityProfile[]>("get_quality_profiles");
     if (profiles.length === 0) {
@@ -1021,7 +1049,7 @@ export default function Library({
     if (showUsers && onLeaveUsers) onLeaveUsers();
     setActiveTab(tab);
     if (!isTauri()) {
-      window.history.pushState({}, "", TAB_SLUGS[tab]);
+      pushPath(TAB_SLUGS[tab]);
     }
     setSelected(null);
     setSelectedGroupedView(false);
@@ -1076,7 +1104,7 @@ export default function Library({
               : TAB_SLUGS[item.media_type === "classic" ? "classic" : "movie"];
         const target = `${slug}/${item.tmdb_id}`;
         if (window.location.pathname !== target) {
-          window.history.pushState({}, "", target);
+          pushPath(target);
         }
       }
     },
@@ -1088,7 +1116,7 @@ export default function Library({
     if (isTauri()) return;
     const tabSlug = TAB_SLUGS[activeTab];
     if (window.location.pathname !== tabSlug) {
-      window.history.pushState({}, "", tabSlug);
+      pushPath(tabSlug);
     }
   };
 
@@ -1270,7 +1298,12 @@ export default function Library({
   // Memoised so the memos that depend on it (sidebar, command palette)
   // don't rebuild on every Library render.
   // Peticiones and Listas only show once a request server is set up in Settings.
-  const peticionesTabVisible = peticiones.links.length > 0;
+  // Until the accounts are read, the menu keeps the entries it had last time:
+  // «Del grupo» showing up a moment later used to push the rest down.
+  const peticionesTabVisible = peticiones.loading ? wasVisible("peticiones") : peticiones.links.length > 0;
+  useEffect(() => {
+    if (!peticiones.loading) rememberVisible("peticiones", peticiones.links.length > 0);
+  }, [peticiones.loading, peticiones.links.length]);
   const peticionesOpen = usePeticionesOpenCount(peticiones.connected);
   const visibleTabs = useMemo(
     () =>
@@ -1673,10 +1706,20 @@ export default function Library({
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [viewResetKey]);
 
-  // The account menu can open the user management from inside «Más».
+  // Settings and the user management take the same space: the last one opened
+  // stays.
   useEffect(() => {
-    if (showUsers) setMoreOpen(false);
+    if (showUsers) setShowSettings(false);
   }, [showUsers]);
+  useEffect(() => {
+    if (showSettings) onLeaveUsers?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSettings]);
+  const usersOpener = account?.onUsers;
+  const openUsers = usersOpener && (() => {
+    setMoreOpen(false);
+    usersOpener();
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -1992,7 +2035,7 @@ export default function Library({
   const shellLabels =
     language === "es"
       ? {
-          library: "Librería",
+          library: "Biblioteca",
           transfers: "Transferencias",
           navigation: "Navegación",
           actions: "Acciones",
@@ -2235,7 +2278,7 @@ export default function Library({
         .map((tab) => ({
           id: tab.id,
           label: sectionTitle[tab.id],
-          count: onLibraryPage ? (initialLoading ? undefined : tabCounts[tab.id]) : tabCounts[tab.id] || undefined,
+          count: onLibraryPage ? (initialLoading || loadError ? undefined : tabCounts[tab.id]) : tabCounts[tab.id] || undefined,
         }))}
     />
   );
@@ -2369,7 +2412,7 @@ export default function Library({
                 the user's expectation for tap order. */}
             <button
               onClick={() => setWatchlistShowAdd(true)}
-              title={language === "es" ? "Agregar título" : "Add title"}
+              title={language === "es" ? "Añadir título" : "Add title"}
               style={{
                 ...primaryBtn,
               }}
@@ -2380,7 +2423,7 @@ export default function Library({
                 aria-hidden="true"
                 style={{ display: "block", flexShrink: 0 }}
               />
-              {!isMobile && (language === "es" ? "Agregar" : "Add")}
+              {!isMobile && (language === "es" ? "Añadir" : "Add")}
             </button>
             <button
               onClick={() => setWatchlistSelecting(true)}
@@ -2550,8 +2593,9 @@ export default function Library({
       onOpenSettings={() => setShowSettings(true)}
       settingsLabel={t(language, "settings.title")}
       settingsActive={showSettings}
-      // headerSlot (UserMenu) is rendered in the mobile «Más» sheet.
-      // Mount it ONLY in the visible location — otherwise the
+      users={openUsers && { label: t(language, "nav.users"), active: showUsers && !showSettings, onOpen: openUsers }}
+      // Phones have the account in «Más». Don't mount headerSlot (UserMenu)
+      // there too — otherwise the
       // display:none sidebar instance also mounts, its hidden button
       // returns a zero-rect, and its portal renders at (8,8) overlapping
       // the real mobile menu.
@@ -2675,7 +2719,7 @@ export default function Library({
         items={commandItems}
         placeholder={
           language === "es"
-            ? "Buscar en la librería y acciones…"
+            ? "Buscar en la biblioteca y acciones…"
             : "Search library and actions…"
         }
         emptyMessage={language === "es" ? "Sin resultados" : "No matches"}
@@ -2816,7 +2860,17 @@ export default function Library({
             setShowSettings(true);
           }}
           onLanguageChange={setLanguage}
-          account={headerSlot}
+          usersActive={showUsers && !showSettings}
+          account={
+            account && {
+              ...account,
+              onOpen: () => {
+                setMoreOpen(false);
+                account.onOpen();
+              },
+              onUsers: openUsers,
+            }
+          }
           onClose={() => setMoreOpen(false)}
         />
       )}
@@ -2947,6 +3001,10 @@ export default function Library({
           overflow: "hidden",
         }}
       >
+        <SectionErrorBoundary
+          language={language}
+          section={showSettings ? "settings" : showUsers ? "users" : `${activeTab}:${selected?.id ?? tvShow?.id ?? ""}`}
+        >
         {/* Settings takes precedence over media views — opening it always
             replaces the current content area. */}
         {showSettings && (
@@ -3089,7 +3147,7 @@ export default function Library({
           <div className="mobile-library-bar">
             {pageTabs}
             {accounts.length > 1 && accountFilterRow}
-            {!selecting && (
+            {!selecting && (initialLoading || tabItems.length > 0) && (
               <div className="mobile-library-tools">
                 <PhoneSort language={language} value={filters.sort} onChange={(sort) => setFilters({ ...filters, sort })} />
                 {viewModes && <ViewSwitch label={viewLabel} modes={viewModes} />}
@@ -3113,10 +3171,13 @@ export default function Library({
             transfers) pads its own end so the last row clears the bar. */}
         <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
           {/* Scrollable content grid */}
-          <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
+          <SectionFade section={activeTab} style={{ flex: 1, overflow: "hidden", position: "relative" }}>
             {activeTab === "uploads" ? (
               <UploadsTab
                 uploads={uploads}
+                ready={uploadsReady}
+                failed={uploadsFailed}
+                onReload={() => void refreshUploads().catch(() => {})}
                 language={language}
                 writeOk={ftpWriteState}
                 onCancel={cancelUpload}
@@ -3138,7 +3199,7 @@ export default function Library({
                 }}
               />
             ) : activeTab === "discover" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<div style={{ padding: "20px 24px" }}><SkeletonCards label={t(language, "common.loading")} columns="repeat(auto-fill, minmax(140px, 1fr))" gap={16} /></div>}>
                 <DiscoverTab
                   language={language}
                   libraryKeys={discoverLibraryKeys}
@@ -3162,9 +3223,12 @@ export default function Library({
                 }}
               />
             ) : activeTab === "lists" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<div style={{ padding: "20px 24px" }}><SkeletonCollages label={t(language, "common.loading")} /></div>}>
                 <ListsTab
                   language={language}
+                  accountsLoading={peticiones.loading}
+                  accountsFailed={peticiones.failed}
+                  onRetryAccounts={peticiones.refresh}
                   accounts={peticiones.connected}
                   libraryKeys={discoverLibraryKeys}
                   onOpenTitle={handleOpenFromDiscover}
@@ -3175,9 +3239,12 @@ export default function Library({
                 />
               </Suspense>
             ) : activeTab === "stats" ? (
-              <Suspense fallback={null}>
+              <Suspense fallback={<div style={{ padding: "20px 24px" }}><SkeletonStats label={t(language, "common.loading")} /></div>}>
                 <StatsTab
                   language={language}
+                  accountsLoading={peticiones.loading}
+                  accountsFailed={peticiones.failed}
+                  onRetryAccounts={peticiones.refresh}
                   links={peticiones.links}
                   accounts={peticiones.connected}
                   showShare={showStatsShare}
@@ -3190,9 +3257,13 @@ export default function Library({
                 />
               </Suspense>
             ) : activeTab === "downloads" ? (
+              <PullToRefresh language={language} onRefresh={async () => void refreshDownloads()}>
               <DownloadsTab
                 language={language}
                 downloads={downloads}
+                ready={downloadsReady}
+                failed={downloadsFailed}
+                onReload={() => void refreshDownloads()}
                 posterOf={downloadPoster}
                 cancelDownload={cancelDownload}
                 pauseDownload={pauseDownload}
@@ -3201,6 +3272,7 @@ export default function Library({
                 openDownloadFolder={openDownloadFolder}
                 deleteDownload={deleteDownload}
               />
+              </PullToRefresh>
             ) : activeTab === "watchlist" ? (
               <WatchlistTab
                 watchlist={watchlist}
@@ -3211,8 +3283,11 @@ export default function Library({
                 onToggleCheck={toggleWatchlistCheck}
                 onOpenAdd={() => setWatchlistShowAdd(true)}
                 onVisibleIdsChange={handleWatchlistVisibleIds}
+                topLoading={!plexSettled}
                 top={
                   <PlexInbox
+                    settled={plexSettled}
+                    onSettled={settlePlex}
                     language={language}
                     watchlist={watchlist}
                     accounts={peticiones.connected}
@@ -3225,7 +3300,7 @@ export default function Library({
                 }
               />
             ) : (
-              <>
+              <PullToRefresh language={language} onRefresh={refreshLibrary}>
                 {mediaContent}
 
                 {initialLoading && items.length === 0 && (
@@ -3235,144 +3310,48 @@ export default function Library({
                   />
                 )}
 
-                {filtered.length === 0 && !progress && !initialLoading && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 16,
-                      padding: "40px 24px",
-                      color: "var(--color-text-muted)",
-                      textAlign: "center",
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: 64,
-                        height: 64,
-                        borderRadius: 999,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        background:
-                          "color-mix(in srgb, var(--color-primary) 12%, transparent)",
-                        color: "var(--color-primary)",
-                      }}
-                    >
-                      <LayoutGrid
-                        size={26}
-                        strokeWidth={1.8}
-                        aria-hidden="true"
-                      />
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 15,
-                        fontWeight: 600,
-                        color: "var(--color-text)",
-                        maxWidth: 420,
-                      }}
-                    >
-                      {items.length === 0
-                        ? t(language, "library.noMediaStarting")
-                        : filters.search.trim() && !hasNonSearchFilters
-                          ? t(language, "library.noSearchResults", {
-                              query: filters.search.trim(),
-                            })
-                          : hasNonSearchFilters || accountFilter != null
-                            ? t(language, "library.noResultsFilters")
-                            : activeTab !== "all"
-                          ? t(language, "library.noCategory", {
-                              category: t(
-                                language,
-                                (TABS.find((tab) => tab.id === activeTab)
-                                  ?.labelKey ?? "nav.all") as never,
-                              ).toLowerCase(),
-                            })
-                          : t(language, "library.noResultsFilters")}
-                    </div>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-                      {items.length === 0 ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={refreshLibrary}
-                            style={{
-                              padding: "8px 16px",
-                              borderRadius: 999,
-                              border: "none",
-                              background: "var(--color-primary)",
-                              color: "#fff",
-                              fontSize: 13,
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 6,
-                            }}
-                          >
-                            <RefreshCw size={14} strokeWidth={2.2} aria-hidden="true" />
-                            {t(language, "library.refresh")}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowSettings(true)}
-                            style={{
-                              padding: "8px 16px",
-                              borderRadius: 999,
-                              border:
-                                "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-                              background: "transparent",
-                              color: "var(--color-text)",
-                              fontSize: 13,
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 6,
-                            }}
-                          >
-                            <SettingsIcon size={14} strokeWidth={2.0} aria-hidden="true" />
-                            {t(language, "settings.title")}
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFilters(defaultFilters(activeTab, prefs));
-                            setAccountFilter(null);
-                          }}
-                          style={{
-                            padding: "8px 16px",
-                            borderRadius: 999,
-                            border:
-                              "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-                            background: "transparent",
-                            color: "var(--color-text)",
-                            fontSize: 13,
-                            fontWeight: 600,
-                            cursor: "pointer",
-                          }}
-                        >
-                          {filters.search.trim() && !hasNonSearchFilters
-                            ? t(language, "filter.clearSearch")
-                            : t(language, "filter.clear")}
-                        </button>
-                      )}
-                    </div>
+                {loadError && items.length === 0 && !initialLoading && (
+                  <div style={{ position: "absolute", inset: 0, overflowY: "auto" }}>
+                    <LoadFailed language={language} detail={loadError} onRetry={reloadLibrary} />
                   </div>
                 )}
-              </>
+                {!loadError && filtered.length === 0 && !progress && !initialLoading && (
+                  <div style={{ position: "absolute", inset: 0, overflowY: "auto" }}>
+                    <LibraryEmpty
+                      language={language}
+                      reason={emptyReason({
+                        libraryEmpty: items.length === 0,
+                        sectionCount: tabItems.length,
+                        searching: filters.search.trim() !== "",
+                        filtering: hasNonSearchFilters,
+                        oneAccount: accountFilter != null,
+                      })}
+                      section={activeTab === "all" ? null : sectionTitle[activeTab]}
+                      sectionIcon={TABS.find((tab) => tab.id === activeTab)?.icon}
+                      query={filters.search.trim()}
+                      account={accounts.find((a) => a.id === accountFilter)?.name ?? "FTP"}
+                      canConfigure={canConfigure}
+                      busy={libraryBusy}
+                      onRefresh={refreshLibrary}
+                      onOpenSettings={() => setShowSettings(true)}
+                      onSeeAll={() => {
+                        const search = filters.search;
+                        switchTab("all");
+                        if (search.trim()) setFilters({ ...defaultFilters("all", prefs), search });
+                      }}
+                      onClearSearch={() => setFilters({ ...filters, search: "" })}
+                      onClearFilters={() => setFilters({ ...defaultFilters(activeTab, prefs), search: filters.search })}
+                      onAllAccounts={() => setAccountFilter(null)}
+                    />
+                  </div>
+                )}
+              </PullToRefresh>
             )}
-          </div>
+          </SectionFade>
         </div>
           </>
         )}
+        </SectionErrorBoundary>
       </div>
 
       {/* Indexing progress, metadata-refresh progress, ratings-refresh progress,

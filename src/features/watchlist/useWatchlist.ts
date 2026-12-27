@@ -22,16 +22,20 @@ export interface UseWatchlistReturn {
   getCoverage: (tmdbId: number) => Promise<WatchlistCoverageItem[]>;
   getSeasons: (tmdbId: number) => Promise<TmdbSeason[]>;
   refresh: () => Promise<void>;
+  /** Never read yet, and the last try failed. */
+  failed: boolean;
 }
 
 export function useWatchlist(): UseWatchlistReturn {
   const [items, setItems] = useState<WatchlistItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [read, setRead] = useState(false);
 
   const fetchItems = useCallback(async () => {
     try {
       const result = await call<WatchlistItem[]>("get_watchlist");
       setItems(result);
+      setRead(true);
     } catch (e) {
       console.error("[useWatchlist] fetch failed:", e);
     } finally {
@@ -131,5 +135,6 @@ export function useWatchlist(): UseWatchlistReturn {
     getCoverage,
     getSeasons,
     refresh: fetchItems,
+    failed: !loading && !read,
   };
 }

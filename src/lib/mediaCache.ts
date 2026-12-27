@@ -27,7 +27,12 @@ export function prefetchMedia(): void {
 /** Return the library, re-using the in-flight / resolved promise if available. */
 export function getMedia<T>(): Promise<T> {
   if (!_promise) {
-    _promise = call("get_all_media");
+    const asked = call("get_all_media");
+    _promise = asked;
+    // Don't keep a failure: the next call asks again.
+    asked.catch(() => {
+      if (_promise === asked) _promise = null;
+    });
   }
   return _promise as Promise<T>;
 }

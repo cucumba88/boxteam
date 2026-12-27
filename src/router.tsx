@@ -1,3 +1,5 @@
+import { pushPath } from "./lib/backClose";
+import Button from "./components/ui/Button";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
@@ -56,7 +58,8 @@ export default function Router() {
 }
 
 function WebRouter() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const [showAccount, setShowAccount] = useState(false);
   const [bootstrapRequired, setBootstrapRequired] = useState<boolean | null>(
     null,
   );
@@ -126,7 +129,7 @@ function WebRouter() {
   }, []);
 
   if (user === null || bootstrapRequired === null || (user !== false && hasConfig === null)) {
-    return <LoadingScreen />;
+    return <LoadingScreen remote />;
   }
 
   if (bootstrapRequired && user === false) {
@@ -207,6 +210,12 @@ function WebRouter() {
     flexShrink: 0,
   };
 
+  const openUsers = () => {
+    if (window.location.pathname !== "/usuarios") pushPath("/usuarios");
+    setPage("users");
+    setMenuOpen(false);
+  };
+
   const headerSlot = (
     <UserMenu
       buttonStyle={avatarBtn}
@@ -216,9 +225,9 @@ function WebRouter() {
       role={user.role}
       isAdmin={isAdmin}
       page={page}
-      onGoToUsers={() => {
-        window.history.pushState({}, "", "/usuarios");
-        setPage("users");
+      onGoToUsers={openUsers}
+      onOpenAccount={() => {
+        setShowAccount(true);
         setMenuOpen(false);
       }}
     />
@@ -229,7 +238,7 @@ function WebRouter() {
   // visible around it). `showUsers` swaps the content area only.
   const closeUsers = () => {
     // "Volver" button — user explicitly wants to go back to library root.
-    window.history.pushState({}, "", "/");
+    pushPath("/");
     setPage("library");
   };
 
@@ -240,13 +249,27 @@ function WebRouter() {
   };
 
   return (
+    <>
     <Library
       startIndexingOnMount={startIndexingAfterSetup}
       headerSlot={headerSlot}
+      account={{
+        email: user.email,
+        role: user.role,
+        onOpen: () => setShowAccount(true),
+        onUsers: isAdmin ? openUsers : undefined,
+        onLogout: logout,
+      }}
       showUsers={page === "users" && isAdmin}
       onCloseUsers={closeUsers}
       onLeaveUsers={leaveUsers}
     />
+    {showAccount && (
+      <Suspense fallback={null}>
+        <AccountModal email={user.email} role={user.role} onClose={() => setShowAccount(false)} />
+      </Suspense>
+    )}
+    </>
   );
 }
 
@@ -259,6 +282,7 @@ interface UserMenuProps {
   isAdmin: boolean;
   page: "library" | "users";
   onGoToUsers: () => void;
+  onOpenAccount: () => void;
 }
 
 /**
@@ -277,9 +301,9 @@ function UserMenu({
   isAdmin,
   page,
   onGoToUsers,
+  onOpenAccount,
 }: UserMenuProps) {
   const { logout } = useAuth();
-  const [showAccount, setShowAccount] = useState(false);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const portalRef = useRef<HTMLDivElement | null>(null);
   // Anchor either to the button's TOP (menu above) or BOTTOM (menu below).
@@ -419,8 +443,7 @@ function UserMenu({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setShowAccount(true);
-                setMenuOpen(false);
+                onOpenAccount();
               }}
               style={menuItemStyle(false)}
             >
@@ -479,15 +502,6 @@ function UserMenu({
           document.body,
         )}
 
-      {showAccount && (
-        <Suspense fallback={null}>
-          <AccountModal
-            email={email}
-            role={role}
-            onClose={() => setShowAccount(false)}
-          />
-        </Suspense>
-      )}
     </div>
   );
 }
@@ -512,7 +526,14 @@ function menuItemStyle(active: boolean): React.CSSProperties {
   };
 }
 
-function LoadingScreen() {
+/** `remote`: over the network, so it can also never arrive. */
+function LoadingScreen({ remote = false }: { remote?: boolean }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!remote) return;
+    const timer = window.setTimeout(() => setLate(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [remote]);
   // The user's language lives in the config we haven't loaded yet, so go by
   // the browser/OS locale for this one line.
   const language =
@@ -559,14 +580,21 @@ function LoadingScreen() {
         aria-live="polite"
         style={{
           marginTop: -8,
+          padding: "0 24px",
+          textAlign: "center",
           fontSize: 13,
           color: "var(--color-text-muted)",
           fontFamily: "var(--font-sans)",
           opacity: 0.85,
         }}
       >
-        {t(language, "startup.starting")}
+        {late
+          ? language === "es" ? "No se puede conectar con BoxTeam. Lo seguimos intentando." : "Can't reach BoxTeam. Still trying."
+          : t(language, "startup.starting")}
       </div>
+      {late && (
+        <Button onClick={() => window.location.reload()}>{language === "es" ? "Reintentar" : "Try again"}</Button>
+      )}
     </div>
   );
 }

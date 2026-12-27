@@ -17,6 +17,10 @@ const messages = {
   "nav.library": { es: "Biblioteca", en: "Library" },
   "nav.transfers": { es: "Transferencias", en: "Transfers" },
   "nav.more": { es: "Más", en: "More" },
+  "nav.account": { es: "Mi cuenta", en: "My account" },
+  "nav.users": { es: "Usuarios", en: "Users" },
+  "nav.theme": { es: "Tema", en: "Theme" },
+  "nav.logout": { es: "Cerrar sesión", en: "Sign out" },
   "nav.groupSection": { es: "Del grupo", en: "The group" },
   "nav.mineSection": { es: "Lo tuyo", en: "Yours" },
 
@@ -170,14 +174,14 @@ const messages = {
   "library.selectAll": { es: "Seleccionar todo", en: "Select All" },
   "library.cancel": { es: "Cancelar", en: "Cancel" },
   "library.fixMatch": { es: "Corregir coincidencia", en: "Fix Match" },
-  "library.refresh": { es: "Actualizar librería", en: "Refresh Library" },
+  "library.refresh": { es: "Actualizar la biblioteca", en: "Refresh Library" },
   "library.refreshShort": { es: "Actualizar", en: "Refresh" },
   "library.refreshHelp": {
     es: "Busca archivos nuevos en el FTP y completa carátulas, notas y plataformas que falten",
     en: "Scans the FTP for new files and fills in missing posters, ratings and platforms",
   },
   "library.refreshing": {
-    es: "Actualizando librería…",
+    es: "Actualizando la biblioteca…",
     en: "Refreshing library…",
   },
   "library.page": { es: "Página", en: "Page" },
@@ -219,7 +223,7 @@ const messages = {
     en: "Measuring speed…",
   },
   "transfers.stalled": {
-    es: "Sin datos del servidor…",
+    es: "Calculando velocidad…",
     en: "Waiting for the server…",
   },
   "transfers.preparing": {
@@ -242,7 +246,11 @@ const messages = {
   "watchlist.statusPending": { es: "Pendiente", en: "Pending" },
   "watchlist.statusAvailable": { es: "Disponible", en: "Available" },
   "watchlist.remove": { es: "Quitar", en: "Remove" },
-  "watchlist.addTitleCta": { es: "Agregar título", en: "Add a title" },
+  "watchlist.addTitleCta": { es: "Añadir título", en: "Add a title" },
+  "watchlist.emptyBody": {
+    es: "Añade una película o una serie y te avisamos cuando llegue al FTP. Si quieres, se descarga sola.",
+    en: "Add a film or series and we tell you when it reaches the FTP. It can download by itself too.",
+  },
   "watchlist.empty": {
     es: "Tu lista de seguimiento está vacía",
     en: "Your watchlist is empty",
@@ -253,22 +261,6 @@ const messages = {
     en: "No write permission on the FTP server",
   },
   "library.openSettings": { es: "Abrir ajustes", en: "Open Settings" },
-  "library.noMediaStarting": {
-    es: "Aún no hay nada indexado. Actualiza la librería para escanear el FTP.",
-    en: "Nothing indexed yet. Refresh the library to scan the FTP.",
-  },
-  "library.noResultsFilters": {
-    es: "Ningún resultado coincide con los filtros actuales.",
-    en: "No results match your filters.",
-  },
-  "library.noSearchResults": {
-    es: "Nada coincide con «{query}».",
-    en: "Nothing matches “{query}”.",
-  },
-  "library.noCategory": {
-    es: "No se encontraron {category}. Revisa la configuración de tipos de carpeta.",
-    en: "No {category} found. Check your folder type settings.",
-  },
 
   "filter.filters": { es: "Filtros", en: "Filters" },
   "filter.search": { es: "Buscar", en: "Search" },
@@ -293,7 +285,7 @@ const messages = {
     en: "Release newest",
   },
   "filter.sort.addedDesc": {
-    es: "Agregados recientemente",
+    es: "Añadidos recientemente",
     en: "Recently added",
   },
   "filter.sort.ratingDesc": { es: "Mejor valorados", en: "Top rated" },
@@ -394,7 +386,7 @@ const messages = {
   "detail.genre.war": { es: "Bélica", en: "War" },
   "detail.genre.western": { es: "Western", en: "Western" },
 
-  "toast.refresh": { es: "Actualización de librería", en: "Library refresh" },
+  "toast.refresh": { es: "Actualización de la biblioteca", en: "Library refresh" },
   "toast.indexing": {
     es: "Indexando archivos · {current}/{total}",
     en: "Indexing files · {current}/{total}",
@@ -617,8 +609,8 @@ const messages = {
     en: "No downloads yet",
   },
   "downloads.emptyBody": {
-    es: "Cuando envíes contenido a descargar, lo verás aquí con progreso, acciones rápidas y estado de reanudación.",
-    en: "When you queue content for download, it will appear here with progress, quick actions, and resume status.",
+    es: "Abre una película o una serie de tu biblioteca y pulsa «Descargar». Aquí verás cómo va.",
+    en: "Open a film or series in your library and press “Download”. You will follow it here.",
   },
   "downloads.activeSection": { es: "En curso", en: "In progress" },
   "downloads.activeSectionBody": {
@@ -871,7 +863,7 @@ const messages = {
 
   "settings.title": { es: "Ajustes", en: "Settings" },
   "settings.subtitle": {
-    es: "Configura FTP, metadatos, descargas, servidores multimedia y el comportamiento de la librería con el mismo estilo visual del resto de la app.",
+    es: "Configura FTP, metadatos, descargas, servidores multimedia y el comportamiento de la biblioteca con el mismo estilo visual del resto de la app.",
     en: "Configure FTP, metadata, downloads, media servers, and library behavior using the same panel style as the rest of the app.",
   },
   "settings.close": { es: "Cerrar ajustes", en: "Close settings" },
@@ -899,7 +891,7 @@ const messages = {
   "ftp.perm.recheck": { es: "Volver a comprobar", en: "Check again" },
   "ftp.perm.notConnected": { es: "No se pudo conectar", en: "Could not connect" },
   "ftp.perm.list": { es: "Listar carpetas", en: "List folders" },
-  "ftp.perm.listHint": { es: "Necesario para indexar la librería.", en: "Needed to index the library." },
+  "ftp.perm.listHint": { es: "Necesario para indexar la biblioteca.", en: "Needed to index the library." },
   "ftp.perm.download": { es: "Descargar archivos", en: "Download files" },
   "ftp.perm.downloadHint": { es: "Necesario para las descargas.", en: "Needed for downloads." },
   "ftp.perm.upload": { es: "Subir archivos", en: "Upload files" },
@@ -1106,7 +1098,7 @@ const messages = {
     en: "Backups & Restore",
   },
   "settings.backupsDescription": {
-    es: "Exporta tu librería indexada o restaura una base de datos existente en una instalación nueva.",
+    es: "Exporta tu biblioteca indexada o restaura una base de datos existente en una instalación nueva.",
     en: "Export your indexed library or restore an existing database into a fresh installation.",
   },
   "settings.exportBackup": { es: "Exportar backup", en: "Export backup" },
@@ -1143,7 +1135,7 @@ const messages = {
     en: "Only admins can set up the announcement channel.",
   },
   "settings.backupsHelp": {
-    es: "Los backups incluyen la librería indexada, metadatos TMDB, configuración y estado persistido de descargas.",
+    es: "Los backups incluyen la biblioteca indexada, metadatos TMDB, configuración y estado persistido de descargas.",
     en: "Backups include indexed library data, TMDB metadata, configuration, and persisted download state.",
   },
   "settings.backupExportSuccess": {
@@ -1277,7 +1269,7 @@ const messages = {
   "settings.documentaries": { es: "Documentales", en: "Documentaries" },
   "settings.mixed": { es: "Mixto (auto-detectar)", en: "Mixed (auto-detect)" },
   "settings.footerHelp": {
-    es: "Guarda los cambios ahora o guarda y lanza un nuevo escaneo de la librería inmediatamente.",
+    es: "Guarda los cambios ahora o guarda y lanza un nuevo escaneo de la biblioteca inmediatamente.",
     en: "Save configuration changes now, or save and trigger a fresh library scan immediately.",
   },
   "settings.saveAndReindex": {
@@ -1630,11 +1622,11 @@ const messages = {
 
   // Watchlist
   "watchlist.addToWatchlist": {
-    es: "Agregar a seguimiento",
+    es: "Añadir a seguimiento",
     en: "Add to watchlist",
   },
   "watchlist.inWatchlist": { es: "En seguimiento", en: "In watchlist" },
-  "watchlist.addTitle": { es: "Agregar a Seguimiento", en: "Add to Watchlist" },
+  "watchlist.addTitle": { es: "Añadir a Seguimiento", en: "Add to Watchlist" },
   "watchlist.back": { es: "Volver", en: "Back" },
   "watchlist.coverage": { es: "Cobertura", en: "Coverage" },
   "watchlist.allSeasons": { es: "Todas las temporadas", en: "All seasons" },
@@ -1685,12 +1677,12 @@ const messages = {
   },
   "watchlist.cancel": { es: "Cancelar", en: "Cancel" },
   "watchlist.adding": { es: "Añadiendo…", en: "Adding…" },
-  "watchlist.add": { es: "Agregar", en: "Add" },
+  "watchlist.add": { es: "Añadir", en: "Add" },
   "watchlist.detail": { es: "Detalle", en: "Detail" },
   "watchlist.available": { es: "Disponible", en: "Available" },
   "watchlist.pending": { es: "Pendiente", en: "Pending" },
   "watchlist.filesInLibrary": {
-    es: "archivo(s) en librería",
+    es: "archivo(s) en la biblioteca",
     en: "file(s) in library",
   },
   "watchlist.saving": { es: "Guardando…", en: "Saving…" },
@@ -1704,12 +1696,12 @@ const messages = {
   "watchlist.search": { es: "Buscar", en: "Search" },
   "watchlist.movie": { es: "Película", en: "Movie" },
   "watchlist.episodesInLibrary": {
-    es: "Episodios en librería",
+    es: "Episodios en la biblioteca",
     en: "Episodes in library",
   },
   "watchlist.loadingCoverage": { es: "Cargando…", en: "Loading…" },
   "watchlist.noEpisodesInLibrary": {
-    es: "Ningún episodio en librería.",
+    es: "Ningún episodio en la biblioteca.",
     en: "No episodes in library.",
   },
   "watchlist.season": { es: "Temporada", en: "Season" },

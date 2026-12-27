@@ -325,7 +325,7 @@ try {
   await step("account", async () => {
     await go("/");
     await page.locator(".mobile-tabbar button").last().click();
-    await page.locator('button:text-is("A")').first().click();
+    await page.locator(".more-sheet-account").click();
   });
   await step("movie-detail", async () => go("/peliculas/900001"));
   await step("fix-match", async () => {
@@ -336,7 +336,7 @@ try {
   await step("downloads", async () => go("/descargas"));
   await step("watchlist", async () => go("/watchlist"));
   await step("watchlist-add", async () => {
-    await page.locator('button[title="Agregar título"]').first().click();
+    await page.locator('button[title="Añadir título"]').first().click();
   });
   await step("watchlist-detail", async () => go("/watchlist/940001"));
   for (const [group, label] of [["general", "General"], ["library", "Biblioteca"], ["connection", "Conexión"], ["notifications", "Avisos"], ["system", "Sistema"]]) {

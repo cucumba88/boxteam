@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, Plus, Search, X } from "lucide-react";
@@ -13,6 +14,7 @@ import { itemKey, MAX_LIST_NAME, type SharedList } from "./types";
 const TMDB_IMG = "https://image.tmdb.org/t/p/w154";
 
 function Dialog({ title, es, onClose, children }: { title: string; es: boolean; onClose: () => void; children: ReactNode }) {
+  useBackClose(onClose);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);

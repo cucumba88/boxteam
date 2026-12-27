@@ -1,15 +1,16 @@
+import "./peticionCard.css";
 import { useEffect, useState, type CSSProperties } from "react";
 import {
   Check,
   CircleCheck,
   Clapperboard,
   Clock,
-  Download,
   MessageSquare,
   StickyNote,
   ThumbsUp,
   Tv2,
   X,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -103,7 +104,7 @@ interface PeticionCardProps {
 
 const line: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
 
-/** Poster and three lines, always: every card is the same height. Notes,
+/** Poster, three lines and the two actions, always: every card is the same height. Notes,
  *  reasons and the staff's buttons are in the details, one click away. */
 export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBusy, onAutodl, onVote, onOpen }: PeticionCardProps) {
   const meta = STATUS_META[r.status];
@@ -255,76 +256,6 @@ export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBus
             <span style={{ ...line, lineHeight: 1.3 }}>{ftp.name}</span>
           </span>
         )}
-        <button
-          type="button"
-          onClick={clickVote}
-          disabled={busy || !open}
-          aria-pressed={open ? r.voted_by_me : undefined}
-          aria-label={voteLabel}
-          title={voteLabel}
-          style={{
-            ...pill,
-            position: "absolute",
-            zIndex: 2,
-            left: 8,
-            bottom: 8,
-            minHeight: 32,
-            padding: "0 12px",
-            gap: 6,
-            fontSize: 13,
-            fontFamily: "inherit",
-            cursor: open ? "pointer" : "default",
-            background: r.voted_by_me
-              ? "var(--color-primary)"
-              : "color-mix(in srgb, black 62%, transparent)",
-            borderColor: r.voted_by_me
-              ? "color-mix(in srgb, white 30%, transparent)"
-              : "color-mix(in srgb, white 22%, transparent)",
-            transition: "background 0.15s ease, transform 0.1s ease",
-          }}
-        >
-          <ThumbsUp
-            size={15}
-            strokeWidth={2.4}
-            fill={r.voted_by_me ? "currentColor" : "none"}
-            aria-hidden="true"
-          />
-          {r.votes}
-        </button>
-        {(canAutodl(r) || autodl) && (
-          <button
-            type="button"
-            onClick={onAutodl}
-            disabled={autodlBusy}
-            aria-pressed={autodl}
-            aria-label={autodlLabel}
-            title={autodlLabel}
-            style={{
-              ...pill,
-              position: "absolute",
-              zIndex: 2,
-              right: 8,
-              bottom: 8,
-              minHeight: 32,
-              minWidth: 32,
-              padding: "0 9px",
-              justifyContent: "center",
-              fontFamily: "inherit",
-              cursor: autodlBusy ? "wait" : "pointer",
-              opacity: autodlBusy ? 0.6 : 1,
-              background: autodl
-                ? "color-mix(in srgb, var(--color-success) 85%, black 10%)"
-                : "color-mix(in srgb, black 62%, transparent)",
-              borderColor: autodl
-                ? "color-mix(in srgb, white 30%, transparent)"
-                : "color-mix(in srgb, white 22%, transparent)",
-              transition: "background 0.15s ease",
-            }}
-          >
-            <Download size={15} strokeWidth={2.4} aria-hidden="true" />
-            {autodl && <span style={{ fontSize: 12 }}>Auto</span>}
-          </button>
-        )}
       </div>
 
       <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "0.15rem", padding: "0 0.1rem" }}>
@@ -364,6 +295,35 @@ export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBus
             )}
           </span>
         </div>
+      </div>
+
+      <div className="peticion-actions">
+        <button
+          type="button"
+          className="peticion-vote"
+          onClick={clickVote}
+          disabled={busy || !open}
+          aria-pressed={open ? r.voted_by_me : undefined}
+          aria-label={voteLabel}
+          title={voteLabel}
+        >
+          <ThumbsUp size={15} strokeWidth={2.4} fill={r.voted_by_me ? "currentColor" : "none"} aria-hidden="true" />
+          {r.votes}
+        </button>
+        {(canAutodl(r) || autodl) && (
+          <button
+            type="button"
+            className="peticion-auto"
+            onClick={onAutodl}
+            disabled={autodlBusy}
+            aria-pressed={autodl}
+            aria-label={autodlLabel}
+            title={autodlLabel}
+          >
+            <Zap size={15} strokeWidth={2.4} fill={autodl ? "currentColor" : "none"} aria-hidden="true" />
+            Auto
+          </button>
+        )}
       </div>
 
       <ConfirmDialog

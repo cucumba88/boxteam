@@ -1,3 +1,4 @@
+import { useBackClose } from "../lib/backClose";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -17,6 +18,7 @@ interface Props {
  *   - all *other* sessions for this user are revoked on success
  */
 export default function AccountModal({ email, role, onClose }: Props) {
+  useBackClose(onClose);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");

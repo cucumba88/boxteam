@@ -43,7 +43,7 @@ pub async fn pwa_manifest(State(state): State<AppState>) -> impl axum::response:
         "display": "standalone",
         "orientation": "natural",
         "background_color": "#0d0d0f",
-        "theme_color": "#7c6ef7",
+        "theme_color": "#0d0d0f",
         "categories": ["entertainment"],
         "icons": [
             { "src": "/icons/icon-128.png", "sizes": "128x128", "type": "image/png" },

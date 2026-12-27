@@ -4,19 +4,21 @@
 //!
 //! Each title is enriched with the platforms it streams on in Spain and, for
 //! series, the episode the row is about (last aired / next to air). Rows are
-//! cached for `CACHE_TTL` and enrichments for `EXTRA_TTL`: the page asks for
+//! renewed after `CACHE_TTL` and enrichments after `EXTRA_TTL`: the page asks for
 //! several rows at once and the web GUI may serve several people, but TMDB
 //! data only changes a few times a day.
 
 use chrono::{Duration as ChronoDuration, NaiveDate};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::tmdb::WATCH_REGION;
 
 const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+/// How long an old row is still served while a new one is fetched.
+const STALE_TTL: Duration = Duration::from_secs(48 * 60 * 60);
 const EXTRA_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 /// Plenty for every row, media type and platform; past it the oldest goes.
 const CACHE_MAX_ENTRIES: usize = 160;
@@ -442,19 +444,38 @@ async fn enrich(api_key: &str, items: &mut [DiscoverItem], kind: DiscoverKind, t
 
 type CacheMap = HashMap<String, (Instant, Vec<DiscoverItem>)>;
 static CACHE: LazyLock<Mutex<CacheMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Rows being renewed right now: several people may open the page at once.
+static RENEWING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
-fn cached(key: &str) -> Option<Vec<DiscoverItem>> {
+/// Marks a row as being renewed; gives it back even if the task panics.
+struct Renewal(String);
+
+impl Renewal {
+    fn start(key: &str) -> Option<Self> {
+        RENEWING.lock().ok()?.insert(key.to_string()).then(|| Self(key.to_string()))
+    }
+}
+
+impl Drop for Renewal {
+    fn drop(&mut self) {
+        if let Ok(mut set) = RENEWING.lock() {
+            set.remove(&self.0);
+        }
+    }
+}
+
+/// A row's titles and whether it is time to renew them.
+fn cached(key: &str) -> Option<(Vec<DiscoverItem>, bool)> {
     let cache = CACHE.lock().ok()?;
-    cache
-        .get(key)
-        .filter(|(at, _)| at.elapsed() < CACHE_TTL)
-        .map(|(_, items)| items.clone())
+    let (at, items) = cache.get(key)?;
+    let age = at.elapsed();
+    (age < STALE_TTL).then(|| (items.clone(), age >= CACHE_TTL))
 }
 
 fn store(key: String, items: &[DiscoverItem]) {
     let Ok(mut cache) = CACHE.lock() else { return };
-    cache.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
-    if cache.len() >= CACHE_MAX_ENTRIES {
+    cache.retain(|_, (at, _)| at.elapsed() < STALE_TTL);
+    if cache.len() >= CACHE_MAX_ENTRIES && !cache.contains_key(&key) {
         if let Some(oldest) = cache.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
             cache.remove(&oldest);
         }
@@ -462,6 +483,15 @@ fn store(key: String, items: &[DiscoverItem]) {
     cache.insert(key, (Instant::now(), items.to_vec()));
 }
 
+/// Leaves out what was coming when the row was fetched and is out by now.
+fn still_fits(kind: DiscoverKind, items: &mut Vec<DiscoverItem>, today: NaiveDate) {
+    if kind == DiscoverKind::Upcoming {
+        let today = day(today);
+        items.retain(|i| i.event_date.as_ref().is_none_or(|d| *d > today));
+    }
+}
+
+/// TMDB's list as it comes, before asking about each title.
 async fn fetch_single(
     api_key: &str,
     kind: DiscoverKind,
@@ -470,10 +500,6 @@ async fn fetch_single(
     today: NaiveDate,
 ) -> Result<Vec<DiscoverItem>, String> {
     let path = list_path(kind, media, provider, today);
-    let key = format!("{kind:?}|{path}");
-    if let Some(items) = cached(&key) {
-        return Ok(items);
-    }
     let url = format!("https://api.themoviedb.org/3{path}&api_key={api_key}");
     let page: RawPage = crate::tmdb::fetch_json_with_retry(&url, "discover list")
         .await
@@ -500,9 +526,6 @@ async fn fetch_single(
             items.truncate(ROW_LEN);
         }
     }
-    enrich(api_key, &mut items, kind, today).await;
-    eprintln!("[discover] {kind:?} {media:?} provider={provider:?}: {} titles", items.len());
-    store(key, &items);
     Ok(items)
 }
 
@@ -603,16 +626,17 @@ async fn release_dates(api_key: &str, id: i64) -> Option<RawReleaseDates> {
 /// platform: two pages of TMDB's upcoming digital releases, each checked.
 async fn announced_films(api_key: &str, pl: &'static Platform, today: NaiveDate) -> Vec<DiscoverItem> {
     let mut candidates: Vec<DiscoverItem> = Vec::new();
-    for page in 1..=2 {
+    let page_of = |page: u8| {
         let url = format!(
             "https://api.themoviedb.org/3/discover/movie?language={LANGUAGE}&include_adult=false&region={WATCH_REGION}\
              &with_release_type=4%7C6&release_date.gte={}&release_date.lte={}&sort_by=popularity.desc&page={page}&api_key={api_key}",
             day(today + ChronoDuration::days(1)),
             day(today + ChronoDuration::days(UPCOMING_MOVIE_DAYS)),
         );
-        let Ok(raw) = crate::tmdb::fetch_json_with_retry::<RawPage>(&url, "discover upcoming digital").await else {
-            break;
-        };
+        async move { crate::tmdb::fetch_json_with_retry::<RawPage>(&url, "discover upcoming digital").await }
+    };
+    let (first, second) = tokio::join!(page_of(1), page_of(2));
+    for raw in [first, second].into_iter().flatten() {
         candidates.extend(raw.results.into_iter().filter_map(|r| to_item(r, Single::Movie)));
     }
     let mut set = tokio::task::JoinSet::new();
@@ -640,27 +664,70 @@ async fn announced_films(api_key: &str, pl: &'static Platform, today: NaiveDate)
 }
 
 /// Films and series of one row in one list, alternating so neither crowds
-/// the other out; upcoming then reads as a calendar, soonest first.
-fn merge(kind: DiscoverKind, films: Vec<DiscoverItem>, shows: Vec<DiscoverItem>) -> Vec<DiscoverItem> {
-    let mut films_it = films.into_iter();
-    let mut shows_it = shows.into_iter();
-    let mut films: Vec<DiscoverItem> = Vec::new();
+/// the other out.
+fn merge(films: Vec<DiscoverItem>, shows: Vec<DiscoverItem>) -> Vec<DiscoverItem> {
+    let mut films = films.into_iter();
+    let mut shows = shows.into_iter();
+    let mut out: Vec<DiscoverItem> = Vec::new();
     loop {
-        let (f, s) = (films_it.next(), shows_it.next());
+        let (f, s) = (films.next(), shows.next());
         if f.is_none() && s.is_none() {
             break;
         }
-        films.extend(f);
-        films.extend(s);
+        out.extend(f);
+        out.extend(s);
     }
-    films.truncate(ROW_LEN);
-    if kind == DiscoverKind::Upcoming {
-        films.sort_by(|a, b| a.event_date.cmp(&b.event_date));
-    }
-    films
+    out.truncate(ROW_LEN);
+    out
 }
 
-/// One row of the Descubrir page. Errors never carry the api key.
+/// Asks TMDB for a row and keeps it. Each title costs a request, and those
+/// go out one every few milliseconds: only the titles shown are asked about.
+async fn fetch_row(
+    api_key: &str,
+    key: String,
+    kind: DiscoverKind,
+    media: DiscoverMedia,
+    provider: Option<i64>,
+    today: NaiveDate,
+) -> Result<Vec<DiscoverItem>, String> {
+    let started = Instant::now();
+    let mut whole = true;
+    let mut items = match media {
+        DiscoverMedia::Movie => fetch_single(api_key, kind, Single::Movie, provider, today).await?,
+        DiscoverMedia::Tv => fetch_single(api_key, kind, Single::Tv, provider, today).await?,
+        DiscoverMedia::All => {
+            let (films, shows) = tokio::join!(
+                fetch_single(api_key, kind, Single::Movie, provider, today),
+                fetch_single(api_key, kind, Single::Tv, provider, today),
+            );
+            whole = films.is_ok() && shows.is_ok();
+            match (films, shows) {
+                (Err(e), Err(_)) => return Err(e),
+                (films, shows) => merge(films.unwrap_or_default(), shows.unwrap_or_default()),
+            }
+        }
+    };
+    enrich(api_key, &mut items, kind, today).await;
+    // Upcoming reads as a calendar, soonest first.
+    if kind == DiscoverKind::Upcoming {
+        items.sort_by(|a, b| a.event_date.cmp(&b.event_date));
+    }
+    eprintln!(
+        "[discover] {kind:?} {media:?} provider={provider:?}: {} titles in {} ms",
+        items.len(),
+        started.elapsed().as_millis()
+    );
+    // Half a row is shown, but asked for again next time.
+    if whole {
+        store(key, &items);
+    }
+    Ok(items)
+}
+
+/// One row of the Descubrir page. A row that is due for renewal is served as
+/// it is and renewed behind, so only the first one ever waits for TMDB.
+/// Errors never carry the api key.
 pub async fn fetch_list(
     api_key: &str,
     kind: DiscoverKind,
@@ -671,26 +738,22 @@ pub async fn fetch_list(
         return Err("Falta la clave de TMDB: añádela en Ajustes.".to_string());
     }
     let today = chrono::Local::now().date_naive();
-    match media {
-        DiscoverMedia::Movie | DiscoverMedia::Tv => {
-            let single = if media == DiscoverMedia::Movie { Single::Movie } else { Single::Tv };
-            let mut items = fetch_single(api_key, kind, single, provider, today).await?;
-            if kind == DiscoverKind::Upcoming {
-                items.sort_by(|a, b| a.event_date.cmp(&b.event_date));
-            }
-            Ok(items)
-        }
-        DiscoverMedia::All => {
-            let (films, shows) = tokio::join!(
-                fetch_single(api_key, kind, Single::Movie, provider, today),
-                fetch_single(api_key, kind, Single::Tv, provider, today),
-            );
-            match (films, shows) {
-                (Err(e), Err(_)) => Err(e),
-                (films, shows) => Ok(merge(kind, films.unwrap_or_default(), shows.unwrap_or_default())),
-            }
+    let key = format!("{kind:?}|{media:?}|{provider:?}");
+    let Some((mut items, due)) = cached(&key) else {
+        return fetch_row(api_key, key, kind, media, provider, today).await;
+    };
+    if due {
+        if let Some(renewal) = Renewal::start(&key) {
+            let api_key = api_key.to_string();
+            tokio::spawn(async move {
+                let _renewal = renewal;
+                // On failure the row stays as it was; the error is logged.
+                let _ = fetch_row(&api_key, key, kind, media, provider, today).await;
+            });
         }
     }
+    still_fits(kind, &mut items, today);
+    Ok(items)
 }
 
 // ── Platforms ──────────────────────────────────────────────────────────────
@@ -728,21 +791,22 @@ pub async fn fetch_providers(api_key: &str) -> Result<Vec<DiscoverProvider>, Str
             }
         }
     }
-    let mut merged: Vec<DiscoverProvider> = Vec::new();
-    for media in ["movie", "tv"] {
+    let page_of = |media: &'static str| {
         let url = format!(
             "https://api.themoviedb.org/3/watch/providers/{media}?language={LANGUAGE}&watch_region={WATCH_REGION}&api_key={api_key}"
         );
-        let page: RawProviders = crate::tmdb::fetch_json_with_retry(&url, "watch provider list")
-            .await
-            .map_err(|e| {
+        async move {
+            crate::tmdb::fetch_json_with_retry::<RawProviders>(&url, "watch provider list").await.map_err(|e| {
                 eprintln!("[discover] {}", e.replace(api_key, "***"));
                 "No se han podido cargar las plataformas de TMDB.".to_string()
-            })?;
-        for p in page.results {
-            if !merged.iter().any(|m| m.provider_id == p.provider_id) {
-                merged.push(p);
-            }
+            })
+        }
+    };
+    let (films, shows) = tokio::try_join!(page_of("movie"), page_of("tv"))?;
+    let mut merged: Vec<DiscoverProvider> = Vec::new();
+    for p in films.results.into_iter().chain(shows.results) {
+        if !merged.iter().any(|m| m.provider_id == p.provider_id) {
+            merged.push(p);
         }
     }
     if let Ok(mut cache) = PROVIDERS.lock() {
@@ -906,15 +970,43 @@ mod tests {
     }
 
     #[test]
-    fn merges_films_and_series_alternating_and_upcoming_by_date() {
+    fn merges_films_and_series_alternating() {
         let mut a = show(5);
         a.event_date = Some("2027-01-05".into());
         let mut b = show(9);
         b.event_date = Some("2026-12-20".into());
-        let merged = merge(DiscoverKind::Trending, vec![a.clone(), a.clone()], vec![b.clone()]);
+        let merged = merge(vec![a.clone(), a], vec![b]);
         assert_eq!(merged.iter().map(|i| i.id).collect::<Vec<_>>(), vec![5, 9, 5]);
-        let soon = merge(DiscoverKind::Upcoming, vec![a], vec![b]);
-        assert_eq!(soon[0].event_date.as_deref(), Some("2026-12-20"));
+        let full = merge((0..20).map(show).collect(), (100..120).map(show).collect());
+        assert_eq!(full.len(), ROW_LEN, "only the titles shown are asked about");
+    }
+
+    #[test]
+    fn an_old_row_is_served_while_it_is_renewed() {
+        let aged = |secs: u64| Instant::now().checked_sub(Duration::from_secs(secs)).unwrap();
+        for (key, at) in [("t-new", aged(0)), ("t-due", aged(CACHE_TTL.as_secs() + 1))] {
+            CACHE.lock().unwrap().insert(key.into(), (at, vec![show(1)]));
+        }
+        assert!(!cached("t-new").unwrap().1);
+        assert!(cached("t-due").unwrap().1);
+        assert!(cached("t-none").is_none());
+        let first = Renewal::start("t-due");
+        assert!(first.is_some());
+        assert!(Renewal::start("t-due").is_none(), "one renewal at a time");
+        drop(first);
+        assert!(Renewal::start("t-due").is_some());
+    }
+
+    #[test]
+    fn an_old_upcoming_row_drops_what_is_out() {
+        let dated = |id, date: &str| DiscoverItem { event_date: Some(date.into()), ..show(id) };
+        let row = || vec![dated(1, "2026-12-10"), dated(2, "2026-12-11"), dated(3, "2026-12-12")];
+        let mut soon = row();
+        still_fits(DiscoverKind::Upcoming, &mut soon, today());
+        assert_eq!(soon.iter().map(|i| i.id).collect::<Vec<_>>(), vec![3]);
+        let mut recent = row();
+        still_fits(DiscoverKind::Recent, &mut recent, today());
+        assert_eq!(recent.len(), 3);
     }
 
     #[test]

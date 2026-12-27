@@ -1,3 +1,4 @@
+import LoadFailed from "./LoadFailed";
 import AccountTag from "../features/accounts/AccountTag";
 import { useState } from "react";
 import {
@@ -23,6 +24,7 @@ import { percentOf } from "../lib/progressFormat";
 import { useIsMobile } from "../hooks/useIsMobile";
 import Button, { type ButtonVariant } from "./ui/Button";
 import IconButton from "./ui/IconButton";
+import { SkeletonRows } from "./Skeletons";
 import ConfirmDialog from "./ConfirmDialog";
 import {
   TransferBody,
@@ -235,6 +237,9 @@ type Filter = "all" | "active" | "queued" | "paused" | "done" | "failed";
 export default function DownloadsTab({
   language,
   downloads,
+  ready,
+  failed,
+  onReload,
   posterOf,
   cancelDownload,
   pauseDownload,
@@ -245,6 +250,10 @@ export default function DownloadsTab({
 }: {
   language: AppLanguage;
   downloads: DownloadItem[];
+  /** The queue has been read: an empty one is really empty. */
+  ready: boolean;
+  failed: boolean;
+  onReload: () => void;
   /** TMDB poster path of the title in the library, if it is still there. */
   posterOf: (item: DownloadItem) => string | null;
   cancelDownload: (id: number) => Promise<unknown>;
@@ -329,6 +338,8 @@ export default function DownloadsTab({
     />
   );
 
+  const shown = (n: number) => (ready ? n : undefined);
+
   return (
     <div
       style={{
@@ -347,14 +358,14 @@ export default function DownloadsTab({
             active={filter}
             onChange={setFilter}
             chips={[
-              { id: "all", label: es ? "Todo" : "All", count: downloads.length },
-              { id: "active", label: es ? "Activas" : "Active", count: downloading + queued + paused },
-              { id: "queued", label: es ? "En cola" : "Queued", count: queued },
+              { id: "all", label: es ? "Todo" : "All", count: shown(downloads.length) },
+              { id: "active", label: es ? "Activas" : "Active", count: shown(downloading + queued + paused) },
+              { id: "queued", label: es ? "En cola" : "Queued", count: shown(queued) },
               ...(paused > 0 || filter === "paused"
                 ? [{ id: "paused" as const, label: es ? "Pausadas" : "Paused", count: paused }]
                 : []),
-              { id: "done", label: es ? "Completadas" : "Done", count: done },
-              { id: "failed", label: es ? "Con error" : "Failed", count: errors },
+              { id: "done", label: es ? "Completadas" : "Done", count: shown(done) },
+              { id: "failed", label: es ? "Con error" : "Failed", count: shown(errors) },
             ]}
           />
         }
@@ -377,6 +388,7 @@ export default function DownloadsTab({
       <TransferBody>
         {/* On a phone the filter chips already carry the numbers. */}
         {!isMobile && <TransferStats
+          ready={ready}
           stats={[
             { icon: Loader2, label: es ? "Descargando" : "Downloading", value: downloading, tone: "primary" },
             { icon: Clock, label: es ? "En cola" : "Queued", value: queued, tone: "neutral" },
@@ -385,7 +397,11 @@ export default function DownloadsTab({
           ]}
         />}
 
-        {downloads.length === 0 ? (
+        {failed ? (
+          <LoadFailed language={language} onRetry={onReload} />
+        ) : downloads.length === 0 && !ready ? (
+          <SkeletonRows label={t(language, "common.loading")} />
+        ) : downloads.length === 0 ? (
           <TransferEmpty
             icon={Download}
             title={t(language, "downloads.emptyTitle")}

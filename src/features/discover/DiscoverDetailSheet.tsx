@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Bookmark, BookmarkCheck, Check, Inbox, Library as LibraryIcon, Settings2, Star, X } from "lucide-react";
@@ -38,6 +39,7 @@ export default function DiscoverDetailSheet({
   onFollow,
   onUnfollow,
 }: DiscoverDetailSheetProps) {
+  useBackClose(onClose);
   const isMobile = useIsMobile();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -134,7 +136,9 @@ export default function DiscoverDetailSheet({
           borderRadius: isMobile ? "var(--radius-lg) var(--radius-lg) 0 0" : "var(--radius-lg)",
           width: "100%",
           maxWidth: isMobile ? "100%" : 680,
-          maxHeight: isMobile ? "90vh" : "88vh",
+          maxHeight: isMobile ? "90dvh" : "88vh",
+          boxSizing: "border-box",
+          paddingBottom: isMobile ? "env(safe-area-inset-bottom, 0px)" : undefined,
           overflowY: "auto",
           boxShadow: "0 24px 60px rgba(0,0,0,0.5)",
         }}

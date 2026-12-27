@@ -26,6 +26,7 @@ export function useUploads({ enabled = true, watching = false }: { enabled?: boo
   const [queueMode, setQueueModeState] = useState(false);
   /** The first snapshot arrived (queue mode is known). */
   const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
   const tracker = useRef(createSpeedTracker()).current;
   const isActive = (item: UploadItem) => item.status === "uploading";
   const mergeSnapshot = useCallback(
@@ -47,7 +48,7 @@ export function useUploads({ enabled = true, watching = false }: { enabled?: boo
 
   useEffect(() => {
     if (!enabled) return;
-    refresh().catch(() => {});
+    refresh().catch(() => setFailed(true));
     // Rust doesn't track bytes_done between events; the tracker keeps the
     // event-driven value so the bar never resets mid-upload.
     const syncTimer = window.setInterval(() => {
@@ -188,6 +189,9 @@ export function useUploads({ enabled = true, watching = false }: { enabled?: boo
     queueMode,
     setQueueMode,
     ready,
+    /** Not read yet, and the first try failed. */
+    failed: failed && !ready,
+    refresh,
     cancelUpload,
     retryUpload,
     retryGroup,

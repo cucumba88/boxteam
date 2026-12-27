@@ -56,6 +56,12 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
           ? { label: es ? "Siguiendo" : "Following", color: "var(--color-warning)" }
           : null;
 
+  // A narrow card has room for one of the two; the tick on the poster
+  // already says it is in the library.
+  const narrow = width < 140;
+  const showWhen = !!when && (!narrow || !state || status.inLibrary);
+  const showState = !!state && (!narrow || !showWhen);
+
   const actionMeta = {
     library: onFtp
       ? { icon: Download, label: es ? `Descargar ${item.title}` : `Download ${item.title}`, bg: "var(--color-primary)", fill: false }
@@ -141,7 +147,7 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
               style={{ position: "absolute", top: 6, left: 6, display: "flex", gap: 3 }}
             >
               {platforms.map((id) => (
-                <PlatformBadge key={id} providerId={id} providers={providers} size={width < 140 ? 20 : 24} />
+                <PlatformBadge key={id} providerId={id} providers={providers} size={narrow ? 20 : 24} />
               ))}
             </span>
           )}
@@ -207,7 +213,7 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
         >
           {item.title}
         </div>
-        {(when || state) && (
+        {(showWhen || showState) && (
           <div
             style={{
               display: "flex",
@@ -219,9 +225,9 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
             }}
           >
             <span style={{ color: "var(--color-text-muted)", overflow: "hidden", textOverflow: "ellipsis" }}>
-              {when}
+              {showWhen && when}
             </span>
-            {state && (
+            {showState && (
               <span data-card-state style={{ color: state.color, fontWeight: 650, flexShrink: 0 }}>
                 {state.label}
               </span>
@@ -240,8 +246,8 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
           position: "absolute",
           top: 6,
           right: 6,
-          width: width < 140 ? 28 : 32,
-          height: width < 140 ? 28 : 32,
+          width: narrow ? 28 : 32,
+          height: narrow ? 28 : 32,
           borderRadius: "var(--radius-full)",
           border: "none",
           display: "inline-flex",
@@ -255,7 +261,7 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
           transition: "transform 0.15s ease",
         }}
       >
-        <actionMeta.icon size={width < 140 ? 14 : 16} strokeWidth={2.6} fill={actionMeta.fill ? "currentColor" : "none"} />
+        <actionMeta.icon size={narrow ? 14 : 16} strokeWidth={2.6} fill={actionMeta.fill ? "currentColor" : "none"} />
       </button>
     </div>
   );

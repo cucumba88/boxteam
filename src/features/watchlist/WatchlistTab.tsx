@@ -1,5 +1,9 @@
+import { pushPath } from "../../lib/backClose";
+import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bookmark, Plus, Search, X } from "lucide-react";
+import { TransferEmpty } from "../transfers/TransferUI";
+import { SkeletonCards } from "../../components/Skeletons";
 import Button from "../../components/ui/Button";
 import type { UseWatchlistReturn } from "./useWatchlist";
 import type { WatchlistItem } from "./types";
@@ -42,6 +46,8 @@ interface WatchlistTabProps {
   onVisibleIdsChange?: (ids: number[]) => void;
   /** Above the followed titles (what the Plex list left to choose). */
   top?: ReactNode;
+  /** `top` is still finding out what to show: the list waits for it. */
+  topLoading?: boolean;
 }
 
 type TypeFilter = "all" | "movie" | "tv";
@@ -57,6 +63,7 @@ export default function WatchlistTab({
   onOpenAdd,
   onVisibleIdsChange,
   top,
+  topLoading = false,
 }: WatchlistTabProps) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
@@ -93,7 +100,7 @@ export default function WatchlistTab({
     if (!isTauri() && item.tmdb_id) {
       const target = `/watchlist/${item.tmdb_id}`;
       if (window.location.pathname !== target) {
-        window.history.pushState({}, "", target);
+        pushPath(target);
       }
     }
   };
@@ -101,7 +108,7 @@ export default function WatchlistTab({
   const closeDetail = () => {
     setSelected(null);
     if (!isTauri() && window.location.pathname.startsWith("/watchlist/")) {
-      window.history.pushState({}, "", "/watchlist");
+      pushPath("/watchlist");
     }
   };
 
@@ -213,9 +220,11 @@ export default function WatchlistTab({
           the movies/tv pages. */}
       <div
         style={{
-          padding: "10px 1.5rem",
+          padding: isMobile ? "10px 14px" : "10px 1.5rem",
+          boxSizing: "border-box",
           width: "100%",
-          display: "flex",
+          // Nothing to search or filter in an empty list.
+          display: !watchlist.loading && watchlist.items.length === 0 ? "none" : "flex",
           flexDirection: "column",
           gap: isMobile ? 8 : 14,
           flexShrink: 0,
@@ -355,68 +364,33 @@ export default function WatchlistTab({
           flex: 1,
           overflowY: "auto",
           overscrollBehavior: "contain",
-          padding: isMobile ? "16px 1.5rem 6.5rem" : "1.5rem",
+          padding: isMobile ? "16px 14px 6.5rem" : "1.5rem",
         }}
       >
-        {top}
-        {watchlist.loading ? (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              height: 200,
-              color: "var(--color-text-muted)",
-            }}
-          >
-            {t(language, "common.loading")}
-          </div>
+        {!watchlist.failed && top}
+        {watchlist.failed ? (
+          <LoadFailed language={language} onRetry={() => void watchlist.refresh()} />
+        ) : watchlist.loading || topLoading ? (
+          <SkeletonCards label={t(language, "common.loading")} columns="repeat(auto-fill, minmax(140px, 1fr))" gap="18px 14px" />
         ) : filtered.length === 0 ? (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              minHeight: 260,
-              gap: 14,
-              textAlign: "center",
-              color: "var(--color-text-muted)",
-            }}
-          >
-            <div
-              style={{
-                width: 64,
-                height: 64,
-                borderRadius: 999,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                background:
-                  "color-mix(in srgb, var(--color-primary) 12%, transparent)",
-                color: "var(--color-primary)",
-              }}
-            >
-              <Bookmark size={26} strokeWidth={1.8} aria-hidden="true" />
-            </div>
-            <span
-              style={{ fontSize: 15, fontWeight: 600, color: "var(--color-text)" }}
-            >
-              {watchlist.items.length === 0
-                ? t(language, "watchlist.empty")
-                : t(language, "watchlist.noResults")}
-            </span>
-            {watchlist.items.length === 0 && onOpenAdd && (
-              <Button variant="primary" icon={Plus} onClick={onOpenAdd}>
-                {t(language, "watchlist.addTitleCta")}
-              </Button>
-            )}
-            {watchlist.items.length > 0 && hasActiveFilters && (
-              <Button variant="secondary" icon={X} onClick={clearFilters}>
-                {t(language, "watchlist.clearFilters")}
-              </Button>
-            )}
-          </div>
+          <TransferEmpty
+            icon={Bookmark}
+            title={t(language, watchlist.items.length === 0 ? "watchlist.empty" : "watchlist.noResults")}
+            body={watchlist.items.length === 0 ? t(language, "watchlist.emptyBody") : ""}
+            action={
+              watchlist.items.length === 0
+                ? onOpenAdd && (
+                    <Button variant="primary" icon={Plus} onClick={onOpenAdd}>
+                      {t(language, "watchlist.addTitleCta")}
+                    </Button>
+                  )
+                : hasActiveFilters && (
+                    <Button variant="secondary" icon={X} onClick={clearFilters}>
+                      {t(language, "watchlist.clearFilters")}
+                    </Button>
+                  )
+            }
+          />
         ) : (
           <div
             style={{

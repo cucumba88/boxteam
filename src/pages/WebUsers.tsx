@@ -79,7 +79,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
       const r = await apiFetch("/users");
       setUsers(await r.json());
     } catch {
-      setError("Failed to load users");
+      setError("No se han podido cargar los usuarios");
     } finally {
       setLoading(false);
     }
@@ -102,7 +102,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
       setCreating(false);
       load();
     } catch {
-      setError("Failed to create user");
+      setError("No se ha podido crear el usuario");
     }
   };
 
@@ -116,7 +116,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
       });
       const data = await r.json();
       if (!r.ok) {
-        setError(data.error ?? "Invite failed");
+        setError(data.error ?? "No se ha podido crear la invitación");
         return;
       }
       setInviteResult(data as InviteResult);
@@ -124,7 +124,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
       setInviting(false);
       load();
     } catch {
-      setError("Failed to invite user");
+      setError("No se ha podido crear la invitación");
     }
   };
 
@@ -139,17 +139,17 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
       setEditId(null);
       load();
     } catch {
-      setError("Failed to update user");
+      setError("No se ha podido guardar el usuario");
     }
   };
 
   const deleteUser = async (id: number) => {
-    if (!confirm("Delete this user?")) return;
+    if (!confirm("¿Eliminar este usuario?")) return;
     try {
       await apiFetch(`/users/${id}`, "DELETE");
       load();
     } catch {
-      setError("Failed to delete user");
+      setError("No se ha podido eliminar el usuario");
     }
   };
 
@@ -166,7 +166,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
   if (me && (me as WebUser).role !== "admin") {
     return (
       <NoAccess onBack={onBack}>
-        Admin access required.
+        Solo los administradores pueden gestionar usuarios.
       </NoAccess>
     );
   }
@@ -193,7 +193,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
           display: "flex",
           alignItems: "center",
           gap: 12,
-          padding: "10px 24px",
+          padding: isMobile ? "10px 14px" : "10px 24px",
           background: "color-mix(in srgb, var(--color-bg) 92%, transparent)",
           backdropFilter: "blur(14px) saturate(140%)",
           WebkitBackdropFilter: "blur(14px) saturate(140%)",
@@ -206,7 +206,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
           <button
             type="button"
             onClick={onBack}
-            aria-label="Back to library"
+            aria-label="Volver a la biblioteca"
             style={chipBtn}
           >
             <ArrowLeft size={14} strokeWidth={2.2} aria-hidden="true" />
@@ -222,7 +222,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
             fontSize: 12.5,
           }}
         >
-          <span>Librería</span>
+          <span>Biblioteca</span>
           <span style={{ opacity: 0.5 }}>/</span>
           <span style={{ color: "var(--color-text)", fontWeight: 600 }}>
             Gestión de usuarios
@@ -242,7 +242,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
         style={{
           maxWidth: 880,
           margin: "0 auto",
-          padding: "28px 32px 60px",
+          padding: isMobile ? "18px 14px calc(var(--mobile-tabbar-height) + 24px)" : "28px 32px 60px",
         }}
       >
         {/* Page header */}

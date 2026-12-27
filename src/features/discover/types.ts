@@ -78,4 +78,5 @@ export const DISCOVER_PLATFORMS: number[] = [8, 119, 1899, 337, 350, 149, 1773, 
 
 export const TMDB_POSTER = "https://image.tmdb.org/t/p/w342";
 export const TMDB_BACKDROP = "https://image.tmdb.org/t/p/w1280";
+export const TMDB_BACKDROP_PHONE = "https://image.tmdb.org/t/p/w780";
 export const TMDB_LOGO = "https://image.tmdb.org/t/p/w92";

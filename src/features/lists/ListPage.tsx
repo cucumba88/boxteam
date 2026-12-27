@@ -1,3 +1,4 @@
+import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, ChevronLeft, ChevronRight, Download, Inbox, ListPlus, MoreHorizontal, Pencil, Plus, Send, Trash2, X } from "lucide-react";
 import ConfirmDialog from "../../components/ConfirmDialog";
@@ -9,6 +10,7 @@ import { GENRE_MAP } from "../../utils/genres";
 import { t } from "../../utils/i18n";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { errorMessage, type Peticion } from "../peticiones/types";
+import { SkeletonRows } from "../../components/Skeletons";
 import { TransferEmpty } from "../transfers/TransferUI";
 import { AddTitles, ListForm, Poster } from "./ListDialogs";
 import { People } from "./People";
@@ -49,7 +51,7 @@ export default function ListPage({
   onAsk: (item: ListItem) => void;
 }) {
   const es = language === "es";
-  const { value: list, error, put } = useList(accountId, id);
+  const { value: list, error, put, refresh } = useList(accountId, id);
   const [dialog, setDialog] = useState<"add" | "edit" | null>(null);
   const [asking, setAsking] = useState<Asking>(null);
   const [menu, setMenu] = useState(false);
@@ -114,11 +116,8 @@ export default function ListPage({
     return (
       <>
         {back}
-        {error && (
-          <p role="alert" className="lists-note">
-            {error}
-          </p>
-        )}
+        {error && <LoadFailed language={language} detail={error} onRetry={() => void refresh()} />}
+        {!error && <SkeletonRows label={es ? "Cargando la lista…" : "Loading the list…"} />}
       </>
     );
   }

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Bookmark, Check, Inbox, Info, Star } from "lucide-react";
 import Button from "../../components/ui/Button";
 import { quickActionOf, type QuickAction } from "./DiscoverCard";
@@ -6,6 +7,7 @@ import PlatformBadge, { visibleProviders } from "./PlatformBadge";
 import {
   DISCOVER_PLATFORMS,
   TMDB_BACKDROP,
+  TMDB_BACKDROP_PHONE,
   type DiscoverItem,
   type DiscoverProvider,
   type DiscoverStatus,
@@ -38,6 +40,7 @@ export default function DiscoverHero({
   onOpen,
   onQuickAction,
 }: DiscoverHeroProps) {
+  const [loaded, setLoaded] = useState<string | null>(null);
   const height = isMobile ? 260 : 380;
   const margin = isMobile ? "0 14px 24px" : "0 24px 32px";
 
@@ -79,11 +82,21 @@ export default function DiscoverHero({
         borderRadius: "var(--radius-lg)",
         overflow: "hidden",
         border: "1px solid var(--color-border)",
-        background: item.backdrop_path
-          ? `center 25% / cover no-repeat url(${TMDB_BACKDROP}${item.backdrop_path})`
-          : "linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 40%, var(--color-surface)), var(--color-surface-2))",
+        background:
+          "linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 40%, var(--color-surface)), var(--color-surface-2))",
       }}
     >
+      {item.backdrop_path && (
+        <img
+          key={item.backdrop_path}
+          src={`${isMobile ? TMDB_BACKDROP_PHONE : TMDB_BACKDROP}${item.backdrop_path}`}
+          alt=""
+          decoding="async"
+          className={`img-fade${loaded === item.backdrop_path ? " loaded" : ""}`}
+          onLoad={() => setLoaded(item.backdrop_path ?? null)}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 25%" }}
+        />
+      )}
       <div
         style={{
           position: "absolute",

@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Lightbulb, Send, Settings as SettingsIcon, X } from "lucide-react";
@@ -166,6 +167,7 @@ export default function TelegramGuideDialog({
   /** Jumps to Settings → Notificaciones → Canal de anuncios. */
   onOpenSettings?: () => void;
 }) {
+  useBackClose(onClose, open);
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
 

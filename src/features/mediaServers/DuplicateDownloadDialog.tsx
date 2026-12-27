@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { EmbyIcon, PlexIcon } from "../../components/ServerIcons";
@@ -45,6 +46,7 @@ export default function DuplicateDownloadDialog({ request, language, onChoose }:
   const descId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const open = request !== null;
+  useBackClose(() => onChoose("cancel"), open);
 
   useEffect(() => {
     if (!open) return;

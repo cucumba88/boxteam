@@ -1,0 +1,88 @@
+/* Short, quiet motion that makes the app feel like one. Rules:
+   - only opacity, translate and scale: the compositor runs them, so nothing
+     is laid out or painted again on each frame;
+   - `translate`/`scale` and not `transform`, which some elements use to place
+     themselves;
+   - nothing waits for an animation: content is there and can be tapped from
+     the first frame.
+   "Reduce motion" is handled for the whole app in index.css. */
+
+@keyframes motion-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes motion-rise {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+  }
+}
+@keyframes motion-sheet {
+  from {
+    opacity: 0;
+    translate: 0 48px;
+  }
+}
+@keyframes motion-drop {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+@keyframes motion-pop {
+  from {
+    scale: 0.8;
+  }
+}
+
+/* Dialogs and sheets, with the backdrop around them. «Más» and the filters
+   bring their own way in. */
+:is([role="dialog"], [role="alertdialog"])[aria-modal="true"]:not(.more-sheet),
+.cmdk-panel {
+  animation: motion-rise 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+div:has(> :is([role="dialog"], [role="alertdialog"])[aria-modal="true"]),
+.more-sheet-backdrop,
+.cmdk-overlay {
+  animation: motion-fade 0.16s ease-out;
+}
+.notices-panel {
+  animation: motion-drop 0.16s ease-out;
+}
+
+/* Feedback under the finger or the mouse. */
+.ui-btn:active:not(:disabled, [aria-disabled="true"]),
+.section-tab:active,
+.mobile-tabbar-item:active > svg {
+  scale: 0.95;
+}
+.mobile-tabbar-item > svg {
+  transition: scale 0.14s ease-out;
+}
+.section-tab {
+  transition: scale 0.14s ease-out, background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.mobile-tabbar-item[aria-current] > svg,
+.mobile-tabbar-count {
+  animation: motion-pop 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+
+@media (max-width: 767px) {
+  :is([role="dialog"], [role="alertdialog"])[aria-modal="true"]:not(.more-sheet) {
+    animation-name: motion-sheet;
+  }
+  /* Blurring the whole screen again on each frame is what a phone feels, and
+     under the dark backdrop it hardly shows. */
+  div:has(> :is([role="dialog"], [role="alertdialog"])[aria-modal="true"]),
+  div:has(+ aside[role="dialog"]) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .media-card:active {
+    scale: 0.97;
+  }
+  .media-card {
+    transition: scale 0.14s ease-out;
+  }
+}

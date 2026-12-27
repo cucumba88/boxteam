@@ -32,7 +32,8 @@ export default function MobileHeader({ language, title, search, filters, actions
             autoFocus={open}
             value={search.value}
             onChange={(event) => search.onChange(event.target.value)}
-            placeholder={t(language, "filter.searchPlaceholder")}
+            // The full hint does not fit; the label still has it.
+            placeholder={language === "es" ? "Título, grupo o ID…" : "Title, group or ID…"}
             aria-label={t(language, "filter.searchPlaceholder")}
             enterKeyHint="search"
           />

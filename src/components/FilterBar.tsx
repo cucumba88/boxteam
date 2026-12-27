@@ -130,6 +130,9 @@ function Section({
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <button
+        type="button"
+        className="filter-section-title"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         style={{
           display: "flex",
@@ -138,7 +141,6 @@ function Section({
           gap: 6,
           background: "none",
           border: "none",
-          padding: 0,
           cursor: "pointer",
           width: "100%",
         }}
@@ -556,7 +558,7 @@ export default function FilterBar({
           label={t(language, "filter.type")}
           hasActive={!!filters.releaseType}
         >
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+          <div className="filter-pills">
             {releaseTypeFilterOptions.map((option) => (
               <Pill
                 key={option}
@@ -580,7 +582,7 @@ export default function FilterBar({
           label={t(language, "filter.resolution")}
           hasActive={!!filters.resolution}
         >
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+          <div className="filter-pills">
             {resolutionFilterOptions.map((option) => (
               <Pill
                 key={option.value}
@@ -602,7 +604,7 @@ export default function FilterBar({
       {/* HDR */}
       {showHdrSection && (
         <Section label={t(language, "filter.hdr")} hasActive={!!filters.hdr}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+          <div className="filter-pills">
             {hdrFilterOptions.map((option) => (
               <Pill
                 key={option.value}
@@ -628,7 +630,7 @@ export default function FilterBar({
           label={t(language, "filter.codec")}
           hasActive={!!filters.codec}
         >
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+          <div className="filter-pills">
             {codecFilterOptions.map((option) => (
               <Pill
                 key={option.value}
@@ -652,7 +654,7 @@ export default function FilterBar({
           label={t(language, "filter.genre")}
           hasActive={!!filters.genre}
         >
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+          <div className="filter-pills">
             {genreOptions.map((g) => (
               <Pill
                 key={g.id}
@@ -676,7 +678,7 @@ export default function FilterBar({
           label={t(language, "filter.platform")}
           hasActive={!!filters.platform}
         >
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+          <div className="filter-pills">
             {platformOptions.map((p) => (
               <Pill
                 key={p.id}

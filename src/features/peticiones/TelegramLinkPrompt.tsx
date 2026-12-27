@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, RefreshCw, Send, X } from "lucide-react";
@@ -81,6 +82,7 @@ function TelegramDialog({
   onDone: () => void;
   onClose: () => void;
 }) {
+  useBackClose(onClose);
   const es = language === "es";
   const isMobile = useIsMobile();
   const [link, setLink] = useState<TelegramLink | null>(null);

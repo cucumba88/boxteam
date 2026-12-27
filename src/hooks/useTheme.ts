@@ -12,6 +12,9 @@ function getSystemTheme(): ResolvedTheme {
 
 function applyTheme(resolved: ResolvedTheme): void {
   document.documentElement.setAttribute("data-theme", resolved);
+  // The status bar of the installed app takes the colour of the page.
+  const color = getComputedStyle(document.documentElement).getPropertyValue("--color-bg").trim();
+  if (color) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
 }
 
 function readStoredTheme(): ThemeMode {

@@ -1,3 +1,5 @@
+import PullToRefresh from "../../components/PullToRefresh";
+import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState } from "react";
 import {
   Inbox,
@@ -7,6 +9,7 @@ import {
   Send,
   Settings as SettingsIcon,
 } from "lucide-react";
+import { SkeletonCards } from "../../components/Skeletons";
 import Button from "../../components/ui/Button";
 import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
@@ -60,6 +63,8 @@ function savedSort(): PeticionesSort {
   return "votes";
 }
 
+const COLUMNS = "repeat(auto-fill, minmax(160px, 1fr))";
+
 interface PeticionesTabProps {
   language: AppLanguage;
   /** Opens Settings on the Cuentas FTP section. */
@@ -73,7 +78,7 @@ interface PeticionesTabProps {
 export default function PeticionesTab({ language, onOpenSettings, openKey = null, onOpened }: PeticionesTabProps) {
   const es = language === "es";
   const isMobile = useIsMobile();
-  const { links, connected, loading: linksLoading } = usePeticionesLinks();
+  const { links, connected, loading: linksLoading, failed: linksFailed, refresh: refreshLinks } = usePeticionesLinks();
   /** Where to offer signing in while there is no account yet. */
   const offer = connected.length === 0 ? links[0]?.account_id ?? null : null;
   const telegram = useTelegramLogin(offer);
@@ -152,7 +157,9 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   const count = (f: PeticionesFilter) =>
     pet.loaded ? filterRequests(pet.requests, f).length : undefined;
 
-  if (linksLoading) return null;
+  const skeleton = <SkeletonCards label={es ? "Cargando peticiones…" : "Loading requests…"} columns={COLUMNS} gap={16} />;
+  if (linksFailed) return <LoadFailed language={language} detail={linksFailed} onRetry={refreshLinks} />;
+  if (linksLoading) return <TransferBody>{skeleton}</TransferBody>;
 
   if (connected.length === 0) {
     const noServer = links.length === 0;
@@ -225,6 +232,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   };
 
   return (
+    <PullToRefresh language={language} onRefresh={() => pet.refresh()}>
     <div
       data-peticiones-pane
       // Same reserved scrollbar space as the library: same card size in both.
@@ -314,7 +322,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
         }
       />
       <TransferBody wide>
-        {pet.error && (
+        {pet.error && pet.loaded && (
           <div
             role="alert"
             style={{
@@ -328,7 +336,11 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
             {pet.error}
           </div>
         )}
-        {!pet.loading && inTab.length > 0 && shown.length === 0 ? (
+        {!pet.loaded && pet.error ? (
+          <LoadFailed language={language} detail={pet.error} onRetry={() => void pet.refresh()} />
+        ) : !pet.loaded ? (
+          skeleton
+        ) : !pet.loading && inTab.length > 0 && shown.length === 0 ? (
           <TransferEmpty
             icon={Search}
             title={es ? "Nada coincide con el filtro" : "Nothing matches the filter"}
@@ -363,7 +375,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
             style={{
               display: "grid",
               // Same columns and gap as VirtualMediaGrid.
-              gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
+              gridTemplateColumns: COLUMNS,
               gap: 16,
             }}
           >
@@ -438,5 +450,6 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
         />
       )}
     </div>
+    </PullToRefresh>
   );
 }

@@ -231,7 +231,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1.5rem;
+  padding: calc(1.5rem + env(safe-area-inset-top, 0px)) 1.5rem calc(1.5rem + env(safe-area-inset-bottom, 0px));
   z-index: var(--z-modal);
   overflow-y: auto;
 }
@@ -415,3 +415,65 @@ select {
   }
 }
 .settings-index::-webkit-scrollbar { display: none; }
+
+/* Phones: under 16px, iOS zooms the page in on every field it focuses. */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.filter-section-title {
+  padding: 0;
+}
+@media (max-width: 767px) {
+  .filter-pills {
+    gap: 8px;
+  }
+  .filter-pills > button {
+    min-height: 36px;
+  }
+  .filter-section-title {
+    min-height: 32px;
+  }
+}
+
+/* Phones: every button takes a finger, 44px, without looking bigger. The
+   extra area is an invisible box around it. `:where` keeps the weight at
+   zero, so a button placed with `absolute` or `fixed` stays where it is. */
+@media (max-width: 767px) {
+  :where(button, [role="switch"]) {
+    position: relative;
+  }
+  :where(button, [role="switch"]):not(:disabled)::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 100%;
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+  /* Icons on their own are also narrow. */
+  :where(.ui-icon-btn, .mobile-header button):not(:disabled)::after {
+    width: max(100%, 44px);
+  }
+  /* A row that scrolls sideways cuts what sticks out: leave it room. */
+  .section-tabs,
+  .transfer-chips,
+  .settings-groups {
+    margin-block: -7px !important;
+    padding-block: 7px !important;
+  }
+  .section-tab,
+  .transfer-chips > button {
+    min-height: 34px !important;
+  }
+}

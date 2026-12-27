@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
@@ -145,12 +146,15 @@ export default function WatchlistAddModal({
     }
   };
 
+  const back = () => {
+    if (selected && !initialItem) setSelected(null);
+    else onClose();
+  };
+  useBackClose(back);
+
   const handleKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") void search();
-    if (e.key === "Escape") {
-      if (selected && !initialItem) setSelected(null);
-      else onClose();
-    }
+    if (e.key === "Escape") back();
   };
 
   const confirmAdd = async () => {
@@ -223,7 +227,9 @@ export default function WatchlistAddModal({
             : "var(--radius-lg)",
           width: "100%",
           maxWidth: isMobile ? "100%" : 600,
-          maxHeight: isMobile ? "88vh" : "85vh",
+          maxHeight: isMobile ? "88dvh" : "85vh",
+          boxSizing: "border-box",
+          paddingBottom: isMobile ? "env(safe-area-inset-bottom, 0px)" : undefined,
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
@@ -547,7 +553,7 @@ export default function WatchlistAddModal({
                         mediaType === mt ? "#fff" : "var(--color-text-muted)",
                     }}
                   >
-                    {mt === "movie" ? t(language, "watchlist.movie") : "TV"}
+                    {mt === "movie" ? t(language, "watchlist.movie") : t(language, "watchlist.typeTv")}
                   </button>
                 ))}
               </div>

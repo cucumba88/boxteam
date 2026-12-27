@@ -516,7 +516,9 @@
   }
 
   .lists-dialog {
-    max-height: 88vh;
+    max-height: 88dvh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-sizing: border-box;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   }
 }

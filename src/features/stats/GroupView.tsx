@@ -86,24 +86,26 @@ export default function GroupView({
     <>
       <GroupDownloads downloads={downloads} period={period} language={language} onOpenTitle={onOpenTitle} />
       <h2 className="stats-heading">{es ? "Peticiones" : "Requests"}</h2>
-      <Figures
+      {asked === 0 && uploaded === 0 ? (
+        <p className="stats-muted" style={{ margin: 0 }}>{es ? `Nadie ha pedido ni subido nada en ${periodName(period, es)}.` : `Nobody requested or uploaded anything in ${periodName(period, es)}.`}</p>
+      ) : <Figures
         figures={[
           { value: String(asked), label: es ? "pedidas" : "asked for" },
           { value: String(uploaded), label: es ? "subidas" : "uploaded" },
           { value: wait == null ? "–" : formatWait(wait, es), label: es ? "de espera media" : "average wait" },
         ]}
-      />
+      />}
       {ups && ups.length > 0 && (
         <UploadedGrid title={es ? `Subido en ${periodName(period, es)}` : `Uploaded in ${periodName(period, es)}`} titles={ups} es={es} open={open} />
       )}
-      <MonthChart
+      {months.some((m) => m && m.requested + m.uploaded > 0) && <MonthChart
         title={es ? `Peticiones y subidas en ${year}` : `Requests and uploads in ${year}`}
         es={es}
         series={[
           { label: es ? "Pedidas" : "Requested", values: months.map((m) => m?.requested ?? 0) },
           { label: es ? "Subidas" : "Uploaded", values: months.map((m) => m?.uploaded ?? 0) },
         ]}
-      />
+      />}
       <div className="stats-pair">
         <TitleList
           title={es ? "Lo más votado" : "Most voted"}

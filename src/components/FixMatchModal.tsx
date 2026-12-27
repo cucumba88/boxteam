@@ -1,3 +1,4 @@
+import { useBackClose } from "../lib/backClose";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { call } from "../lib/transport";
@@ -37,6 +38,7 @@ export default function FixMatchModal({
   onApply: (itemId: number, movie: TmdbResult) => void;
   onClose: () => void;
 }) {
+  useBackClose(onClose);
   const [query, setQuery] = useState(initialQuery);
   const [mediaType, setMediaType] = useState<"movie" | "tv" | "documentary">(
     initialMediaType === "tv"
@@ -263,7 +265,7 @@ export default function FixMatchModal({
                 }}
               >
                 {mediaType === "tv"
-                  ? "TV"
+                  ? t(language, "watchlist.typeTv")
                   : mediaType === "documentary"
                     ? t(language, "modal.documentary")
                     : t(language, "modal.movie")}
@@ -302,7 +304,7 @@ export default function FixMatchModal({
               {(
                 [
                   ["movie", t(language, "modal.movie")],
-                  ["tv", "TV"],
+                  ["tv", t(language, "watchlist.typeTv")],
                   ["documentary", t(language, "modal.doc")],
                 ] as const
               ).map(([value, label]) => {

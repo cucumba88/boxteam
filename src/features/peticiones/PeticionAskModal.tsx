@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Search, ThumbsUp, X } from "lucide-react";
@@ -80,6 +81,7 @@ export default function PeticionAskModal({
   initialSeason,
   initialSearch,
 }: PeticionAskModalProps) {
+  useBackClose(onClose);
   const es = language === "es";
   const isMobile = useIsMobile();
   const [mediaType, setMediaType] = useState<"movie" | "tv">(initial?.media_type ?? initialSearch?.mediaType ?? "movie");
@@ -280,7 +282,9 @@ export default function PeticionAskModal({
           borderRadius: isMobile ? "var(--radius-lg) var(--radius-lg) 0 0" : "var(--radius-lg)",
           width: "100%",
           maxWidth: isMobile ? "100%" : 600,
-          maxHeight: isMobile ? "88vh" : "85vh",
+          maxHeight: isMobile ? "88dvh" : "85vh",
+          boxSizing: "border-box",
+          paddingBottom: isMobile ? "env(safe-area-inset-bottom, 0px)" : undefined,
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",

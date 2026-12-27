@@ -1,3 +1,5 @@
+import { useBackClose } from "../../lib/backClose";
+import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useState } from "react";
 import { List as ListIcon, Plus, Settings as SettingsIcon } from "lucide-react";
 import Button from "../../components/ui/Button";
@@ -8,6 +10,7 @@ import { useFtpAccounts } from "../accounts/accountsStore";
 import PeticionAskModal from "../peticiones/PeticionAskModal";
 import { usePeticiones } from "../peticiones/usePeticiones";
 import type { Downloaded } from "../stats/types";
+import { SkeletonCollages } from "../../components/Skeletons";
 import { TransferEmpty } from "../transfers/TransferUI";
 import { ListForm } from "./ListDialogs";
 import ListPage from "./ListPage";
@@ -28,6 +31,9 @@ let lastOpen: Open | null = null;
 export default function ListsTab({
   language,
   accounts,
+  accountsLoading,
+  accountsFailed,
+  onRetryAccounts,
   libraryKeys,
   onOpenTitle,
   onOpenSettings,
@@ -35,6 +41,10 @@ export default function ListsTab({
   language: AppLanguage;
   /** FTP accounts signed in on their request server. */
   accounts: number[];
+  accountsLoading: boolean;
+  /** Why they could not be read, or "". */
+  accountsFailed: string;
+  onRetryAccounts: () => void;
   /** "movie:603" of every title on the FTP. */
   libraryKeys: Set<string>;
   onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
@@ -56,6 +66,12 @@ export default function ListsTab({
     setOpenState(next);
   };
 
+  const leaveList = () => {
+    setOpen(null);
+    void refresh();
+  };
+  useBackClose(leaveList, open !== null && open.accountId === account);
+
   useEffect(() => {
     let alive = true;
     call<Downloaded[]>("get_download_stats")
@@ -65,6 +81,17 @@ export default function ListsTab({
       alive = false;
     };
   }, []);
+
+  if (account == null && accountsFailed) {
+    return <LoadFailed language={language} detail={accountsFailed} onRetry={onRetryAccounts} />;
+  }
+  if (account == null && accountsLoading) {
+    return (
+      <div className="lists-tab">
+        <SkeletonCollages label={es ? "Cargando…" : "Loading…"} />
+      </div>
+    );
+  }
 
   if (account == null) {
     return (
@@ -100,10 +127,7 @@ export default function ListsTab({
           library={libraryKeys}
           downloaded={downloaded}
           requests={peticiones.requests}
-          onBack={() => {
-            setOpen(null);
-            void refresh();
-          }}
+          onBack={leaveList}
           onOpenTitle={onOpenTitle}
           onAsk={setAsking}
         />
@@ -123,18 +147,20 @@ export default function ListsTab({
                   ))}
                 </select>
               )}
-              {index && (
-                <Button variant="primary" icon={Plus} onClick={() => setCreating(true)}>
+              {index !== null && (
+                <Button variant="primary" icon={Plus} disabled={!index} onClick={() => setCreating(true)}>
                   {es ? "Nueva lista" : "New list"}
                 </Button>
               )}
             </div>
           </header>
-          {error && (
+          {error && index === undefined && <LoadFailed language={language} detail={error} onRetry={() => void refresh()} />}
+          {error && index !== undefined && (
             <p role="alert" className="lists-note">
               {error}
             </p>
           )}
+          {index === undefined && !error && <SkeletonCollages label={es ? "Cargando listas…" : "Loading lists…"} />}
           {index === null && (
             <TransferEmpty
               icon={ListIcon}

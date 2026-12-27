@@ -70,6 +70,7 @@ const ENABLE_ACTIVITY_LOG = import.meta.env.DEV;
 export function useIndexing() {
   const [items, setItems] = useState<MediaItem[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [isIndexing, setIsIndexing] = useState(false);
   const [crawlStats, setCrawlStats] = useState<{
     scannedFolders: number;
@@ -206,15 +207,23 @@ export function useIndexing() {
 
   // Hydrate from SQLite on mount. Uses the shared mediaCache so this resolves
   // instantly if router.tsx already kicked off the prefetch.
-  useEffect(() => {
-    getMedia<MediaItem[]>()
+  const loadLibrary = useCallback(() => {
+    setInitialLoading(true);
+    // The prefetch answers undefined when it fails: ask again, for the reason.
+    getMedia<MediaItem[] | undefined>()
+      .then((prefetched) => prefetched ?? getMedia<MediaItem[]>())
       .then((loaded) => {
         rebuildIndex(loaded);
         setItems(loaded);
+        setLoadError("");
       })
-      .catch(console.error)
+      .catch((e: unknown) => {
+        console.error("[library] load failed:", e);
+        setLoadError(e instanceof Error ? e.message : String(e));
+      })
       .finally(() => setInitialLoading(false));
   }, []);
+  useEffect(() => loadLibrary(), [loadLibrary]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -611,6 +620,9 @@ export function useIndexing() {
   return {
     items,
     initialLoading,
+    /** Why the library could not be read; "" if it was. */
+    loadError,
+    reloadLibrary: loadLibrary,
     isIndexing,
     crawlStats,
     progress,

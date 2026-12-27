@@ -145,7 +145,11 @@ const switchLanguage = async (language) => {
   await page.evaluate((l) => localStorage.setItem("boxteam.language", l), language);
   await page.reload();
 };
-const open = (path) => page.goto(`http://localhost:${port}${path}`);
+const open = async (path) => {
+  // A dialog just closed takes its history entry away a moment later.
+  await page.waitForTimeout(100);
+  await page.goto(`http://localhost:${port}${path}`);
+};
 const button = () => page.getByRole("button", { name: "Tráiler", exact: true });
 const dialog = () => page.getByRole("dialog", { name: /^Tráiler de/ });
 const frame = () => dialog().locator("iframe");

@@ -1,3 +1,4 @@
+import { useBackClose } from "../lib/backClose";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -28,6 +29,7 @@ export default function FilterSheet({
   language,
   onChange,
 }: Props) {
+  useBackClose(onClose, open);
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -73,6 +75,8 @@ export default function FilterSheet({
           zIndex: "var(--z-filter-drawer)" as never,
           display: "flex",
           flexDirection: "column",
+          boxSizing: "border-box",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
           animation: "filter-sheet-in 0.22s cubic-bezier(0.16, 1, 0.3, 1)",
         }}
       >
@@ -81,7 +85,7 @@ export default function FilterSheet({
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            padding: "14px 18px",
+            padding: "calc(14px + env(safe-area-inset-top, 0px)) 18px 14px",
             borderBottom:
               "1px solid color-mix(in srgb, var(--color-border) 60%, transparent)",
             flexShrink: 0,
@@ -99,7 +103,7 @@ export default function FilterSheet({
           <button
             type="button"
             onClick={onClose}
-            aria-label={t(language, "filter.clear")}
+            aria-label={language === "es" ? "Cerrar" : "Close"}
             style={{
               width: 30,
               height: 30,

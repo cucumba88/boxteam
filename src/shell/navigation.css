@@ -395,6 +395,36 @@ button.more-sheet-row {
 }
 .more-sheet-label {
   flex: 1;
+  min-width: 0;
+}
+.more-sheet-label small {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.more-sheet-account > svg {
+  color: var(--color-text-muted);
+}
+.more-sheet-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-left: -8px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  color: var(--color-primary);
+  font-size: 15px;
+  font-weight: 700;
+}
+.more-sheet-logout,
+.more-sheet-logout > svg {
+  color: var(--color-danger);
 }
 .more-sheet-count {
   color: var(--color-text-muted);
@@ -408,6 +438,8 @@ button.more-sheet-row {
   border: 1px solid var(--color-border);
 }
 .more-sheet-langs button {
+  display: grid;
+  place-items: center;
   min-width: 42px;
   min-height: 34px;
   border: none;
@@ -439,6 +471,7 @@ button.more-sheet-row {
   bottom: var(--mobile-tabbar-height);
   z-index: 9;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin-bottom: var(--mobile-tabbar-height);
   padding: 18px 18px 10px;
   background: linear-gradient(transparent, var(--color-bg) 14px);

@@ -27,19 +27,32 @@ export interface DownloadItem {
 
 export function useDownloads() {
   const [downloads, setDownloads] = useState<DownloadItem[]>([]);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
   const tracker = useRef(createSpeedTracker()).current;
   const isActive = (item: DownloadItem) => item.status === "downloading";
-  const mergeSnapshot = (fresh: DownloadItem[]) =>
+  const mergeSnapshot = (fresh: DownloadItem[]) => {
     setDownloads((current) => tracker.onSnapshot(fresh, current, isActive, isTauri()));
+    setReady(true);
+    setFailed(false);
+  };
 
-  useEffect(() => {
+  const refresh = () =>
     call<DownloadItem[]>("get_downloads")
       .then(mergeSnapshot)
-      .catch(console.error);
+      .catch((e: unknown) => {
+        console.error("[downloads] load failed:", e);
+        setFailed(true);
+      });
+
+  useEffect(() => {
+    void refresh();
 
     // Keep desktop and web views converged even when actions are triggered
     // from a different client (e.g., browser updates while desktop is open).
     const syncTimer = window.setInterval(() => {
+      // Nobody is looking: on a phone this only spends battery and data.
+      if (!isTauri() && document.hidden) return;
       call<DownloadItem[]>("get_downloads")
         .then(mergeSnapshot)
         .catch(() => {});
@@ -122,6 +135,11 @@ export function useDownloads() {
 
   return {
     downloads,
+    /** False until the queue has been read for the first time. */
+    ready,
+    /** Not read yet, and the last try failed. */
+    failed: failed && !ready,
+    refresh,
     cancelDownload,
     pauseDownload,
     clearCompleted,
