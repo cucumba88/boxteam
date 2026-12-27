@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-# ─── Base: system deps + Rust toolchain (shared by planner & cacher) ─────────
+# ─── Base: system deps + Rust toolchain ──────────────────────────────────────
 # Pinned by digest: when Ubuntu republishes the 22.04 tag, every build layer
 # below is thrown away and the next release waits for apt + all the crates
 # again (v0.24.4: 21 min). Update the digest by hand to refresh the build
@@ -33,23 +33,6 @@ RUN apt-get update \
 RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
     | sh -s -- -y --profile minimal --default-toolchain stable
 
-# ─── Planner: compute cargo-chef recipe from manifest files only ──────────────
-FROM base AS planner
-RUN cargo install cargo-chef --locked
-WORKDIR /app
-COPY src-tauri/ src-tauri/
-WORKDIR /app/src-tauri
-RUN cargo chef prepare --recipe-path recipe.json
-
-# ─── Rust cache: pre-compile all dependencies ─────────────────────────────────
-# This layer is only invalidated when Cargo.toml or Cargo.lock changes.
-# A pure .rs-file change skips this stage entirely and reuses the cache.
-FROM base AS rust-cache
-RUN cargo install cargo-chef --locked
-WORKDIR /app/src-tauri
-COPY --from=planner /app/src-tauri/recipe.json recipe.json
-RUN cargo chef cook --release --locked --recipe-path recipe.json
-
 # ─── Full build ───────────────────────────────────────────────────────────────
 FROM base AS build
 
@@ -68,17 +51,24 @@ RUN mkdir -p /etc/apt/keyrings \
 WORKDIR /app
 
 # npm deps layer — cached unless package.json / package-lock.json change
+# (the version bump of every release changes it; the npm cache keeps that fast)
 COPY package.json package-lock.json ./
-RUN npm ci
-
-# Bring in pre-compiled Rust deps so cargo only compiles the app crate
-COPY --from=rust-cache /app/src-tauri/target src-tauri/target
-COPY --from=rust-cache /usr/local/cargo /usr/local/cargo
+RUN --mount=type=cache,id=boxteam-npm,target=/root/.npm npm ci
 
 COPY . .
 
 RUN npm run build
-RUN cargo build --manifest-path src-tauri/Cargo.toml --release --locked
+
+# Cargo's target dir and crate downloads live in BuildKit cache mounts that
+# stay in the builder between builds, so cargo rebuilds only what changed,
+# as on the Linux/Windows runners. With cargo-chef a single new dependency
+# recompiled all ~450 crates (v0.28.2: ab_glyph, +4m47s). The mounts are not
+# part of the image, hence the copy of the binary out of target/.
+RUN --mount=type=cache,id=boxteam-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=boxteam-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=boxteam-cargo-target,target=/app/src-tauri/target \
+    cargo build --manifest-path src-tauri/Cargo.toml --release --locked \
+    && cp src-tauri/target/release/boxteam /app/boxteam-bin
 
 
 FROM ubuntu:22.04 AS runtime
@@ -122,7 +112,7 @@ RUN apt-get update \
 
 WORKDIR /opt/boxteam
 
-COPY --from=build /app/src-tauri/target/release/boxteam /opt/boxteam/boxteam
+COPY --from=build /app/boxteam-bin /opt/boxteam/boxteam
 COPY --from=build /app/dist /opt/boxteam/dist
 COPY --from=build /app/src-tauri/resources /opt/boxteam/resources
 COPY docker/entrypoint.sh /usr/local/bin/boxteam-entrypoint
