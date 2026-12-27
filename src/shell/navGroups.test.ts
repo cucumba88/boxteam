@@ -8,9 +8,9 @@ const without = (...ids: TabId[]) => all.filter((id) => !ids.includes(id));
 const ids = (visible: TabId[]) => sidebarGroups(visible).map((g) => g.entries.map((e) => e.id));
 
 describe("sidebarGroups", () => {
-  it("has seven entries with everything on", () => {
+  it("has eight entries with everything on", () => {
     expect(ids(all)).toEqual([
-      ["library", "discover"],
+      ["home", "library", "discover"],
       ["peticiones", "lists", "stats"],
       ["watchlist", "transfers"],
     ]);
@@ -18,7 +18,7 @@ describe("sidebarGroups", () => {
 
   it("keeps the statistics and has no group without a request server", () => {
     expect(ids(without("peticiones", "lists"))).toEqual([
-      ["library", "discover"],
+      ["home", "library", "discover"],
       ["watchlist", "stats", "transfers"],
     ]);
   });
@@ -42,14 +42,31 @@ describe("full menu", () => {
   it("keeps the phone bar and lists the kinds in «Más»", () => {
     const { bar, more } = mobileNav(all, FULL);
     expect(names(bar)).toEqual(names(mobileNav(all).bar));
-    expect(names(more)).toEqual([...all.filter(isKind), "watchlist", "lists", "stats", "uploads"]);
+    expect(names(more)).toEqual(["home", ...all.filter(isKind), "watchlist", "lists", "stats", "uploads"]);
+  });
+});
+
+describe("«Inicio» on the phone", () => {
+  it("only takes a place in the bar when it is the first page", () => {
+    expect(names(mobileNav(all).bar)).toEqual(["library", "discover", "peticiones", "downloads"]);
+    expect(names(mobileNav(without("peticiones")).bar)).toEqual(["library", "discover", "watchlist", "downloads"]);
+    expect(names(mobileNav(all).more)[0]).toBe("home");
+    const chosen = mobileNav(all, DEFAULT_MENU, true);
+    expect(names(chosen.bar)).toEqual(["home", "library", "discover", "downloads"]);
+    expect(names(chosen.more)[0]).toBe("peticiones");
+    expect(names(mobileNav(all, custom(), true).bar)).toEqual(names(chosen.bar));
+  });
+
+  it("leaves alone a bar sorted by hand", () => {
+    const menu = custom({ phoneOrder: ["all", "peticiones", "lists", "stats", "home"] });
+    expect(names(mobileNav(all, menu, true).bar)).toEqual(["library", "peticiones", "lists", "stats"]);
   });
 });
 
 describe("custom menu", () => {
   it("starts from the menu on screen", () => {
     const compact = sidebarGroups(all, custom())[0].entries;
-    expect(names(compact)).toEqual(["library", "discover", "peticiones", "lists", "stats", "watchlist", "downloads", "uploads"]);
+    expect(names(compact)).toEqual(["home", "library", "discover", "peticiones", "lists", "stats", "watchlist", "downloads", "uploads"]);
     const full = sidebarGroups(all, custom(startCustom("full", DEFAULT_MENU)))[0].entries;
     expect(full).toHaveLength(all.length);
     expect(names(mobileNav(all, custom()).bar)).toEqual(names(mobileNav(all).bar));

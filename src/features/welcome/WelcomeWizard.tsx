@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { SORT_OPTIONS } from "../../components/FilterBar";
@@ -16,13 +16,14 @@ import type { AppLanguage } from "../../utils/mediaLanguage";
 import { SORTABLE_TABS, TABS, type TabId } from "../../utils/tabs";
 import { usePrefs, writePrefs, type SortKey, type UserPrefs } from "../../utils/userPrefs";
 import { t } from "../../utils/i18n";
+import HomeEditor from "../home/HomeEditor";
 import { MENU_MODES, MenuOrder, modeHint } from "../settings/MenuEditor";
 import { AccentField, Choice, ExcludeFields, PosterFields, Switch, SyncField, TasteFields } from "../settings/PersonalFields";
-import { AppPreview, BarPreview, MenuPreview, type MenuLook } from "../settings/Previews";
+import { AppPreview, BarPreview, LibraryPreview, MenuPreview, StartPreview, type MenuLook } from "../settings/Previews";
 import { finishWelcome } from "./welcomeState";
 import "./welcome.css";
 
-type Step = "menu" | "order" | "library" | "posters" | "look" | "tastes" | "exclude";
+type Step = "menu" | "order" | "start" | "library" | "posters" | "look" | "tastes" | "exclude";
 type View = "grouped" | "files";
 type SortByTab = UserPrefs["defaultSort"];
 const VIEWS: View[] = ["grouped", "files"];
@@ -47,12 +48,14 @@ interface WelcomeWizardProps {
   previewMenu: (menu: MenuPrefs) => MenuLook;
   /** Titles of the library, for the posters. */
   samples: MediaItem[];
+  /** «Inicio» with their own titles, to look at. */
+  homePreview: ReactNode;
 }
 
 /** First time after the update, and again from Ajustes › Menú: everything
  *  that can be made yours on this device. Every choice is applied at once;
  *  «Ahora no» puts everything back. A new personal option belongs here too. */
-export default function WelcomeWizard({ language, visible, allView, onAllView, onLanguage, onDone, previewMenu, samples }: WelcomeWizardProps) {
+export default function WelcomeWizard({ language, visible, allView, onAllView, onLanguage, onDone, previewMenu, samples, homePreview }: WelcomeWizardProps) {
   const menu = useMenu();
   const prefs = usePrefs();
   const { theme, setTheme } = useTheme();
@@ -63,7 +66,7 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
   const titleId = useId();
   const panel = useRef<HTMLDivElement | null>(null);
 
-  const steps = (["menu", "order", "library", "posters", "look", "tastes", "exclude"] as const).filter(
+  const steps = (["menu", "order", "start", "library", "posters", "look", "tastes", "exclude"] as const).filter(
     (id) => (id !== "order" || menu.mode === "custom") && (id !== "tastes" || visible.includes("discover")),
   );
   const at = steps.findIndex((id) => id === step);
@@ -145,20 +148,42 @@ export default function WelcomeWizard({ language, visible, allView, onAllView, o
             </div>
           )}
           {step === "order" && <MenuOrder language={language} visible={visible} />}
-          {step === "library" && (
+          {step === "start" && (
             <div className="pf-fields">
+              <div className="welcome-modes is-two" role="group" aria-labelledby={titleId}>
+                {(["home", "all"] as const).map((id) => (
+                  <div key={id} className="welcome-mode" data-picked={prefs.defaultTab === id}>
+                    <button type="button" aria-pressed={prefs.defaultTab === id} onClick={() => writePrefs({ defaultTab: id })}>
+                      <strong>{navName(language, id)}</strong>
+                      <span>{t(language, id === "home" ? "welcome.startHome" : "welcome.startLibrary")}</span>
+                    </button>
+                    {id === "home" ? <StartPreview>{homePreview}</StartPreview> : <LibraryPreview language={language} samples={samples} />}
+                  </div>
+                ))}
+              </div>
               <label>
-                <span>{t(language, "welcome.startSection")}</span>
+                <span>{t(language, "welcome.startOther")}</span>
                 <select
                   style={formSelectStandard}
-                  value={prefs.defaultTab}
+                  value={prefs.defaultTab === "home" || prefs.defaultTab === "all" ? "" : prefs.defaultTab}
                   onChange={(e) => writePrefs({ defaultTab: e.target.value as TabId })}
                 >
-                  {TABS.filter(({ id }) => visible.includes(id) || id === prefs.defaultTab).map(({ id }) => (
+                  <option value="" disabled>{t(language, "welcome.startNone")}</option>
+                  {TABS.filter(({ id }) => id !== "home" && id !== "all" && (visible.includes(id) || id === prefs.defaultTab)).map(({ id }) => (
                     <option key={id} value={id}>{navName(language, id)}</option>
                   ))}
                 </select>
               </label>
+              {prefs.defaultTab === "home" && (
+                <details>
+                  <summary>{t(language, "welcome.homeBlocks")}</summary>
+                  <div className="welcome-home"><HomeEditor language={language} /></div>
+                </details>
+              )}
+            </div>
+          )}
+          {step === "library" && (
+            <div className="pf-fields">
               <Choice
                 label={t(language, "welcome.allView")}
                 options={VIEWS.map((id) => ({ id, label: t(language, `library.${id}`) }))}

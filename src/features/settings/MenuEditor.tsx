@@ -1,6 +1,3 @@
-import { useRef, useState } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
-import Toggle from "../../components/Toggle";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { setMenu, useMenu, type MenuMode } from "../../shell/menuPrefs";
 import { BAR_SIZE, desktopOrder, isKind, moveInOrder, phoneOrder, pickMode } from "../../shell/navGroups";
@@ -9,7 +6,9 @@ import Button from "../../components/ui/Button";
 import { openWelcome } from "../welcome/welcomeState";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { TABS, type TabId } from "../../utils/tabs";
+import { usePrefs } from "../../utils/userPrefs";
 import { t } from "../../utils/i18n";
+import OrderRow, { useMoved } from "./OrderRow";
 import "./menuEditor.css";
 
 export const MENU_MODES = [
@@ -39,11 +38,11 @@ interface MenuEditorProps extends MenuOrderProps {
 export function MenuOrder({ language, visible }: MenuOrderProps) {
   const menu = useMenu();
   const isMobile = useIsMobile();
-  const list = useRef<HTMLDivElement | null>(null);
-  const [moved, setMoved] = useState("");
+  const startsHome = usePrefs().defaultTab === "home";
+  const { list, live, announce } = useMoved(language);
 
   const name = (id: TabId) => navName(language, id);
-  const order = isMobile ? phoneOrder(visible, menu) : desktopOrder(menu);
+  const order = isMobile ? phoneOrder(visible, menu, startsHome) : desktopOrder(menu);
   const rows = order.filter((id) => visible.includes(id));
 
   const move = (id: TabId, by: 1 | -1) => {
@@ -51,9 +50,7 @@ export function MenuOrder({ language, visible }: MenuOrderProps) {
     if (next === order) return;
     setMenu(isMobile ? { phoneOrder: next } : { order: next });
     const place = next.filter((other) => rows.includes(other)).indexOf(id) + 1;
-    setMoved(t(language, "menu.moved", { name: name(id), place, total: rows.length }));
-    // Moving the row in the page can drop the focus: keep it on the arrow.
-    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-move="${id}:${by}"]`)?.focus());
+    announce(id, by, name(id), place, rows.length);
   };
 
   const row = (id: TabId, index: number) => {
@@ -69,39 +66,23 @@ export function MenuOrder({ language, visible }: MenuOrderProps) {
             ? "menu.inLibrary"
             : "menu.inMore";
     return (
-      <li key={id} className={`menu-editor-row${hidden ? " is-hidden" : ""}`}>
-        <Icon size={18} strokeWidth={2} aria-hidden="true" />
-        <span className="menu-editor-name">
-          {name(id)}
-          {note && <small>{t(language, note)}</small>}
-        </span>
-        {([-1, 1] as const).map((by) => {
-          const Arrow = by < 0 ? ChevronUp : ChevronDown;
-          return (
-            <button
-              key={by}
-              type="button"
-              className="menu-editor-move"
-              data-move={`${id}:${by}`}
-              aria-label={t(language, by < 0 ? "menu.moveUp" : "menu.moveDown", { name: name(id) })}
-              aria-disabled={by < 0 ? index === 0 : index === rows.length - 1}
-              onClick={() => move(id, by)}
-            >
-              <Arrow size={18} strokeWidth={2.2} aria-hidden="true" />
-            </button>
-          );
-        })}
-        {!isMobile && (
-          <Toggle
-            label={t(language, "menu.show", { name: name(id) })}
-            checked={!hidden}
-            disabled={id === "all"}
-            onChange={(on) =>
-              setMenu({ hidden: on ? menu.hidden.filter((other) => other !== id) : [...menu.hidden, id] })
-            }
-          />
-        )}
-      </li>
+      <OrderRow
+        key={id}
+        language={language}
+        id={id}
+        icon={Icon}
+        name={name(id)}
+        note={note && t(language, note)}
+        first={index === 0}
+        last={index === rows.length - 1}
+        onMove={(by) => move(id, by)}
+        toggle={isMobile ? undefined : {
+          label: t(language, "menu.show", { name: name(id) }),
+          on: !hidden,
+          fixed: id === "all",
+          onChange: (on) => setMenu({ hidden: on ? menu.hidden.filter((other) => other !== id) : [...menu.hidden, id] }),
+        }}
+      />
     );
   };
 
@@ -117,7 +98,7 @@ export function MenuOrder({ language, visible }: MenuOrderProps) {
       ) : (
         <ul>{rows.map(row)}</ul>
       )}
-      <span className="menu-editor-live" aria-live="polite">{moved}</span>
+      {live}
     </div>
   );
 }

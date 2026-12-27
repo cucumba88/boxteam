@@ -1,0 +1,245 @@
+/* «Inicio» */
+.home {
+  height: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 0 40px;
+}
+.home-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 0 24px;
+}
+.home-top p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+.home-editor {
+  max-width: 640px;
+  padding: 0 24px;
+}
+.home-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.home-pick select {
+  width: min(280px, 60%) !important;
+  min-height: 40px;
+}
+.home-pick small {
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.home-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin-bottom: 28px;
+  padding: 0 24px;
+}
+.home-cards > section {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+.home-cards h2 {
+  margin: 0 0 6px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 650;
+}
+.home-cards p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.home-cards button {
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.home-fact {
+  padding: 3px 0;
+  font-size: 15px !important;
+}
+.home-fact strong {
+  display: inline-block;
+  min-width: 1.4em;
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.home-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 5px 0;
+}
+.home-line > img,
+.home-line-blank {
+  flex: none;
+  width: 34px;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  background: var(--color-surface-2);
+  object-fit: cover;
+}
+.home-line > span:last-child {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+.home-line strong {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-line small {
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+.home-line .home-done {
+  color: var(--color-success);
+}
+.home-bar {
+  display: block;
+  overflow: hidden;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--color-surface-2);
+}
+.home-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-primary);
+}
+.home button:hover strong {
+  color: var(--color-primary);
+}
+.home .home-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.home-poster {
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  border-radius: var(--radius-lg);
+}
+.home-poster > small {
+  display: block;
+  margin-top: 2px;
+  padding: 0 0.1rem;
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.home-list {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  width: 280px;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  scroll-snap-align: start;
+  cursor: pointer;
+}
+.home-list-text {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px 14px;
+}
+.home-list-text strong {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.home-list-text small {
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+@media (max-width: 767px) {
+  .home {
+    padding-top: 12px;
+  }
+  .home-top,
+  .home-cards,
+  .home-editor {
+    padding-inline: 14px;
+  }
+  .home-top .ui-btn {
+    min-height: 44px;
+  }
+  .home-cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    margin-bottom: 22px;
+  }
+  .home-fact,
+  .home .home-link {
+    min-height: 44px;
+  }
+  .home-line {
+    min-height: 56px;
+  }
+  .home-pick {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .home-pick select {
+    width: 100% !important;
+    min-height: 44px;
+  }
+  .home-list {
+    width: 240px;
+  }
+  .home-editor,
+  .home-end {
+    padding-bottom: 72px;
+  }
+}

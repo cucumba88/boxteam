@@ -138,7 +138,7 @@ try {
       const labels = () => page.locator(".shell-sidebar-section .shell-sidebar-item-label").allInnerTexts();
       await page.locator(".skeleton").first().waitFor();
       const before = await labels();
-      assert.equal(before.length, 7);
+      assert.equal(before.length, 8);
       await page.waitForSelector("[data-alpha] img");
       assert.deepEqual(await labels(), before);
       await page.close();

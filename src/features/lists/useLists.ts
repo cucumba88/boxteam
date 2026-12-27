@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "../../lib/transport";
 import { announcePeticionesAccountChange } from "../peticiones/usePeticionesAccount";
 import { errorMessage } from "../peticiones/types";
-import type { ListIndex, SharedList } from "./types";
+import type { ListCard, ListIndex, SharedList } from "./types";
 
 /** Votes also come from Telegram. */
 const REFRESH_MS = 60_000;
@@ -61,6 +61,18 @@ function useFresh<T>(load: (() => Promise<T>) | null) {
 export function useListIndex(accountId: number | null) {
   const load = useCallback(() => call<ListIndex | null>("get_lists", { accountId }), [accountId]);
   return useFresh(accountId == null ? null : load);
+}
+
+/** The lists of every account; one that fails is left out. */
+export function useAllLists(accounts: number[]) {
+  const load = useCallback(async () => {
+    const answers = await Promise.allSettled(accounts.map((accountId) => call<ListIndex | null>("get_lists", { accountId })));
+    if (answers.length > 0 && answers.every((answer) => answer.status === "rejected")) throw (answers[0] as PromiseRejectedResult).reason;
+    return answers.flatMap((answer, i): { accountId: number; card: ListCard }[] =>
+      answer.status === "fulfilled" ? (answer.value?.lists ?? []).map((card) => ({ accountId: accounts[i], card })) : [],
+    );
+  }, [accounts]);
+  return useFresh(accounts.length === 0 ? null : load);
 }
 
 export function useList(accountId: number, id: number) {

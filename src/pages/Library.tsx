@@ -93,6 +93,7 @@ import {
 const Settings = lazy(() => import("./Settings"));
 const WebUsers = lazy(() => import("./WebUsers"));
 const ListsTab = lazy(() => import("../features/lists/ListsTab"));
+const HomeTab = lazy(() => import("../features/home/HomeTab"));
 const DiscoverTab = lazy(() => import("../features/discover/DiscoverTab"));
 const StatsTab = lazy(() => import("../features/stats/StatsTab"));
 import ActivityLog from "../components/ActivityLog";
@@ -134,6 +135,7 @@ import VirtualMediaGrid, {
 } from "../components/VirtualMediaGrid";
 import LibraryEmpty from "../features/library/LibraryEmpty";
 import { emptyReason } from "../features/library/emptyReason";
+import { deduplicateByTitle, getAddedTimestamp } from "../features/library/titles";
 import { SkeletonCards, SkeletonCollages, SkeletonStats } from "../components/Skeletons";
 import SkeletonGrid from "../components/SkeletonGrid";
 import AlphaJumpRail from "../components/AlphaJumpRail";
@@ -409,15 +411,6 @@ function EpisodeListView({
 }
 
 // ─── Module-level pure helpers (stable references — safe in useMemo dep arrays) ─
-function getAddedTimestamp(item: MediaItem): number {
-  const indexed = item.indexed_at ? Date.parse(item.indexed_at) : NaN;
-  if (!Number.isNaN(indexed)) {
-    // Guard against bad future timestamps in imported or external metadata.
-    return Math.min(indexed, Date.now());
-  }
-  return item.id;
-}
-
 // Shared collator: `Intl.Collator#compare` is several times faster than
 // `String#localeCompare`, which builds a collator on every call.
 const TITLE_COLLATOR = new Intl.Collator();
@@ -432,48 +425,6 @@ function findByTmdbId(
   const matches = items.filter((i) => i.tmdb_id === tmdbId);
   if (matches.length < 2 || isShowItem(matches[0])) return matches[0];
   return [...matches].sort((a, b) => compareVersions(a, b, defaultAccount))[0];
-}
-
-/**
- * One entry per title for the grouped views. Films keep their best version
- * (resolution, then HDR / Dolby Vision, source…) so the poster badge and the
- * detail page's "Actual" row show the best quality on hand, not whatever was
- * uploaded last; between equal ones, the default FTP account's. Shows keep
- * their newest episode.
- */
-function deduplicateByTitle(entries: MediaItem[], defaultAccount: number): MediaItem[] {
-  // The winner's timestamp is cached next to it so a 60-episode show parses
-  // each `indexed_at` once instead of twice per collision.
-  const seen = new Map<string, { item: MediaItem; addedAt: number }>();
-  for (const entry of entries) {
-    const key = titleGroupKey(entry);
-    const current = seen.get(key);
-    const entryAddedAt = getAddedTimestamp(entry);
-    if (!current) {
-      seen.set(key, { item: entry, addedAt: entryAddedAt });
-      continue;
-    }
-    if (!isShowItem(entry) && !isShowItem(current.item)) {
-      const byQuality = compareVersions(entry, current.item, defaultAccount);
-      if (byQuality < 0) {
-        seen.set(key, { item: entry, addedAt: entryAddedAt });
-        continue;
-      }
-      if (byQuality > 0) continue;
-    }
-    if (entryAddedAt > current.addedAt) {
-      seen.set(key, { item: entry, addedAt: entryAddedAt });
-      continue;
-    }
-    if (
-      entryAddedAt === current.addedAt &&
-      entry.tmdb_poster &&
-      !current.item.tmdb_poster
-    ) {
-      seen.set(key, { item: entry, addedAt: entryAddedAt });
-    }
-  }
-  return Array.from(seen.values(), (v) => v.item);
 }
 
 export default function Library({
@@ -1602,6 +1553,7 @@ export default function Library({
     activeTab !== "peticiones" &&
     activeTab !== "stats" &&
     activeTab !== "lists" &&
+    activeTab !== "home" &&
     activeTab !== "discover";
   const alphaIndex = useMemo(
     () => (showAlphaRail ? buildAlphaIndex(filtered, language) : null),
@@ -1706,6 +1658,7 @@ export default function Library({
   };
 
   const sectionTitle: Record<TabId, string> = {
+    home: t(language, "nav.home"),
     all: t(language, "nav.all"),
     movie: t(language, "nav.movies"),
     classic: t(language, "nav.classics"),
@@ -1878,6 +1831,7 @@ export default function Library({
       activeTab === "peticiones" ||
       activeTab === "stats" ||
       activeTab === "lists" ||
+      activeTab === "home" ||
       activeTab === "discover"
     )
       return;
@@ -1912,6 +1866,7 @@ export default function Library({
       activeTab === "peticiones" ||
       activeTab === "stats" ||
       activeTab === "lists" ||
+      activeTab === "home" ||
       activeTab === "discover" ||
       badgePayload.length === 0
     )
@@ -2092,6 +2047,11 @@ export default function Library({
     const now = readPrefs();
     if (now.defaultMovieView !== before.defaultMovieView) setMovieView(now.defaultMovieView);
     if (now.defaultTvView !== before.defaultTvView) setTvView(now.defaultTvView);
+    // They just chose where to start: there it is.
+    if (now.defaultTab !== before.defaultTab) {
+      switchTab(now.defaultTab);
+      return;
+    }
     if (!isSortableTab(activeTab)) return;
     const sort = now.defaultSort[activeTab];
     if (sort !== before.defaultSort[activeTab]) setFilters((current) => ({ ...current, sort }));
@@ -2132,8 +2092,8 @@ export default function Library({
       count: isTransferTab(entry.tabs[0]) ? view.count : undefined,
     };
   };
-  const phoneItems = (prefs: MenuPrefs) => {
-    const { bar, more } = mobileNav(visibleTabIds, prefs);
+  const phoneItems = (look: MenuPrefs) => {
+    const { bar, more } = mobileNav(visibleTabIds, look, prefs.defaultTab === "home");
     return { bar: bar.map(barItem), more: more.map(entryView) };
   };
   const { bar: barItems, more: moreItems } = phoneItems(menu);
@@ -2302,15 +2262,49 @@ export default function Library({
     </>
   );
 
-  // Built only when Descargas is open: the library can have 20 000 files.
+  // Built only when Descargas or Inicio is open: the library can have 20 000 files.
   const downloadPosters = useMemo(() => {
-    const wanted = new Set(activeTab === "downloads" ? downloads.map(fileKey) : []);
+    const wanted = new Set(activeTab === "downloads" || activeTab === "home" || welcomeOpen ? downloads.map(fileKey) : []);
     if (wanted.size === 0) return new Map<string, string | null>();
     return new Map(
       items.filter((item) => wanted.has(fileKey(item))).map((item) => [fileKey(item), getLocalizedPosterPath(item, language)]),
     );
-  }, [activeTab, downloads, items, language]);
+  }, [activeTab, welcomeOpen, downloads, items, language]);
   const downloadPoster = (item: DownloadItem) => downloadPosters.get(fileKey(item)) ?? null;
+  const homePage = (preview = false) => (
+    <Suspense fallback={null}>
+      <HomeTab
+        language={language}
+        items={shownItems}
+        loading={initialLoading}
+        defaultAccount={defaultAccount}
+        libraryKeys={discoverLibraryKeys}
+        watchlist={watchlist}
+        downloads={downloads}
+        posterOf={downloadPoster}
+        peticionesAccounts={peticiones.connected}
+        onOpenTab={switchTab}
+        onOpenItem={(item) => {
+          if (item.tmdb_id) {
+            handleOpenFromDiscover(item.tmdb_id, item.tmdb_type === "tv" ? "tv" : "movie");
+            return;
+          }
+          switchTab("all", false);
+          handleCardSelect(item);
+        }}
+        onOpenTitle={handleOpenFromDiscover}
+        onOpenRequest={(key) => {
+          switchTab("peticiones");
+          setPeticionToOpen(key);
+        }}
+        onOpenPeticionesSettings={() => {
+          setSettingsFocus("peticiones");
+          setShowSettings(true);
+        }}
+        preview={preview}
+      />
+    </Suspense>
+  );
   const viewLabel = language === "es" ? "Vista" : "View";
   const onLibraryPage = isLibraryTab(activeTab);
   // The phone has Descargas and Subidas apart, one in the bar and one in «Más».
@@ -3262,6 +3256,10 @@ export default function Library({
                   setShowSettings(true);
                 }}
               />
+            ) : activeTab === "home" ? (
+              loadError && items.length === 0 && !initialLoading
+                ? <LoadFailed language={language} detail={loadError} onRetry={reloadLibrary} />
+                : homePage()
             ) : activeTab === "discover" ? (
               <Suspense fallback={<div style={{ padding: "20px 24px" }}><SkeletonCards label={t(language, "common.loading")} columns="repeat(auto-fill, minmax(140px, 1fr))" gap={16} /></div>}>
                 <DiscoverTab
@@ -3614,6 +3612,7 @@ export default function Library({
           onDone={applyPrefs}
           previewMenu={previewMenu}
           samples={samples}
+          homePreview={homePage(true)}
         />
       )}
       {/* One question at a time: its own offer waits for the welcome. */}

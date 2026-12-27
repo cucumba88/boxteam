@@ -15,6 +15,7 @@ import {
   ListOrdered,
   ListPlus,
   MonitorPlay,
+  House,
   PanelLeft,
   Palette,
   Server,
@@ -90,6 +91,7 @@ import ApiKeysGuideLink from "../components/ApiKeysGuideLink";
 import { AccentField, ExcludeFields, PosterFields, SyncField, TasteFields } from "../features/settings/PersonalFields";
 import type { MediaItem } from "../hooks/useIndexing";
 import MenuEditor from "../features/settings/MenuEditor";
+import HomeEditor from "../features/home/HomeEditor";
 import SettingsNavMenu, {
   type SettingsIndexEntry,
 } from "../features/settings/SettingsNavMenu";
@@ -1999,6 +2001,17 @@ export default function Settings({
               defaultOpen={false}
             >
               <MenuEditor language={language} visible={visibleTabs} uploadsNote={uploadsNote} />
+            </SectionCard>
+
+            <SectionCard
+              group="general"
+              keywords="inicio pantalla portada resumen desde ayer bajando peticiones filas posters para ti ordenar personalizar home start screen summary rows customize"
+              icon={House}
+              title={t(language, "nav.home")}
+              description={t(language, "home.description")}
+              defaultOpen={false}
+            >
+              <HomeEditor language={language} />
             </SectionCard>
 
             {/* ── Preferences (default tab/sort/view) ───────────────────────── */}

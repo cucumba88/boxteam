@@ -6,6 +6,7 @@ import {
   Download,
   FileText,
   Film,
+  House,
   Inbox,
   LayoutGrid,
   List,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 
 export type TabId =
+  | "home"
   | "all"
   | "movie"
   | "classic"
@@ -49,6 +51,7 @@ export interface TabDef {
 }
 
 export const TABS: TabDef[] = [
+  { id: "home", labelKey: "nav.home", icon: House },
   { id: "all", labelKey: "nav.all", icon: LayoutGrid },
   { id: "movie", labelKey: "nav.movies", icon: Clapperboard },
   { id: "classic", labelKey: "nav.classics", icon: Film },
@@ -67,6 +70,7 @@ export const TABS: TabDef[] = [
 ];
 
 export const TAB_SLUGS: Record<TabId, string> = {
+  home: "/inicio",
   all: "/",
   movie: "/peliculas",
   classic: "/peliculas-clasicas",
