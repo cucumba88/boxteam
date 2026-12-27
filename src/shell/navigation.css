@@ -93,6 +93,20 @@
   }
 }
 
+/* Small windows: the title takes its own row so the controls fit in one. */
+@media (max-width: 1100px) {
+  .page-toolbar-row:has(h1) {
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+  .page-toolbar h1 {
+    flex-basis: 100%;
+  }
+  .page-toolbar .view-switch svg {
+    display: none;
+  }
+}
+
 /* Phone: under the header of the library */
 .mobile-library-bar {
   flex: none;
@@ -112,6 +126,56 @@
   font-size: 12.5px;
 }
 
+.mobile-library-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mobile-library-tools .view-switch {
+  margin-left: auto;
+}
+.mobile-library-tools .view-switch svg {
+  display: none;
+}
+.mobile-library-tools .view-switch button {
+  height: 32px;
+}
+.phone-sort {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.phone-sort:focus-within {
+  outline: 2px solid var(--color-primary);
+  border-radius: 6px;
+}
+.phone-sort select {
+  position: absolute;
+  inset: -3px -6px;
+  width: calc(100% + 12px);
+  opacity: 0;
+  /* 16px keeps iOS Safari from zooming on focus. */
+  font-size: 16px;
+}
+.phone-select {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-surface) 90%, transparent);
+  color: var(--color-text);
+}
+.phone-select:disabled {
+  opacity: 0.4;
+}
+
 /* Grouped / files switch */
 .view-switch {
   display: flex;
@@ -128,8 +192,8 @@
   justify-content: center;
   gap: 7px;
   flex: 1;
-  min-width: 36px;
   height: 28px;
+  padding: 0 12px;
   border: none;
   border-radius: var(--radius-full);
   background: transparent;

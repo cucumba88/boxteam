@@ -11,7 +11,7 @@ import { type Filters } from "../utils/filterUtils";
 import { formatReleaseType } from "../lib/format";
 import { selectChevron } from "../lib/formStyles";
 
-const SORT_OPTIONS = [
+export const SORT_OPTIONS = [
   { value: "release-desc", labelKey: "filter.sort.releaseDesc" },
   { value: "added-desc", labelKey: "filter.sort.addedDesc" },
   { value: "rating-desc", labelKey: "filter.sort.ratingDesc" },
@@ -27,6 +27,8 @@ const RES_LABELS: Record<string, string> = {
 };
 
 interface Props {
+  /** Goes next to the order: grouped or files. */
+  view?: React.ReactNode;
   filters: Filters;
   items: MediaItem[];
   language: AppLanguage;
@@ -49,6 +51,7 @@ export default function FilterChipRow({
   onChange,
   onOpenFilters,
   searchInputRef,
+  view,
 }: Props) {
   const localRef = useRef<HTMLInputElement | null>(null);
   const inputRef = searchInputRef ?? localRef;
@@ -244,6 +247,8 @@ export default function FilterChipRow({
           </option>
         ))}
       </select>
+
+      {view}
 
       {/* Active filter chips */}
       {activeChips.map((chip) => (

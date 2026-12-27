@@ -32,6 +32,7 @@ import AppSidebar, {
 } from "../shell/AppSidebar";
 import MobileHeader from "../shell/MobileHeader";
 import { MobileTabBar, MoreSheet } from "../shell/MobileNav";
+import PhoneSort from "../shell/PhoneSort";
 import SectionTabs from "../shell/SectionTabs";
 import ViewSwitch, { type ViewMode } from "../shell/ViewSwitch";
 import { isLibraryTab, isTransferTab, mobileNav, sidebarGroups, type NavEntry } from "../shell/navGroups";
@@ -2906,20 +2907,7 @@ export default function Library({
                 gap: 12,
               }}
             >
-              {viewModes && <ViewSwitch label={viewLabel} modes={viewModes} labeled />}
               <div style={{ display: "flex", gap: 8 }}>
-                <Button
-                  block
-                  icon={CheckSquare}
-                  disabled={filtered.length === 0}
-                  title={t(language, "library.selectMultiple")}
-                  onClick={() => {
-                    setFilterDrawerOpen(false);
-                    setSelecting(true);
-                  }}
-                >
-                  {t(language, "library.select")}
-                </Button>
                 <Button
                   block
                   icon={RefreshCw}
@@ -3078,6 +3066,7 @@ export default function Library({
                     onChange={setFilters}
                     onOpenFilters={() => setFilterSheetOpen(true)}
                     searchInputRef={searchInputRef}
+                    view={viewModes && <ViewSwitch label={viewLabel} modes={viewModes} />}
                   />
                 </div>
               )}
@@ -3088,7 +3077,6 @@ export default function Library({
                 <div style={{ flex: 1, minWidth: 0 }}>{pageTabs}</div>
                 {onLibraryPage && (
                   <div className="page-toolbar-actions">
-                    {viewModes && <ViewSwitch label={viewLabel} modes={viewModes} />}
                     {sectionActions}
                   </div>
                 )}
@@ -3101,6 +3089,21 @@ export default function Library({
           <div className="mobile-library-bar">
             {pageTabs}
             {accounts.length > 1 && accountFilterRow}
+            {!selecting && (
+              <div className="mobile-library-tools">
+                <PhoneSort language={language} value={filters.sort} onChange={(sort) => setFilters({ ...filters, sort })} />
+                {viewModes && <ViewSwitch label={viewLabel} modes={viewModes} />}
+                <button
+                  type="button"
+                  className="phone-select"
+                  disabled={filtered.length === 0}
+                  aria-label={t(language, "library.selectMultiple")}
+                  onClick={() => setSelecting(true)}
+                >
+                  <CheckSquare size={16} strokeWidth={2.1} aria-hidden="true" />
+                </button>
+              </div>
+            )}
             {pageCount !== null && <span className="mobile-library-count">{pageCount}</span>}
           </div>
         )}

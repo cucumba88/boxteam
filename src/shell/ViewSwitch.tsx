@@ -8,14 +8,14 @@ export interface ViewMode {
   select: () => void;
 }
 
-/** Grouped / files (or series / episodes); icons only unless `labeled`. */
-export default function ViewSwitch({ label, modes, labeled = false }: { label: string; modes: ViewMode[]; labeled?: boolean }) {
+/** Grouped / files (or series / episodes); with its name, or people take it for lost. */
+export default function ViewSwitch({ label, modes }: { label: string; modes: ViewMode[] }) {
   return (
     <div className="view-switch" role="group" aria-label={label}>
       {modes.map((mode) => (
-        <button key={mode.id} type="button" aria-pressed={mode.active} aria-label={mode.label} title={mode.label} onClick={mode.select}>
+        <button key={mode.id} type="button" aria-pressed={mode.active} onClick={mode.select}>
           <mode.icon size={15} strokeWidth={2.2} aria-hidden="true" />
-          {labeled && mode.label}
+          {mode.label}
         </button>
       ))}
     </div>

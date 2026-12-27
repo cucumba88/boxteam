@@ -313,9 +313,11 @@ function MediaCard({
               left: selectionMode ? "calc(0.4rem + 36px)" : "0.4rem",
               zIndex: 4,
               display: "flex",
-              alignItems: "center",
+              // On small posters both don't fit side by side.
+              flexDirection: compact ? "column" : "row",
+              alignItems: compact ? "flex-start" : "center",
               gap: 4,
-              maxWidth: selectionMode
+              maxWidth: compact ? undefined : selectionMode
                 ? "calc(100% - 3.4rem - 36px)"
                 : "calc(100% - 3.4rem)",
             }}

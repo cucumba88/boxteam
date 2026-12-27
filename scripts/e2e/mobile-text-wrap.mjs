@@ -320,8 +320,7 @@ try {
   });
   await step("library-list", async () => {
     await go("/series");
-    await page.getByRole("button", { name: "Filtros" }).first().click();
-    await page.locator('button[aria-pressed="false"][title="Episodios"]').first().click();
+    await page.locator('.view-switch button[aria-pressed="false"]').first().click();
   });
   await step("account", async () => {
     await go("/");

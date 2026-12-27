@@ -130,6 +130,14 @@ async function desktop() {
     assert.ok(extra <= 0, `${extra}px don't fit`);
     await shot("library");
   });
+  await check("desktop: grouped or files, with their names", async () => {
+    for (const name of ["Archivos", "Agrupadas"]) {
+      const button = page.getByRole("button", { name, exact: true });
+      await button.click();
+      assert.equal(await button.getAttribute("aria-pressed"), "true");
+      assert.equal((await button.innerText()).trim(), name);
+    }
+  });
   await check("desktop: the kinds are tabs and the library stays lit", async () => {
     assert.deepEqual((await texts(page.locator(".section-tab"))).map((s) => s.replace(/ ?\d+$/, "")), ["Todo", "Películas", "Películas clásicas", "Series", "Series clásicas", "Documentales"]);
     await tab("Series").click();
@@ -185,8 +193,21 @@ async function phone() {
     const boxes = await page.locator("[data-alpha]").evaluateAll((els) => els.slice(0, 4).map((e) => e.getBoundingClientRect().toJSON()));
     assert.equal(boxes[0].top, boxes[2].top);
     assert.ok(boxes[3].top > boxes[0].top);
-    assert.ok(boxes[0].top < 125, `first poster at ${boxes[0].top}`);
+    assert.ok(boxes[0].top < 160, `first poster at ${boxes[0].top}`);
     await shot("library");
+  });
+  await check("phone: order and grouping in sight, with their names", async () => {
+    const files = page.getByRole("button", { name: "Archivos", exact: true });
+    const all = async () => Number((await page.locator(".section-tab").first().innerText()).match(/\d+/)[0]);
+    const grouped = await all();
+    await files.click();
+    assert.equal(await files.getAttribute("aria-pressed"), "true");
+    assert.ok((await all()) > grouped, "files show every version");
+    await page.getByRole("button", { name: "Agrupadas", exact: true }).click();
+    assert.equal(await all(), grouped);
+    await page.getByRole("combobox", { name: "Orden" }).selectOption("title-asc");
+    await page.locator(".phone-sort", { hasText: "Título" }).waitFor();
+    await page.getByRole("combobox", { name: "Orden" }).selectOption("added-desc");
   });
   await check("phone: search in the header", async () => {
     await page.locator(".mobile-header button").first().click();
