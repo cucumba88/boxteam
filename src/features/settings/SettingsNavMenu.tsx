@@ -204,6 +204,7 @@ export default function SettingsNavMenu({
       >
         {search}
         <nav
+          className="settings-groups"
           aria-label={t(language, "settingsNav.menuLabel")}
           style={{
             display: "flex",

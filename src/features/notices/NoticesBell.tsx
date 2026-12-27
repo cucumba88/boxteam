@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BarChart3, Bell, CheckCheck, CircleAlert, Download, Inbox, Send, Settings as SettingsIcon, Tv, type LucideIcon } from "lucide-react";
@@ -53,6 +54,7 @@ function Thumb({ notice }: { notice: Notice }) {
 export default function NoticesBell({ language, notices: list, onOpen, onOpenSettings, onLinkTelegram }: NoticesBellProps) {
   const es = language === "es";
   const [open, setOpen] = useState(false);
+  useBackClose(() => setOpen(false), open);
   const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);

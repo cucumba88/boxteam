@@ -201,6 +201,8 @@ try {
     await page.keyboard.press("Shift+Tab");
     assert.match(await page.evaluate(() => document.activeElement?.textContent), /Abrir en YouTube/);
     await page.keyboard.press("Escape");
+    // Its history entry goes away a moment later.
+    await page.waitForFunction(() => !history.state?.overlay);
   });
 
   await check("only in English: it says so", async () => {

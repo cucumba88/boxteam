@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import AccountFilter from "../accounts/AccountFilter";
 import AccountTag from "../accounts/AccountTag";
 import { useWritableAccounts } from "../accounts/accountsStore";
@@ -76,6 +77,7 @@ export default function UploadPrepareModal({
   onClose,
   onQueued,
 }: UploadPrepareModalProps) {
+  useBackClose(onClose);
   // Where the files go. Chosen before the analysis, which suggests folders
   // of that account; "Atrás" lets you change it.
   const accounts = useWritableAccounts();

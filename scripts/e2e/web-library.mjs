@@ -10,7 +10,7 @@
 // local install. Runs every check and exits non-zero if any failed.
 //
 // Checks, on a film's detail page:
-//   1. With no quality profile, "Agregar a seguimiento" opens the add modal
+//   1. With no quality profile, "Añadir a seguimiento" opens the add modal
 //      on its "Nuevo perfil" step for that title; creating the profile adds it.
 //   2. Pressing "En seguimiento" again removes the title and leaves the page
 //      (and the sidebar) where they were.

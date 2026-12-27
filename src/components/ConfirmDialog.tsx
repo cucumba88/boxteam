@@ -1,3 +1,4 @@
+import { useBackClose } from "../lib/backClose";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import AppIcon from "./AppIcon";
@@ -52,6 +53,7 @@ export default function ConfirmDialog({
   onCancel,
   tone = "danger",
 }: ConfirmDialogProps) {
+  useBackClose(() => !busy && onCancel(), open);
   const accent = tone === "danger" ? "var(--color-danger)" : "var(--color-primary)";
   const titleId = useId();
   const descId = useId();

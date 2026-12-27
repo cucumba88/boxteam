@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useState } from "react";
 import { List as ListIcon, Plus, Settings as SettingsIcon } from "lucide-react";
@@ -65,6 +66,12 @@ export default function ListsTab({
     setOpenState(next);
   };
 
+  const leaveList = () => {
+    setOpen(null);
+    void refresh();
+  };
+  useBackClose(leaveList, open !== null && open.accountId === account);
+
   useEffect(() => {
     let alive = true;
     call<Downloaded[]>("get_download_stats")
@@ -120,10 +127,7 @@ export default function ListsTab({
           library={libraryKeys}
           downloaded={downloaded}
           requests={peticiones.requests}
-          onBack={() => {
-            setOpen(null);
-            void refresh();
-          }}
+          onBack={leaveList}
           onOpenTitle={onOpenTitle}
           onAsk={setAsking}
         />

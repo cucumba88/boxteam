@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { Folders, FolderSearch, Inbox, Save, Server, ShieldCheck, Upload } from "lucide-react";
@@ -120,6 +121,7 @@ export default function AccountEditor({
   onSave: (account: FtpAccount) => Promise<void>;
   onClose: () => void;
 }) {
+  useBackClose(() => !busy && onClose());
   const [form, setForm] = useState(account);
   const [dirs, setDirs] = useState<string[] | null>(null);
   const [busy, setBusy] = useState<"dirs" | "save" | null>(null);

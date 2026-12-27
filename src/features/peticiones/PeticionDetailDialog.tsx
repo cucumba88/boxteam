@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, Clapperboard, RotateCcw, StickyNote, ThumbsUp, Tv2, Upload, X } from "lucide-react";
@@ -40,6 +41,7 @@ export default function PeticionDetailDialog({
   onSaveNote,
   onClose,
 }: PeticionDetailDialogProps) {
+  useBackClose(onClose);
   const es = language === "es";
   const isMobile = useIsMobile();
   const [editing, setEditing] = useState<"note" | "reject" | null>(null);

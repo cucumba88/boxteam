@@ -1,3 +1,4 @@
+import { useBackClose } from "../lib/backClose";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, CornerDownLeft, Search, type LucideIcon } from "lucide-react";
@@ -45,6 +46,7 @@ export default function CommandPalette({
   emptyMessage = "No matches",
   labels = DEFAULT_LABELS,
 }: Props) {
+  useBackClose(onClose, open);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);

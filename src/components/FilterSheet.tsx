@@ -1,3 +1,4 @@
+import { useBackClose } from "../lib/backClose";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -28,6 +29,7 @@ export default function FilterSheet({
   language,
   onChange,
 }: Props) {
+  useBackClose(onClose, open);
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {

@@ -163,6 +163,8 @@ try {
     await page.locator(".notices-telegram").click();
     await page.getByRole("dialog", { name: "Conecta tu Telegram" }).waitFor();
     await page.keyboard.press("Escape");
+    // Its history entry goes away a moment later.
+    await page.waitForFunction(() => !history.state?.overlay);
   });
   await check("with unread notices the bell shows their count", async () => {
     unread = 3;

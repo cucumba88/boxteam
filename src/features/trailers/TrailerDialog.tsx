@@ -1,3 +1,4 @@
+import { useBackClose } from "../../lib/backClose";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, Info, X } from "lucide-react";
@@ -21,6 +22,7 @@ interface TrailerDialogProps {
 /** Plays a trailer over the current page. Bottom sheet on mobile. Nothing is
  *  ever drawn over the video: YouTube's terms forbid it. */
 export default function TrailerDialog({ trailer, title, language, onClose }: TrailerDialogProps) {
+  useBackClose(onClose);
   const isMobile = useIsMobile();
   const closeRef = useRef<HTMLButtonElement>(null);
   const lastRef = useRef<HTMLButtonElement>(null);

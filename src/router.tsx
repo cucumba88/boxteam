@@ -1,3 +1,4 @@
+import { pushPath } from "./lib/backClose";
 import Button from "./components/ui/Button";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -210,7 +211,7 @@ function WebRouter() {
   };
 
   const openUsers = () => {
-    if (window.location.pathname !== "/usuarios") window.history.pushState({}, "", "/usuarios");
+    if (window.location.pathname !== "/usuarios") pushPath("/usuarios");
     setPage("users");
     setMenuOpen(false);
   };
@@ -237,7 +238,7 @@ function WebRouter() {
   // visible around it). `showUsers` swaps the content area only.
   const closeUsers = () => {
     // "Volver" button — user explicitly wants to go back to library root.
-    window.history.pushState({}, "", "/");
+    pushPath("/");
     setPage("library");
   };
 
