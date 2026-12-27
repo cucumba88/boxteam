@@ -1141,15 +1141,14 @@ pub async fn has_config_handler(State(state): State<AppState>) -> Json<Value> {
 /// password redacted (GET /settings returns it that way) — it is swapped back
 /// ONLY for the stored host/port/user. Otherwise a client could point the
 /// probe at its own server and receive the real FTP password in PASS.
-fn ftp_probe_endpoint(state: &AppState, body: TestFtpRequest) -> ApiResult<crate::ftp::FtpEndpoint> {
+/// `editing` (admin-only callers) also allows another port of that account's
+/// host, so changing just the port doesn't ask for the password again.
+fn ftp_probe_endpoint(state: &AppState, body: TestFtpRequest, editing: Option<i64>) -> ApiResult<crate::ftp::FtpEndpoint> {
     let pass = if body.pass == redact::REDACTED {
         // The stored password only ever goes to the server it belongs to.
-        let stored = state.db.ftp_accounts().unwrap_or_default().into_iter()
-            .find(|a| a.same_endpoint(&body.host, body.port, &body.user));
-        match stored {
-            Some(a) => a.pass,
-            None => return Err(ApiError::from("Vuelve a escribir la contraseña FTP para probar un servidor distinto".to_string())),
-        }
+        let accounts = state.db.ftp_accounts().unwrap_or_default();
+        crate::accounts::stored_password(&accounts, editing, &body.host, body.port, &body.user)
+            .ok_or_else(|| ApiError::from("Vuelve a escribir la contraseña FTP para probar otro servidor o usuario".to_string()))?
     } else {
         body.pass
     };
@@ -1168,7 +1167,7 @@ pub async fn test_ftp_handler(
     State(state): State<AppState>,
     Json(body): Json<TestFtpRequest>,
 ) -> ApiResult<Json<Value>> {
-    let ep = ftp_probe_endpoint(&state, body)?;
+    let ep = ftp_probe_endpoint(&state, body, None)?;
     crate::ftp::test_connection(&ep).await.map_err(ApiError::from)?;
     Ok(Json(serde_json::json!({"ok": true})))
 }
@@ -1180,7 +1179,7 @@ pub async fn ftp_root_dirs_handler(
     State(state): State<AppState>,
     Json(body): Json<crate::web::dto::FtpRootDirsRequest>,
 ) -> ApiResult<Json<Vec<String>>> {
-    let ep = ftp_probe_endpoint(&state, body.ftp)?;
+    let ep = ftp_probe_endpoint(&state, body.ftp, body.account_id)?;
     let entries = crate::ftp::list_raw(&ep, &body.root).await.map_err(ApiError::from)?;
     Ok(Json(crate::commands::parse_dir_names(entries)))
 }
@@ -1323,8 +1322,8 @@ pub async fn save_ftp_account_handler(
     let stored = state.db.ftp_accounts().map_err(ApiError::from)?
         .into_iter().find(|a| a.id == account.id);
     account.host = account.host.trim().to_string();
-    let same = stored.as_ref()
-        .is_some_and(|a| a.same_endpoint(&account.host, account.port, &account.user));
+    // A new port keeps the stored password; another host or user asks for it.
+    let same = stored.as_ref().is_some_and(|a| a.same_login(&account.host, &account.user));
     if stored.is_none() && account.pass == redact::REDACTED {
         return Err(ApiError::bad_request("Escribe la contraseña de la cuenta."));
     }

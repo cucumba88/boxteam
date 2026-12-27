@@ -267,6 +267,9 @@ pub struct FtpRootDirsRequest {
     pub ftp: TestFtpRequest,
     #[serde(default)]
     pub root: String,
+    /// Account being edited: its stored password also works on a new port.
+    #[serde(default)]
+    pub account_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]

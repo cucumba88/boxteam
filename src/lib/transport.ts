@@ -74,6 +74,7 @@ export const WEB_ROUTES: Record<
       tls: a.tls,
       tls_accept_invalid_certs: a.tlsAcceptInvalidCerts,
       root: a.root,
+      account_id: a.accountId ?? null,
     },
   ],
   refresh_all_ratings: ["POST", "/ratings/refresh"],
