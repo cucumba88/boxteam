@@ -7,7 +7,8 @@ import StatusBadge from "../../components/ui/StatusBadge";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import TrailerButton from "../trailers/TrailerButton";
-import { errorMessage } from "../peticiones/types";
+import { errorMessage, GUEST_WAITS, isGuest } from "../peticiones/types";
+import { usePeticionesLinks } from "../peticiones/usePeticionesAccount";
 import { shortDate, yearOf } from "./discoverState";
 import { TMDB_BACKDROP, TMDB_POSTER, type DiscoverItem, type DiscoverStatus } from "./types";
 
@@ -42,6 +43,7 @@ export default function DiscoverDetailSheet({
   useBackClose(onClose);
   const isMobile = useIsMobile();
   const [busy, setBusy] = useState(false);
+  const guest = isGuest(usePeticionesLinks().links);
   const [error, setError] = useState("");
   const [confirmUnfollow, setConfirmUnfollow] = useState(false);
 
@@ -295,13 +297,17 @@ export default function DiscoverDetailSheet({
               }}
             >
               <span style={{ flex: 1, minWidth: 200 }}>
-                {es
-                  ? "No está en el FTP. Conecta tu Telegram en Ajustes para pedirla."
-                  : "It isn't on the FTP. Connect your Telegram in Settings to ask for it."}
+                {guest
+                  ? `${es ? "No está en el FTP." : "It isn't on the FTP."} ${es ? GUEST_WAITS.es : GUEST_WAITS.en}`
+                  : es
+                    ? "No está en el FTP. Conecta tu Telegram en Ajustes para pedirla."
+                    : "It isn't on the FTP. Connect your Telegram in Settings to ask for it."}
               </span>
-              <Button size="sm" variant="ghost" icon={Settings2} onClick={onOpenPeticionesSettings}>
-                {es ? "Ir a Ajustes" : "Open Settings"}
-              </Button>
+              {!guest && (
+                <Button size="sm" variant="ghost" icon={Settings2} onClick={onOpenPeticionesSettings}>
+                  {es ? "Ir a Ajustes" : "Open Settings"}
+                </Button>
+              )}
             </div>
           )}
 

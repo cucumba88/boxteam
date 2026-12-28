@@ -39,7 +39,10 @@ import PeticionVoteDialog from "./PeticionVoteDialog";
 import { rememberQuality } from "./WishFields";
 import {
   filterRequests,
+  GUEST_WAITS,
+  isGuest,
   isStaffRole,
+  linksToOffer,
   requestKey,
   type AskResult,
   type Peticion,
@@ -83,7 +86,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   const isMobile = useIsMobile();
   const { links, connected, loading: linksLoading, failed: linksFailed, refresh: refreshLinks } = usePeticionesLinks();
   /** Where to offer signing in while there is no account yet. */
-  const offer = connected.length === 0 ? links[0]?.account_id ?? null : null;
+  const offer = connected.length === 0 ? linksToOffer(links)[0] ?? null : null;
   const telegram = useTelegramLogin(offer);
   const approves = useIsHouseholdAdmin();
   const ftpAccounts = useFtpAccounts();
@@ -170,6 +173,13 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
 
   if (connected.length === 0) {
     const noServer = links.length === 0;
+    if (isGuest(links)) {
+      return (
+        <div style={{ height: "100%", overflowY: "auto" }}>
+          <TransferEmpty icon={Inbox} title={es ? "Aún no puedes pedir" : "You can't ask yet"} body={es ? GUEST_WAITS.es : GUEST_WAITS.en} />
+        </div>
+      );
+    }
     return (
       <div style={{ height: "100%", overflowY: "auto" }}>
         {approves && !noServer && (

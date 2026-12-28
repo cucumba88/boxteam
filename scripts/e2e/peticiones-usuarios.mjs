@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Asking without a Telegram of one's own, in web mode against a mocked API
-// (same harness as peticiones.mjs): an admin gives the permission in
-// Usuarios, the user asks in the admin's name, and the admin says yes or no
-// on top of Peticiones.
+// (same harness as peticiones.mjs): a user asks in the admin's name unless
+// the admin picks «Con su propio Telegram» in Usuarios, and the admin says
+// yes or no on top of Peticiones.
 //
 // Usage:
 //   npm run build
@@ -66,8 +66,10 @@ const URL_ = "https://peticiones.example.invalid";
 const ADMIN = { id: 1, email: "pablo@example.invalid", role: "admin", is_active: true };
 const MARTA = { id: 2, email: "marta@example.invalid", role: "user", is_active: true };
 let me = ADMIN;
-/** null = without permission. */
-let permission = null;
+/** How marta asks: what she gets without anyone choosing it. */
+let permission = "approval";
+/** Whether the admin has an account to lend. */
+let lent = true;
 const puts = [];
 const answers = [];
 const req = (id, title, year, status, by, votes, voted, extra = {}) => ({
@@ -94,8 +96,9 @@ const listOf = () => {
 const linkOf = () => {
   const base = { account_id: 1, server_url: URL_ };
   if (me === ADMIN) return { ...base, connected: true, username: "pablo", role: "owner" };
-  if (!permission) return { ...base, connected: false, username: null, role: null };
-  return { ...base, connected: true, username: null, role: "user", through: { username: "pablo", approval: permission === "approval" } };
+  if (permission === "off") return { ...base, connected: false, username: null, role: null };
+  if (!lent) return { ...base, connected: false, username: null, role: null, guest: true };
+  return { ...base, guest: true, connected: true, username: null, role: "user", through: { username: "pablo", approval: permission === "approval" } };
 };
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
@@ -140,12 +143,15 @@ await page.route(/\/api\//, (route) => {
   if (path === "/api/peticiones/accounts") return json([linkOf()]);
   if (path === "/api/peticiones/account") return json(linkOf());
   if (path === "/api/peticiones/permissions") {
-    return json(permission ? [{ user_id: 2, approval: permission === "approval", granted_by: ADMIN.email, connected: true }] : []);
+    return json([
+      { user_id: 1, mode: "off", granted_by: "", connected: false },
+      { user_id: 2, mode: permission, granted_by: permission === "off" ? "" : ADMIN.email, connected: permission !== "off" },
+    ]);
   }
   if (path === "/api/users/2/peticiones") {
     const { mode } = r.postDataJSON();
     puts.push(mode);
-    permission = mode === "off" ? null : mode;
+    permission = mode;
     return none();
   }
   if (path === "/api/peticiones/waiting") {
@@ -219,40 +225,74 @@ const ask = async (query, title, note) => {
 };
 
 try {
-  await check("without permission a user is still sent to Telegram", async () => {
-    await page.addInitScript(() => localStorage.setItem("boxteam.cuenta.telegramLater", "1"));
-    await as(MARTA, "/peticiones");
-    await page.getByRole("button", { name: "Conectar Telegram" }).first().waitFor({ timeout: 30_000 });
-    await shot("0-antes");
-  });
-
-  await check("the admin gives the permission in Usuarios", async () => {
+  const noTelegram = async () => assert.equal(await page.getByText(/Telegram/).count(), 0);
+  const setMode = async (mode, was) => {
     await as(ADMIN, "/usuarios");
     await page.getByText(MARTA.email).first().waitFor();
     await page.getByRole("button", { name: "Editar" }).nth(1).click();
     const field = page.getByLabel("Peticiones", { exact: true });
-    assert.equal(await field.inputValue(), "off");
-    await field.selectOption("approval");
-    await page.getByText("Cada petición te llega a Peticiones", { exact: false }).waitFor();
-    await shot("1-permiso");
+    assert.equal(await field.inputValue(), was);
+    await field.selectOption(mode);
+  };
+  const save = async () => {
     await page.getByRole("button", { name: "Guardar" }).click();
+    await page.getByRole("button", { name: "Guardar" }).waitFor({ state: "detached" });
+  };
+
+  await check("without an admin's account a user is told so, and Telegram is nowhere", async () => {
+    lent = false;
+    await as(MARTA, "/peticiones");
+    await page.getByText("Aún no puedes pedir").waitFor({ timeout: 30_000 });
+    await page.waitForTimeout(500);
+    await noTelegram();
+    assert.equal(await page.getByText("Ya tengo usuario y contraseña").count(), 0);
+    await shot("0-sin-cuenta");
+    await as(MARTA, "/estadisticas");
+    await page.getByText("Mías").first().waitFor();
+    assert.equal(await page.getByText("Grupo", { exact: true }).count(), 0);
+    await noTelegram();
+    lent = true;
+  });
+
+  await check("a new user starts in the admin's name, and an admin with their own", async () => {
+    await as(ADMIN, "/usuarios");
     await page.getByText("Pide con aprobación").waitFor();
-    assert.deepEqual(puts, ["approval"]);
+    await page.getByRole("button", { name: /Crear usuario/ }).first().click();
+    const field = page.getByLabel("Peticiones", { exact: true });
+    assert.equal(await field.inputValue(), "approval");
+    await shot("1-crear");
+    await page.locator("select").first().selectOption("admin");
+    assert.equal(await field.inputValue(), "off");
+  });
+
+  await check("only «Con su propio Telegram» sends a user to Telegram", async () => {
+    await page.addInitScript(() => localStorage.setItem("boxteam.cuenta.telegramLater", "1"));
+    await setMode("off", "approval");
+    await page.getByText("Para pedir tiene que conectar su Telegram.").waitFor();
+    await save();
+    assert.equal(await page.getByText("Pide con aprobación").count(), 0);
+    await as(MARTA, "/peticiones");
+    await page.getByRole("button", { name: "Conectar Telegram" }).first().waitFor();
+    await setMode("approval", "off");
+    await save();
+    await page.getByText("Pide con aprobación").waitFor();
+    assert.deepEqual(puts, ["off", "approval"]);
     await shot("2-usuarios");
   });
 
   await check("the user asks without Telegram and sees it waits", async () => {
     await as(MARTA, "/peticiones");
     await page.getByText("Dune: Parte dos").first().waitFor();
-    assert.equal(await page.getByText("Conectar Telegram").count(), 0);
-    assert.equal(await page.getByText("Conecta tu Telegram", { exact: false }).count(), 0);
+    await page.waitForTimeout(500);
+    await noTelegram();
+    await shot("3-peticiones");
     await ask("del reves", "Del revés 2", "Para el sábado");
     await dialog.getByText("Se pide en nombre de pablo, cuando un administrador la apruebe.").waitFor();
-    await shot("3-pedir");
+    await shot("4-pedir");
     await dialog.getByRole("button", { name: "Pedir", exact: true }).click();
     await page.getByText("Enviada para que la aprueben").first().waitFor();
     await card("Del revés 2").getByText("Por aprobar").waitFor();
-    await shot("4-por-aprobar-usuario");
+    await shot("5-por-aprobar-usuario");
     await card("Del revés 2").getByRole("button", { name: /Ver la petición/ }).click();
     await dialog.getByText("Falta que un administrador la apruebe", { exact: false }).waitFor();
     await dialog.getByRole("button", { name: "Cerrar" }).click();
@@ -268,20 +308,20 @@ try {
     const tray = page.getByRole("region", { name: "Peticiones por aprobar" });
     await tray.getByText("Por aprobar (2)").waitFor();
     await tray.getByText("Para el sábado").waitFor();
-    await shot("5-bandeja");
+    await shot("6-bandeja");
     await tray.locator("li", { hasText: "Del revés 2" }).getByRole("button", { name: "Aprobar" }).click();
     await page.getByText("Aprobada y enviada").first().waitFor();
     await card("Del revés 2").waitFor();
     await tray.locator("li", { hasText: "Wicked" }).getByRole("button", { name: "Rechazar" }).click();
     await tray.getByLabel("Motivo del rechazo").fill("Ya la tenemos en el otro disco");
-    await shot("6-rechazar");
+    await shot("7-rechazar");
     await tray.getByRole("button", { name: "Rechazar" }).click();
     await tray.waitFor({ state: "detached" });
     assert.deepEqual(answers, [{ approve: true, reason: null }, { approve: false, reason: "Ya la tenemos en el otro disco" }]);
     await card("Del revés 2").getByRole("button", { name: /Ver la petición/ }).click();
     await dialog.getByText("En tu nombre, para").waitFor();
     await dialog.getByText("marta", { exact: true }).waitFor();
-    await shot("7-detalle-admin");
+    await shot("8-detalle-admin");
   });
 
   await check("the bell says who asks", async () => {
@@ -289,7 +329,7 @@ try {
     await page.getByText("Dune: Parte dos").first().waitFor();
     await page.getByRole("button", { name: /Avisos/ }).first().click();
     await page.getByText("marta quiere pedir un título").first().waitFor();
-    await shot("8-campana");
+    await shot("9-campana");
     await page.keyboard.press("Escape");
     // Closing goes back in the history: let it finish before navigating.
     await page.waitForTimeout(400);
@@ -307,7 +347,7 @@ try {
     await card("Wicked").getByRole("button", { name: /Ver la petición/ }).click();
     await dialog.getByText("Ya la tenemos en el otro disco").waitFor();
     await dialog.getByRole("button", { name: "Cerrar" }).click();
-    await shot("9-respuestas");
+    await shot("9b-respuestas");
   });
 } catch (e) {
   failed = true;

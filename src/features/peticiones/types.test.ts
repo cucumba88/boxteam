@@ -6,6 +6,7 @@ import {
   isOpen,
   isStaffRole,
   isVoteFixed,
+  isGuest,
   linksToOffer,
   mergeRequests,
   ownLinks,
@@ -147,6 +148,14 @@ describe("asking through an admin's account", () => {
     expect(connectedLinks(links).map((l) => l.account_id)).toEqual([1, 2]);
     expect(ownLinks(links).map((l) => l.account_id)).toEqual([2]);
     expect(linksToOffer(links)).toEqual([]);
+  });
+
+  it("never offers a guest to sign in, not even when nobody lends an account", () => {
+    const links = [link(1, { connected: false, guest: true })];
+    expect(linksToOffer(links)).toEqual([]);
+    expect(isGuest(links)).toBe(true);
+    expect(isGuest([...links, link(2)])).toBe(false);
+    expect(isGuest([])).toBe(false);
   });
 
   it("fixes the vote only once an admin has said yes", () => {

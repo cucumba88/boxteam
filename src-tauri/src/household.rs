@@ -1,8 +1,8 @@
 //! Asking for titles through an admin's request-server account.
 //!
-//! Someone with a user on this install but no Telegram of their own can still
-//! ask, when an admin lets them: what they ask goes out in that admin's name,
-//! at once or after a yes. The request server knows nothing about it; who
+//! Whoever an admin gives a user to asks without a Telegram of their own: it
+//! goes out in an admin's name, after a yes unless the admin says otherwise.
+//! With their own Telegram only when the admin picks that for them. The request server knows nothing about it; who
 //! asked for what is kept here.
 //!
 //! Only looking, asking and withdrawing go through the admin's account.
@@ -22,7 +22,9 @@ use crate::peticiones::{self, AskResult, PetError, Peticion, Who};
 pub const TABLES_SQL: &str = "
     CREATE TABLE IF NOT EXISTS peticion_permissions (
         user_id    INTEGER PRIMARY KEY,
-        -- The admin in whose name they ask.
+        -- The admin in whose name they ask; 0 = with their own Telegram.
+        -- Without a row: an admin asks with their own, anyone else in the
+        -- name of the first admin with an account, after a yes.
         granted_by INTEGER NOT NULL,
         approval   INTEGER NOT NULL
     );
@@ -51,6 +53,10 @@ pub const TABLES_SQL: &str = "
     );
     CREATE UNIQUE INDEX IF NOT EXISTS household_asks_title
         ON household_asks (user_id, server_url, media_type, tmdb_id, COALESCE(season, -1));
+    -- Whoever already has an account of their own keeps asking with it, also
+    -- after that session ends.
+    INSERT OR IGNORE INTO peticion_permissions (user_id, granted_by, approval)
+        SELECT DISTINCT a.user_id, 0, 1 FROM peticiones_accounts a JOIN web_users u ON u.id = a.user_id;
     -- The app closed halfway: asking twice does no harm.
     UPDATE household_asks SET state = 'waiting' WHERE state = 'sending';";
 
@@ -69,13 +75,13 @@ pub struct Sponsor {
     pub approval: bool,
 }
 
-/// What an admin sees next to each user.
+/// How a user asks, as admins see it.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Permission {
     pub user_id: i64,
-    /// Each ask waits for a yes.
-    pub approval: bool,
-    /// The admin in whose name they ask.
+    /// "off" (with their own Telegram), "approval" or "direct".
+    pub mode: &'static str,
+    /// The admin in whose name they ask; "" when there is none.
     pub granted_by: String,
     /// False when that admin has no account connected: nothing can be asked.
     pub connected: bool,
@@ -181,47 +187,95 @@ fn changed() {
 
 // ── Permissions ──────────────────────────────────────────────────────────────
 
-/// The admin's account `who` may ask with, or none. Checked on every call, so
-/// taking the permission away (or the admin's role) works at once.
-pub fn sponsor(db: &Db, who: Who, url: &str) -> Result<Option<Sponsor>, String> {
-    let granted: Option<(i64, bool)> = db
+/// How someone asks.
+enum Way {
+    Own,
+    /// In the name of `admin`, or of the first one with an account.
+    Through { admin: Option<i64>, approval: bool },
+}
+
+fn way(role: &str, row: Option<(i64, bool)>) -> Way {
+    match row {
+        Some((0, _)) => Way::Own,
+        Some((admin, approval)) => Way::Through { admin: Some(admin), approval },
+        None if role == "admin" => Way::Own,
+        None => Way::Through { admin: None, approval: true },
+    }
+}
+
+/// The desktop has no users: it always asks with its own account.
+fn way_of(db: &Db, user_id: i64) -> Result<Way, String> {
+    let found: Option<(String, Option<i64>, Option<bool>)> = db
         .conn()?
         .query_row(
-            "SELECT p.granted_by, p.approval FROM peticion_permissions p
-             JOIN web_users u ON u.id = p.user_id AND u.is_active = 1
-             JOIN web_users a ON a.id = p.granted_by AND a.is_active = 1 AND a.role = 'admin'
-             WHERE p.user_id = ?1",
-            params![who.user_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            "SELECT u.role, p.granted_by, p.approval FROM web_users u
+             LEFT JOIN peticion_permissions p ON p.user_id = u.id WHERE u.id = ?1 AND u.is_active = 1",
+            params![user_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(sql)?;
-    let Some((admin, approval)) = granted else { return Ok(None) };
-    let account: Option<PeticionesAccount> =
-        db.get_peticiones_account(admin, who.account_id)?.filter(|a| a.server_url == url);
-    Ok(account.map(|a| Sponsor { who: Who { user_id: admin, ..who }, username: a.username, approval }))
+    Ok(found.map_or(Way::Own, |(role, admin, approval)| way(&role, admin.zip(approval))))
+}
+
+/// They ask through an admin, so signing in is not offered to them.
+pub fn is_guest(db: &Db, user_id: i64) -> Result<bool, String> {
+    Ok(matches!(way_of(db, user_id)?, Way::Through { .. }))
+}
+
+/// The admin's account `who` may ask with, or none. Checked on every call, so
+/// taking the permission away (or the admin's role) works at once.
+pub fn sponsor(db: &Db, who: Who, url: &str) -> Result<Option<Sponsor>, String> {
+    let Way::Through { admin, approval } = way_of(db, who.user_id)? else { return Ok(None) };
+    for id in admins(db)?.into_iter().filter(|id| admin.is_none_or(|a| a == *id)) {
+        let account: Option<PeticionesAccount> =
+            db.get_peticiones_account(id, who.account_id)?.filter(|a| a.server_url == url);
+        if let Some(a) = account {
+            return Ok(Some(Sponsor { who: Who { user_id: id, ..who }, username: a.username, approval }));
+        }
+    }
+    Ok(None)
 }
 
 pub fn permissions(db: &Db) -> Result<Vec<Permission>, String> {
     let c = db.conn()?;
+    // Admins that can lend their account, in the order `sponsor` tries them.
+    let lenders: Vec<(i64, String)> = {
+        let mut stmt = c
+            .prepare(
+                "SELECT id, email FROM web_users u WHERE is_active = 1 AND role = 'admin'
+                   AND EXISTS (SELECT 1 FROM peticiones_accounts x WHERE x.user_id = u.id) ORDER BY id",
+            )
+            .map_err(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
+        rows.collect::<Result<_, _>>().map_err(sql)?
+    };
     let mut stmt = c
         .prepare(
-            "SELECT p.user_id, p.approval, a.email,
-                    a.is_active = 1 AND a.role = 'admin'
-                    AND EXISTS (SELECT 1 FROM peticiones_accounts x WHERE x.user_id = a.id)
-             FROM peticion_permissions p JOIN web_users a ON a.id = p.granted_by ORDER BY p.user_id",
+            "SELECT u.id, u.role, p.granted_by, p.approval, a.email FROM web_users u
+             LEFT JOIN peticion_permissions p ON p.user_id = u.id
+             LEFT JOIN web_users a ON a.id = p.granted_by ORDER BY u.id",
         )
         .map_err(sql)?;
     let rows = stmt
         .query_map([], |r| {
-            Ok(Permission { user_id: r.get(0)?, approval: r.get(1)?, granted_by: r.get(2)?, connected: r.get(3)? })
+            let row = r.get::<_, Option<i64>>(2)?.zip(r.get::<_, Option<bool>>(3)?);
+            let (mode, granted_by, connected) = match way(&r.get::<_, String>(1)?, row) {
+                Way::Own => ("off", String::new(), false),
+                Way::Through { admin, approval } => {
+                    let lender = lenders.iter().find(|(id, _)| admin.is_none_or(|a| a == *id));
+                    let named = r.get::<_, Option<String>>(4)?.or_else(|| lender.map(|(_, email)| email.clone()));
+                    (if approval { "approval" } else { "direct" }, named.unwrap_or_default(), lender.is_some())
+                }
+            };
+            Ok(Permission { user_id: r.get(0)?, mode, granted_by, connected })
         })
         .map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
 }
 
-/// `mode`: "off", "approval" or "direct". From then on they ask in the name
-/// of `admin`.
+/// `mode`: "off" (with their own Telegram), or "approval" or "direct": from
+/// then on they ask in the name of `admin`.
 pub fn set_permission(db: &Db, admin: i64, user_id: i64, mode: &str) -> Result<(), String> {
     let approval = match mode {
         "off" => None,
@@ -235,33 +289,28 @@ pub fn set_permission(db: &Db, admin: i64, user_id: i64, mode: &str) -> Result<(
     {
         let mut c = db.conn()?;
         let tx = c.transaction().map_err(sql)?;
-        match approval {
-            Some(approval) => {
-                let known: bool = tx
-                    .query_row("SELECT EXISTS(SELECT 1 FROM web_users WHERE id = ?1)", params![user_id], |r| r.get(0))
+        let known: bool = tx
+            .query_row("SELECT EXISTS(SELECT 1 FROM web_users WHERE id = ?1)", params![user_id], |r| r.get(0))
+            .map_err(sql)?;
+        if !known {
+            return Err("Ese usuario ya no existe.".into());
+        }
+        tx.execute(
+            "INSERT INTO peticion_permissions (user_id, granted_by, approval) VALUES (?1, ?2, ?3)
+             ON CONFLICT (user_id) DO UPDATE SET granted_by = excluded.granted_by, approval = excluded.approval",
+            params![user_id, if approval.is_some() { admin } else { 0 }, approval.unwrap_or(true)],
+        )
+        .map_err(sql)?;
+        if approval.is_none() {
+            let waiting: Vec<(i64, i64)> = {
+                let mut stmt = tx
+                    .prepare("SELECT id, account_id FROM household_asks WHERE user_id = ?1 AND state = 'waiting'")
                     .map_err(sql)?;
-                if !known {
-                    return Err("Ese usuario ya no existe.".into());
-                }
-                tx.execute(
-                    "INSERT INTO peticion_permissions (user_id, granted_by, approval) VALUES (?1, ?2, ?3)
-                     ON CONFLICT (user_id) DO UPDATE SET granted_by = excluded.granted_by, approval = excluded.approval",
-                    params![user_id, admin, approval],
-                )
-                .map_err(sql)?;
-            }
-            None => {
-                tx.execute("DELETE FROM peticion_permissions WHERE user_id = ?1", params![user_id]).map_err(sql)?;
-                let waiting: Vec<(i64, i64)> = {
-                    let mut stmt = tx
-                        .prepare("SELECT id, account_id FROM household_asks WHERE user_id = ?1 AND state = 'waiting'")
-                        .map_err(sql)?;
-                    let rows = stmt.query_map(params![user_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
-                    rows.collect::<Result<_, _>>().map_err(sql)?
-                };
-                for (id, account_id) in waiting {
-                    forget(&tx, id, account_id)?;
-                }
+                let rows = stmt.query_map(params![user_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
+                rows.collect::<Result<_, _>>().map_err(sql)?
+            };
+            for (id, account_id) in waiting {
+                forget(&tx, id, account_id)?;
             }
         }
         tx.commit().map_err(sql)?;
@@ -556,9 +605,10 @@ fn wait(
     Ok(Ok(AskResult { outcome: "waiting".into(), request: as_request(&a, &by) }))
 }
 
+/// Oldest first.
 fn admins(db: &Db) -> Result<Vec<i64>, String> {
     let c = db.conn()?;
-    let mut stmt = c.prepare("SELECT id FROM web_users WHERE is_active = 1 AND role = 'admin'").map_err(sql)?;
+    let mut stmt = c.prepare("SELECT id FROM web_users WHERE is_active = 1 AND role = 'admin' ORDER BY id").map_err(sql)?;
     let rows = stmt.query_map([], |r| r.get(0)).map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
 }
@@ -943,12 +993,53 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_permission_nothing_changes() {
+    async fn with_their_own_telegram_they_sign_in() {
         let h = home("off", vec![film(1, 10, true)]).await;
         let st = peticiones::status(&h.db, h.user).await.expect("status");
-        assert!(!st.connected && st.through.is_none());
+        assert!(!st.connected && st.through.is_none() && !st.guest);
         assert!(matches!(ask(&h, 20, "hd").await, Err(PetError::NotConnected(_))));
         assert!(matches!(peticiones::list(&h.db, h.user, "all", "votes").await, Err(PetError::NotConnected(_))));
+    }
+
+    #[tokio::test]
+    async fn a_new_user_asks_through_an_admin_without_anyone_choosing_it() {
+        let h = home("off", vec![film(1, 10, false)]).await;
+        let new = |email: &str, role: &str| Who {
+            user_id: h.db.create_web_user(email, "x", role).expect("user").id,
+            account_id: MAIN_ACCOUNT,
+        };
+        let (ana, second) = (new("ana@example.com", "user"), new("otro@example.com", "admin"));
+        let st = peticiones::status(&h.db, ana).await.expect("status");
+        assert!(st.connected && st.guest);
+        assert_eq!(st.through.map(|t| (t.username, t.approval)), Some(("jefe".to_string(), true)));
+        assert_eq!(peticiones::ask(&h.db, ana, "movie", 10, None, None, None).await.expect("ask").outcome, "waiting");
+
+        // An admin signs in with their own, and lends nothing without it.
+        assert!(!peticiones::status(&h.db, second).await.expect("status").guest);
+        let modes: Vec<_> = permissions(&h.db).expect("permissions").into_iter().map(|p| (p.mode, p.granted_by, p.connected)).collect();
+        let own = ("off", String::new(), false);
+        assert_eq!(modes, [own.clone(), own.clone(), ("approval", "jefe@example.com".to_string(), true), own]);
+
+        // Without any admin's account there is nothing to ask with, nor a sign-in to offer.
+        h.db.delete_web_user(h.admin.user_id).expect("delete");
+        let st = peticiones::status(&h.db, ana).await.expect("status");
+        assert!(!st.connected && st.guest);
+    }
+
+    #[tokio::test]
+    async fn who_already_had_an_account_keeps_it() {
+        let h = home("off", vec![film(1, 10, false)]).await;
+        let url = peticiones::status(&h.db, h.admin).await.expect("status").server_url;
+        h.db.conn().expect("conn").execute("DELETE FROM peticion_permissions", []).expect("before the update");
+        h.db.upsert_peticiones_account(h.user.user_id, MAIN_ACCOUNT, &url, "marta", "user", "hers").expect("account");
+        h.db.conn().expect("conn").execute_batch(TABLES_SQL).expect("start");
+        let st = peticiones::status(&h.db, h.user).await.expect("status");
+        assert!(st.username.as_deref() == Some("marta") && st.through.is_none() && !st.guest);
+
+        // Her session ends: she signs in again, and nothing goes out in the admin's name.
+        h.db.conn().expect("conn").execute("DELETE FROM peticiones_accounts WHERE user_id = ?1", params![h.user.user_id]).expect("ended");
+        let st = peticiones::status(&h.db, h.user).await.expect("status");
+        assert!(!st.connected && !st.guest);
     }
 
     #[tokio::test]
@@ -1070,7 +1161,7 @@ mod tests {
         assert_eq!(ask(&h, 20, "hd").await.unwrap_err(), PetError::NotConnected(SPONSOR_GONE.into()));
         assert!(answer(&h.db, id, true, None).await.is_err());
         assert_eq!(waiting(&h.db).expect("waiting").len(), 1, "it still waits");
-        assert!(!permissions(&h.db).expect("permissions")[0].connected);
+        assert!(!permissions(&h.db).expect("permissions")[1].connected);
     }
 
     #[tokio::test]
@@ -1078,7 +1169,8 @@ mod tests {
         let h = home("approval", vec![film(1, 10, false)]).await;
         ask(&h, 10, "hd").await.expect("ask");
         h.db.delete_web_user(h.user.user_id).expect("delete");
-        assert!(permissions(&h.db).expect("permissions").is_empty() && waiting(&h.db).expect("waiting").is_empty());
+        assert_eq!(permissions(&h.db).expect("permissions").len(), 1, "only the admin");
+        assert!(waiting(&h.db).expect("waiting").is_empty());
         assert!(notices(&h, h.admin).is_empty());
     }
 }
