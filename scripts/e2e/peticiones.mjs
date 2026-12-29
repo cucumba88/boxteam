@@ -225,6 +225,7 @@ try {
     assert.deepEqual(await titles(), ["La casa del dragón", "Dune: Parte dos", "Juego de tronos", "Oppenheimer"]);
     await page.getByTitle("Puesto 1").first().waitFor();
   });
+  await check("no «Futuras» while there are none", async () => assert.equal(await chip("Futuras").count(), 0));
   const cardOf = (title) => page.locator("article.media-card", { hasText: title });
   const dialog = page.getByRole("dialog");
   const openDetails = (title) => cardOf(title).getByRole("button", { name: /^Ver la petición/ }).click();
@@ -335,6 +336,47 @@ try {
     assert.deepEqual(await counts(), ["3", "5", "5"]);
     await openMenu();
     assert.equal((await menuItem().first().innerText()).replace(/\D/g, ""), "3");
+  });
+
+  // ── Titles no platform has yet ──
+  requests.push(
+    req(6, "movie", "La odisea del faro", 2027, null, "pending", "marta", 3, 2, false, { release_state: "future", release_date: "2099-03-12" }),
+    req(7, "tv", "Puerto Norte", 2026, 2, "accepted", "javi", 8, 1, false, { release_state: "future", release_date: null }),
+    req(8, "movie", "El último tren", 2026, null, "pending", "laura", 6, 1, false, { release_state: "stream", release_date: "2026-10-02", platforms: ["Netflix", "Filmin"] }),
+  );
+  for (const r of requests.slice(-3)) known.add(r.title);
+  await page.goto(`http://localhost:${port}/peticiones`);
+  await cardOf("El último tren").waitFor();
+  await check("«Futuras» shows only what is not out yet", async () => {
+    assert.equal((await chip("Futuras").innerText()).replace(/\D/g, ""), "2");
+    await cardOf("La odisea del faro").getByText("Futura", { exact: true }).waitFor();
+    await cardOf("Puerto Norte").getByText("Aceptada", { exact: true }).waitFor();
+    await page.waitForTimeout(400);
+    await shot("09-abiertas-con-futuras");
+    await chip("Futuras").click();
+    assert.deepEqual(await titles(), ["Puerto Norte", "La odisea del faro"]);
+    const over = await page.locator("[data-peticiones-pane]").evaluate((el) => el.scrollWidth - el.clientWidth);
+    assert.equal(over, 0);
+    await page.waitForTimeout(400);
+    await shot("10-futuras");
+  });
+  await check("the details say when it comes out, or where it is", async () => {
+    await openDetails("La odisea del faro");
+    await dialog.getByText("Se estrena el 12 de marzo de 2099.").waitFor();
+    await page.waitForTimeout(300);
+    await shot("11-ficha-futura");
+    await closeDetails();
+    await chip("Abiertas").click();
+    await openDetails("El último tren");
+    await dialog.getByText("En Netflix y Filmin.").waitFor();
+    await closeDetails();
+  });
+  await check("once the last one is out, back to «Abiertas»", async () => {
+    await chip("Futuras").click();
+    requests = requests.map((r) => (r.release_state === "future" ? { ...r, release_state: "stream", platforms: ["Netflix"] } : r));
+    await page.getByRole("button", { name: "Actualizar" }).click();
+    await chip("Futuras").waitFor({ state: "detached" });
+    assert.ok((await titles()).includes("El último tren"));
   });
 } catch (e) {
   failed = true;

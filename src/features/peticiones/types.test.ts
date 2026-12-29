@@ -6,11 +6,13 @@ import {
   isOpen,
   isStaffRole,
   isVoteFixed,
+  isFuture,
   isGuest,
   linksToOffer,
   mergeRequests,
   ownLinks,
   qualityBadges,
+  releaseText,
   requestKey,
   type Peticion,
   type PeticionesStatus,
@@ -42,6 +44,30 @@ describe("peticiones helpers", () => {
     expect(ids("open")).toEqual([1, 2]);
     expect(ids("mine")).toEqual([2, 3]);
     expect(ids("all")).toEqual([1, 2, 3, 4]);
+  });
+
+  it("future: open and on no platform yet; older servers don't say", () => {
+    const list = [
+      { id: 1, status: "pending" as const, voted_by_me: false, release_state: "future" as const },
+      { id: 2, status: "uploaded" as const, voted_by_me: false, release_state: "future" as const },
+      { id: 3, status: "accepted" as const, voted_by_me: false, release_state: "stream" as const },
+      { id: 4, status: "pending" as const, voted_by_me: false },
+    ];
+    expect(filterRequests(list, "future").map((r) => r.id)).toEqual([1]);
+    expect(isFuture({ status: "pending", release_state: null })).toBe(false);
+  });
+
+  it("says when it comes out, or where it is", () => {
+    const now = new Date(2026, 11, 29);
+    const say = (release_state: Peticion["release_state"], release_date: string | null, platforms: string[] = [], status: Peticion["status"] = "pending") =>
+      releaseText({ status, release_state, release_date, platforms }, true, now);
+    expect(say("future", "2027-03-12")).toBe("Se estrena el 12 de marzo de 2027.");
+    expect(say("future", "2026-12-04")).toBe("Se estrenó el 4 de diciembre de 2026 y aún no está en ninguna plataforma.");
+    expect(say("future", null)).toBe("Aún no está en ninguna plataforma. Sin fecha de estreno.");
+    expect(say("stream", "2026-10-02", ["Netflix", "Filmin"])).toBe("En Netflix y Filmin.");
+    expect(say("rent", "2026-10-02", ["Apple TV"])).toBe("Para alquilar o comprar en Apple TV.");
+    expect(say("none", "2004-01-30")).toBeNull();
+    expect(say("future", "2027-03-12", [], "rejected")).toBeNull();
   });
 
   it("shows one quality when everyone agrees and the counts when they don't", () => {

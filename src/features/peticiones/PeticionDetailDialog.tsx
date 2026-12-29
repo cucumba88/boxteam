@@ -10,7 +10,7 @@ import type { AppLanguage } from "../../utils/mediaLanguage";
 import { pill, QualityBadges, seasonCode, stateOf, TMDB_IMG } from "./PeticionCard";
 import AccountTag from "../accounts/AccountTag";
 import { shortName } from "./household";
-import { isOpen, isVoteFixed, type Peticion, type PeticionesThrough, type PeticionStatus } from "./types";
+import { isFuture, isOpen, isVoteFixed, releaseText, type Peticion, type PeticionesThrough, type PeticionStatus } from "./types";
 
 interface PeticionDetailDialogProps {
   language: AppLanguage;
@@ -53,6 +53,7 @@ export default function PeticionDetailDialog({
   const open = isOpen(r.status);
   const meta = stateOf(r);
   const StatusIcon = meta.icon;
+  const release = releaseText(r, es);
   const date = new Date(r.created_at * 1000).toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "long" });
   const kind = r.media_type === "tv" ? (es ? "Serie" : "Series") : es ? "Película" : "Movie";
 
@@ -146,6 +147,13 @@ export default function PeticionDetailDialog({
           {r.status === "rejected" && r.reject_reason && (
             <Section title={es ? "Motivo del rechazo" : "Reject reason"}>
               <div style={{ ...body, color: "var(--color-danger)" }}>{r.reject_reason}</div>
+            </Section>
+          )}
+
+          {release && (
+            <Section title={isFuture(r) ? (es ? "Estreno" : "Release") : es ? "Plataformas" : "Platforms"}>
+              <div style={body}>{release}</div>
+              <div style={muted}>{es ? "Plataformas de España, según JustWatch" : "Platforms in Spain, according to JustWatch"}</div>
             </Section>
           )}
 

@@ -47,6 +47,12 @@ export interface Peticion {
   votes_uhd?: number;
   my_quality?: PeticionQuality | null;
   my_note?: string | null;
+  /** "YYYY-MM-DD". Older servers send none of these three. */
+  release_date?: string | null;
+  /** future = no platform has it yet, stream = on a subscription or free,
+   *  rent = only to rent or buy, none = an old title no platform has. */
+  release_state?: "future" | "stream" | "rent" | "none" | null;
+  platforms?: string[];
   /** Only the owner and admins get it. */
   voters?: PeticionVoter[];
   /** Asked through an admin's account and still without their yes: only this
@@ -117,7 +123,7 @@ export interface AskResult {
   request: Peticion;
 }
 
-export type PeticionesFilter = "open" | "mine" | "all";
+export type PeticionesFilter = "open" | "future" | "mine" | "all";
 
 /** votes = most voted (ties to the oldest), oldest = waiting longest, newest. */
 export type PeticionesSort = "votes" | "oldest" | "newest";
@@ -129,6 +135,33 @@ export function isStaffRole(role: string | null | undefined): boolean {
 
 export function isOpen(status: PeticionStatus): boolean {
   return status === "pending" || status === "accepted";
+}
+
+/** Asked for before any platform has it. */
+export function isFuture(r: Pick<Peticion, "status" | "release_state">): boolean {
+  return isOpen(r.status) && r.release_state === "future";
+}
+
+/** When an open request comes out, or where it already is. null = nothing to say. */
+export function releaseText(
+  r: Pick<Peticion, "status" | "release_state" | "release_date" | "platforms">,
+  es: boolean,
+  now = new Date(),
+): string | null {
+  if (!isOpen(r.status)) return null;
+  if (r.release_state === "future") {
+    const [y, m, d] = (r.release_date ?? "").split("-").map(Number);
+    if (!y || !m || !d) return es ? "Aún no está en ninguna plataforma. Sin fecha de estreno." : "Not on any platform yet. No release date.";
+    const at = new Date(y, m - 1, d);
+    const day = at.toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "long", year: "numeric" });
+    if (at > now) return es ? `Se estrena el ${day}.` : `Comes out on ${day}.`;
+    return es ? `Se estrenó el ${day} y aún no está en ninguna plataforma.` : `Came out on ${day}, not on any platform yet.`;
+  }
+  const names = r.platforms ?? [];
+  if (names.length === 0) return null;
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} ${es ? "y" : "and"} ${names[names.length - 1]}` : names[0];
+  if (r.release_state === "rent") return es ? `Para alquilar o comprar en ${list}.` : `To rent or buy on ${list}.`;
+  return es ? `En ${list}.` : `On ${list}.`;
 }
 
 /** Each FTP's server numbers its own requests: this is unique across them. */
@@ -216,11 +249,12 @@ export function qualityBadges(
 }
 
 /** The requests one tab shows, same rules as the request server's filters. */
-export function filterRequests<T extends Pick<Peticion, "status" | "voted_by_me">>(
+export function filterRequests<T extends Pick<Peticion, "status" | "voted_by_me" | "release_state">>(
   requests: T[],
   filter: PeticionesFilter,
 ): T[] {
   if (filter === "open") return requests.filter((r) => isOpen(r.status));
+  if (filter === "future") return requests.filter(isFuture);
   if (filter === "mine") return requests.filter((r) => r.voted_by_me);
   return requests;
 }

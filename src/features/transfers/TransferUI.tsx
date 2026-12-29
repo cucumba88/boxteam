@@ -141,7 +141,7 @@ export function TransferFilterChips<T extends string>({
     <div
       role="group"
       className="transfer-chips"
-      style={{ display: "flex", gap: 8, alignItems: "center" }}
+      style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}
     >
       {chips.map((chip) => {
         const on = chip.id === active;
