@@ -142,6 +142,37 @@ export function isFuture(r: Pick<Peticion, "status" | "release_state">): boolean
   return isOpen(r.status) && r.release_state === "future";
 }
 
+/** Local midnight of a "YYYY-MM-DD"; null when there is none. */
+function releaseDay(date: string | null | undefined): Date | null {
+  const [y, m, d] = (date ?? "").split("-").map(Number);
+  return y && m && d ? new Date(y, m - 1, d) : null;
+}
+
+/** Already released, but on no platform yet. */
+export function isReleased(r: Pick<Peticion, "release_date">, now = new Date()): boolean {
+  const at = releaseDay(r.release_date);
+  return at != null && at <= now;
+}
+
+/** When a future one comes out, short enough for its poster. */
+export function releaseShort(r: Pick<Peticion, "release_date">, es: boolean, now = new Date()): string {
+  const at = releaseDay(r.release_date);
+  if (!at) return es ? "Sin fecha de estreno" : "No release date";
+  if (at <= now) return es ? "Estrenada, sin plataforma" : "Released, no platform";
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((at.getTime() - today.getTime()) / 86_400_000);
+  if (days === 1) return es ? "Se estrena mañana" : "Out tomorrow";
+  if (days <= 30) return es ? `Se estrena en ${days} días` : `Out in ${days} days`;
+  const day = at.toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return es ? `Estreno: ${day}` : `Out ${day}`;
+}
+
+/** Soonest release first, the ones without a date last. */
+export function byRelease<T extends Pick<Peticion, "release_date">>(requests: T[]): T[] {
+  const key = (r: T) => r.release_date || "9999";
+  return [...requests].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+}
+
 /** When an open request comes out, or where it already is. null = nothing to say. */
 export function releaseText(
   r: Pick<Peticion, "status" | "release_state" | "release_date" | "platforms">,
@@ -150,9 +181,8 @@ export function releaseText(
 ): string | null {
   if (!isOpen(r.status)) return null;
   if (r.release_state === "future") {
-    const [y, m, d] = (r.release_date ?? "").split("-").map(Number);
-    if (!y || !m || !d) return es ? "Aún no está en ninguna plataforma. Sin fecha de estreno." : "Not on any platform yet. No release date.";
-    const at = new Date(y, m - 1, d);
+    const at = releaseDay(r.release_date);
+    if (!at) return es ? "Aún no está en ninguna plataforma. Sin fecha de estreno." : "Not on any platform yet. No release date.";
     const day = at.toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "long", year: "numeric" });
     if (at > now) return es ? `Se estrena el ${day}.` : `Comes out on ${day}.`;
     return es ? `Se estrenó el ${day} y aún no está en ninguna plataforma.` : `Came out on ${day}, not on any platform yet.`;
@@ -249,7 +279,6 @@ export function qualityBadges(
   return all.map((b) => ({ ...b, label: `${b.quality.toUpperCase()}${all.length > 1 ? ` ${b.count}` : ""}` }));
 }
 
-/** The requests one tab shows, same rules as the request server's filters. */
 /** Platforms by TMDB id, for their logos. The server sends TMDB's names; the
  *  ones nobody knows are left out. */
 export function platformIds(names: string[], known: Iterable<{ id: number; name: string }>): number[] {
@@ -259,11 +288,13 @@ export function platformIds(names: string[], known: Iterable<{ id: number; name:
   return [...new Set(names.flatMap((n) => byName.get(key(n)) ?? []))];
 }
 
+/** The requests one tab shows. «Abiertas» leaves out the ones that aren't out
+ *  yet: they have their own tab. */
 export function filterRequests<T extends Pick<Peticion, "status" | "voted_by_me" | "release_state">>(
   requests: T[],
   filter: PeticionesFilter,
 ): T[] {
-  if (filter === "open") return requests.filter((r) => isOpen(r.status));
+  if (filter === "open") return requests.filter((r) => isOpen(r.status) && !isFuture(r));
   if (filter === "future") return requests.filter(isFuture);
   if (filter === "mine") return requests.filter((r) => r.voted_by_me);
   return requests;

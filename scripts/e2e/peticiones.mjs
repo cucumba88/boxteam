@@ -341,27 +341,53 @@ try {
   // ── Titles no platform has yet ──
   requests.push(
     req(6, "movie", "La odisea del faro", 2027, null, "pending", "marta", 3, 2, false, { release_state: "future", release_date: "2099-03-12" }),
-    req(7, "tv", "Puerto Norte", 2026, 2, "accepted", "javi", 8, 1, false, { release_state: "future", release_date: null }),
+    req(7, "tv", "Puerto Norte", 2026, 2, "accepted", "javi", 8, 1, false, { release_state: "future", release_date: "2026-10-22" }),
+    req(12, "movie", "Costa de hielo", 2028, null, "accepted", "laura", 2, 1, false, { release_state: "future", release_date: null }),
     req(8, "movie", "El último tren", 2026, null, "pending", "laura", 6, 1, false, { release_state: "stream", release_date: "2026-10-02", platforms: ["Netflix", "Filmin"] }),
     req(9, "movie", "Ciudad de sal", 2026, null, "pending", "laura", 5, 1, false, { release_state: "rent", release_date: "2026-11-02", platforms: ["Rakuten TV", "Apple TV"] }),
     req(10, "movie", "Tierra quemada", 2025, null, "pending", "javi", 4, 1, false, { release_state: "stream", release_date: "2025-11-02", platforms: ["Tele Barrio"] }),
     req(11, "movie", "Humo blanco", 1998, null, "pending", "javi", 4, 1, false, { release_state: "none", release_date: "1998-11-02", platforms: [] }),
   );
-  for (const r of requests.slice(-6)) known.add(r.title);
+  for (const r of requests.slice(-7)) known.add(r.title);
   await page.goto(`http://localhost:${port}/peticiones`);
   await cardOf("El último tren").waitFor();
   await check("«Futuras» shows only what is not out yet", async () => {
-    assert.equal((await chip("Futuras").innerText()).replace(/\D/g, ""), "2");
-    await cardOf("La odisea del faro").getByText("Futura", { exact: true }).waitFor();
-    await cardOf("Puerto Norte").getByText("Aceptada", { exact: true }).waitFor();
-    await page.waitForTimeout(400);
-    await shot("09-abiertas-con-futuras");
+    assert.equal((await chip("Futuras").innerText()).replace(/\D/g, ""), "3");
     await chip("Futuras").click();
-    assert.deepEqual(await titles(), ["Puerto Norte", "La odisea del faro"]);
+    // By release in each part: not out yet (no date last), then the released.
+    assert.deepEqual(await titles(), ["La odisea del faro", "Costa de hielo", "Puerto Norte"]);
+    assert.equal(await page.getByLabel("Orden", { exact: true }).inputValue(), "release");
+    // Accepting one doesn't take the mark away.
+    await cardOf("Puerto Norte").getByText("Aceptada", { exact: true }).waitFor();
+    await cardOf("Puerto Norte").getByText("Futura", { exact: true }).waitFor();
+    await cardOf("Puerto Norte").getByText("Estrenada, sin plataforma").waitFor();
+    await cardOf("La odisea del faro").getByText("Estreno: 12 mar 2099").waitFor();
+    for (const el of await page.locator("[data-peticion-future] > span:last-child").all())
+      assert.equal(await el.evaluate((n) => n.scrollWidth - n.clientWidth), 0, "the date fits");
     const over = await page.locator("[data-peticiones-pane]").evaluate((el) => el.scrollWidth - el.clientWidth);
     assert.equal(over, 0);
     await page.waitForTimeout(400);
     await shot("10-futuras");
+  });
+  await check("«Abiertas» leaves them out, and shows them apart if asked", async () => {
+    await chip("Abiertas").click();
+    const open = await titles();
+    assert.ok(!open.includes("Puerto Norte") && !open.includes("La odisea del faro"));
+    assert.equal((await chip("Abiertas").innerText()).replace(/\D/g, ""), String(open.length));
+    await page.waitForTimeout(400);
+    await shot("09-abiertas-sin-futuras");
+    const sw = page.locator("[data-peticiones-show-future]");
+    await sw.getByRole("switch").click();
+    assert.deepEqual(await titles(), [...open, "Puerto Norte", "La odisea del faro", "Costa de hielo"]);
+    const over = await page.locator("[data-peticiones-pane]").evaluate((el) => el.scrollWidth - el.clientWidth);
+    assert.equal(over, 0);
+    await page.locator('[data-peticiones-group="future"]').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await shot("14-abiertas-con-futuras");
+    await page.reload();
+    await cardOf("Puerto Norte").waitFor();
+    await sw.getByRole("switch").click();
+    await cardOf("Puerto Norte").waitFor({ state: "detached" });
   });
   await check("each open card shows where it is now", async () => {
     await chip("Abiertas").click();
@@ -379,7 +405,9 @@ try {
     await shot("12-plataformas");
   });
   await check("the details say when it comes out, or where it is", async () => {
+    await chip("Futuras").click();
     await openDetails("La odisea del faro");
+    await dialog.getByText("Futura", { exact: true }).waitFor();
     await dialog.getByText("Se estrena el 12 de marzo de 2099.").waitFor();
     await page.waitForTimeout(300);
     await shot("11-ficha-futura");

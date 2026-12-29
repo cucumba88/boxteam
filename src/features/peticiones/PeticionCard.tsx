@@ -22,7 +22,7 @@ import { canAutodl } from "./autodl";
 import PlatformBadge from "../discover/PlatformBadge";
 import type { DiscoverProvider } from "../discover/types";
 import { PROVIDER_LIST } from "../../utils/providers";
-import { isFuture, isOpen, platformIds, qualityBadges, releaseText, type Peticion, type PeticionStatus } from "./types";
+import { isFuture, isOpen, platformIds, qualityBadges, releaseShort, releaseText, type Peticion, type PeticionStatus } from "./types";
 
 export const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
 
@@ -63,10 +63,6 @@ export function stateOf(r: Peticion): { icon: LucideIcon; es: string; en: string
   if (r.waiting) {
     return { icon: Hourglass, es: "Por aprobar", en: "To approve", background: "color-mix(in srgb, var(--color-warning) 70%, black 30%)" };
   }
-  // Nothing to upload yet. Once accepted, that says more.
-  if (r.status === "pending" && isFuture(r)) {
-    return { icon: CalendarClock, es: "Futura", en: "Upcoming", background: STATUS_BG.pending };
-  }
   return { ...STATUS_META[r.status], background: STATUS_BG[r.status] };
 }
 
@@ -100,6 +96,31 @@ export function QualityBadges({ r, es }: { r: Peticion; es: boolean }) {
         </span>
       ))}
     </>
+  );
+}
+
+/** Not out yet, whatever its state: accepting it doesn't change that. */
+export function FuturePill({ es }: { es: boolean }) {
+  return (
+    <span style={{ ...pill, boxShadow: "none", color: "#1a1a1a", borderColor: "transparent", background: "#f6bd4b" }}>
+      <CalendarClock size={12} strokeWidth={2.6} aria-hidden="true" />
+      {es ? "Futura" : "Upcoming"}
+    </span>
+  );
+}
+
+/** At the foot of a future one's poster: that it is, and when it comes out. */
+function Upcoming({ r, es }: { r: Peticion; es: boolean }) {
+  if (!isFuture(r)) return null;
+  return (
+    <span
+      data-peticion-future
+      title={releaseText(r, es) ?? undefined}
+      style={{ position: "absolute", bottom: 8, left: 8, right: 8, display: "grid", gap: 5, justifyItems: "start" }}
+    >
+      <FuturePill es={es} />
+      <span style={{ ...line, maxWidth: "100%", color: "#fff", fontSize: 11.5, fontWeight: 600, lineHeight: 1.3 }}>{releaseShort(r, es)}</span>
+    </span>
   );
 }
 
@@ -311,6 +332,7 @@ export default function PeticionCard({ r, providers, rank, es, ftp, busy, autodl
           </span>
         )}
         <Platforms r={r} es={es} providers={providers} />
+        <Upcoming r={r} es={es} />
       </div>
 
       <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "0.15rem", padding: "0 0.1rem" }}>

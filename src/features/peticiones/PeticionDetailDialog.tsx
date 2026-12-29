@@ -7,7 +7,7 @@ import IconButton from "../../components/ui/IconButton";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { formInputStandard } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
-import { pill, QualityBadges, seasonCode, stateOf, TMDB_IMG } from "./PeticionCard";
+import { FuturePill, pill, QualityBadges, seasonCode, stateOf, TMDB_IMG } from "./PeticionCard";
 import AccountTag from "../accounts/AccountTag";
 import { shortName } from "./household";
 import { isFuture, isOpen, isVoteFixed, releaseText, type Peticion, type PeticionesThrough, type PeticionStatus } from "./types";
@@ -135,10 +135,13 @@ export default function PeticionDetailDialog({
               </h2>
               <div style={muted}>{[r.year, kind, seasonCode(r, es)].filter(Boolean).join(" · ")}</div>
               <div style={muted}>{es ? `Pedida por ${r.created_by} el ${date}` : `Asked by ${r.created_by} on ${date}`}</div>
-              <span style={{ ...pill, boxShadow: "none", marginTop: 3, background: meta.background }}>
-                <StatusIcon size={12} strokeWidth={2.6} aria-hidden="true" />
-                {es ? meta.es : meta.en}
-              </span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 3 }}>
+                <span style={{ ...pill, boxShadow: "none", background: meta.background }}>
+                  <StatusIcon size={12} strokeWidth={2.6} aria-hidden="true" />
+                  {es ? meta.es : meta.en}
+                </span>
+                {isFuture(r) && <FuturePill es={es} />}
+              </div>
               {showFtp && <AccountTag accountId={r.account_id} />}
             </div>
             <IconButton size="sm" variant="ghost" icon={X} label={es ? "Cerrar" : "Close"} onClick={onClose} />

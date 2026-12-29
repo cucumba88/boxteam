@@ -6,13 +6,16 @@ import {
   isOpen,
   isStaffRole,
   isVoteFixed,
+  byRelease,
   isFuture,
+  isReleased,
   isGuest,
   linksToOffer,
   mergeRequests,
   ownLinks,
   qualityBadges,
   platformIds,
+  releaseShort,
   releaseText,
   requestKey,
   type Peticion,
@@ -55,7 +58,25 @@ describe("peticiones helpers", () => {
       { id: 4, status: "pending" as const, voted_by_me: false },
     ];
     expect(filterRequests(list, "future").map((r) => r.id)).toEqual([1]);
+    expect(filterRequests(list, "open").map((r) => r.id)).toEqual([3, 4]);
     expect(isFuture({ status: "pending", release_state: null })).toBe(false);
+  });
+
+  it("says on the poster when a future one comes out", () => {
+    const now = new Date(2026, 11, 29, 21);
+    const say = (release_date: string | null) => releaseShort({ release_date }, true, now);
+    expect(say("2026-12-30")).toBe("Se estrena mañana");
+    expect(say("2027-01-13")).toBe("Se estrena en 15 días");
+    expect(say("2027-04-28")).toBe("Estreno: 28 abr 2027");
+    expect(say("2026-12-29")).toBe("Estrenada, sin plataforma");
+    expect(say(null)).toBe("Sin fecha de estreno");
+    expect(isReleased({ release_date: "2026-12-15" }, now)).toBe(true);
+    expect(isReleased({ release_date: null }, now)).toBe(false);
+  });
+
+  it("orders future ones by release, no date last", () => {
+    const list = [{ release_date: null }, { release_date: "2027-04-28" }, { release_date: "2027-01-13" }];
+    expect(byRelease(list).map((r) => r.release_date)).toEqual(["2027-01-13", "2027-04-28", null]);
   });
 
   it("finds the platforms' logos by name", () => {

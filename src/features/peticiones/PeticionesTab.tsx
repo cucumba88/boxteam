@@ -11,6 +11,7 @@ import {
   Settings as SettingsIcon,
 } from "lucide-react";
 import { SkeletonCards } from "../../components/Skeletons";
+import Toggle from "../../components/Toggle";
 import Button from "../../components/ui/Button";
 import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
@@ -39,10 +40,11 @@ import PeticionDetailDialog from "./PeticionDetailDialog";
 import PeticionVoteDialog from "./PeticionVoteDialog";
 import { rememberQuality } from "./WishFields";
 import {
+  byRelease,
   filterRequests,
   GUEST_WAITS,
-  isFuture,
   isGuest,
+  isReleased,
   isStaffRole,
   linksToOffer,
   requestKey,
@@ -69,6 +71,16 @@ function savedSort(): PeticionesSort {
     /* storage off */
   }
   return "votes";
+}
+
+const SHOW_FUTURE_KEY = "boxteam.peticiones.showFuture";
+
+function savedShowFuture(): boolean {
+  try {
+    return localStorage.getItem(SHOW_FUTURE_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 
 const COLUMNS = "repeat(auto-fill, minmax(160px, 1fr))";
@@ -100,6 +112,17 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
     setSortState(s);
     try {
       localStorage.setItem(SORT_KEY, s);
+    } catch {
+      /* storage off */
+    }
+  };
+  /** «Futuras» goes by release until another order is chosen there. */
+  const [futureByRelease, setFutureByRelease] = useKeptState("peticiones", "futureByRelease", () => true);
+  const [showFuture, setShowFutureState] = useState(savedShowFuture);
+  const setShowFuture = (on: boolean) => {
+    setShowFutureState(on);
+    try {
+      localStorage.setItem(SHOW_FUTURE_KEY, on ? "1" : "0");
     } catch {
       /* storage off */
     }
@@ -159,15 +182,27 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   };
 
   const inTab = useMemo(() => filterRequests(pet.requests, filter), [pet.requests, filter]);
-  const shown = useMemo(() => {
+  const future = useMemo(() => filterRequests(pet.requests, "future"), [pet.requests]);
+  /** The list in parts: the future ones never mix with what can be uploaded now. */
+  const groups = useMemo(() => {
     const q = query.trim().toLocaleLowerCase();
-    if (!q) return inTab;
-    return inTab.filter(
-      (r) => r.title.toLocaleLowerCase().includes(q) || r.created_by.toLocaleLowerCase().includes(q),
-    );
-  }, [inTab, query]);
+    const found = (list: Peticion[]) =>
+      q ? list.filter((r) => r.title.toLocaleLowerCase().includes(q) || r.created_by.toLocaleLowerCase().includes(q)) : list;
+    const parts: { id: string; title?: string; items: Peticion[] }[] = [];
+    if (filter === "future") {
+      const list = found(futureByRelease ? byRelease(future) : future);
+      parts.push(
+        { id: "upcoming", title: es ? "Por estrenar" : "Not released yet", items: list.filter((r) => !isReleased(r)) },
+        { id: "released", title: es ? "Ya estrenadas, sin plataforma" : "Released, on no platform yet", items: list.filter((r) => isReleased(r)) },
+      );
+    } else {
+      parts.push({ id: "main", items: found(inTab) });
+      if (filter === "open" && showFuture) parts.push({ id: "future", title: es ? "Futuras" : "Upcoming", items: found(byRelease(future)) });
+    }
+    return parts.filter((p) => p.items.length > 0);
+  }, [inTab, future, filter, futureByRelease, showFuture, query, es]);
   const providers = useDiscoverProviders();
-  const hasFuture = pet.requests.some(isFuture);
+  const hasFuture = future.length > 0;
   // The last one came out, or its FTP went: that chip is gone.
   useEffect(() => {
     if (filter === "future" && pet.loaded && !hasFuture) setFilter("open");
@@ -266,6 +301,29 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
     pushToast({ kind: "success", title: done[status], subject: r.title });
   };
 
+  const card = (r: Peticion) => (
+    <PeticionCard
+      key={requestKey(r)}
+      r={r}
+      providers={providers}
+      // Position in the open list (in the chosen order), not after filtering by text.
+      rank={filter === "open" ? inTab.indexOf(r) + 1 : null}
+      es={es}
+      ftp={several ? ftpAccounts.find((a) => a.id === r.account_id) : undefined}
+      busy={pet.busyKey === requestKey(r)}
+      autodl={autodl.marks.has(requestKey(r))}
+      autodlBusy={autodl.busyKey === requestKey(r)}
+      onAutodl={() => setAutodlFor(r)}
+      onVote={() => (r.voted_by_me ? void pet.unvote(r) : setVotingKey(requestKey(r)))}
+      onOpen={() => {
+        // The details show errors too: not one from before.
+        pet.clearError();
+        setDetailKey(requestKey(r));
+      }}
+    />
+  );
+  const listed = filter === "open" && showFuture ? inTab.length + future.length : inTab.length;
+
   return (
     <PullToRefresh language={language} onRefresh={() => pet.refresh()}>
     <div
@@ -296,8 +354,12 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
         right={
           <>
             <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as PeticionesSort)}
+              value={filter === "future" && futureByRelease ? "release" : sort}
+              onChange={(e) => {
+                const to = e.target.value;
+                if (filter === "future") setFutureByRelease(to === "release");
+                if (to !== "release") setSort(to as PeticionesSort);
+              }}
               aria-label={es ? "Orden" : "Order"}
               title={es ? "Orden" : "Order"}
               style={{
@@ -312,6 +374,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
                 cursor: "pointer",
               }}
             >
+              {filter === "future" && <option value="release">{es ? "Próximo estreno" : "Next release"}</option>}
               {SORTS.map((s) => (
                 <option key={s.id} value={s.id}>
                   {es ? s.es : s.en}
@@ -374,11 +437,20 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
             {pet.error}
           </div>
         )}
+        {filter === "open" && pet.loaded && hasFuture && (
+          <label
+            data-peticiones-show-future
+            style={{ display: "inline-flex", alignItems: "center", gap: 10, alignSelf: "flex-start", justifySelf: "start", minHeight: 32, fontSize: 13, color: "var(--color-text-muted)", cursor: "pointer" }}
+          >
+            <Toggle checked={showFuture} onChange={setShowFuture} />
+            {es ? `Mostrar también las futuras (${future.length})` : `Show upcoming ones too (${future.length})`}
+          </label>
+        )}
         {!pet.loaded && pet.error ? (
           <LoadFailed language={language} detail={pet.error} onRetry={() => void pet.refresh()} />
         ) : !pet.loaded ? (
           skeleton
-        ) : !pet.loading && inTab.length > 0 && shown.length === 0 ? (
+        ) : !pet.loading && listed > 0 && groups.length === 0 ? (
           <TransferEmpty
             icon={Search}
             title={es ? "Nada coincide con el filtro" : "Nothing matches the filter"}
@@ -389,12 +461,14 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
               </Button>
             }
           />
-        ) : !pet.loading && inTab.length === 0 && !pet.error ? (
+        ) : !pet.loading && listed === 0 && !pet.error ? (
           <TransferEmpty
             icon={Inbox}
             title={
               filter === "mine"
                 ? es ? "No has votado nada" : "You haven't voted yet"
+                : filter === "open" && hasFuture
+                ? es ? "Solo quedan peticiones futuras" : "Only upcoming requests left"
                 : es ? "No hay peticiones" : "No requests"
             }
             body={
@@ -409,34 +483,25 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
             }
           />
         ) : (
-          <div
-            style={{
-              display: "grid",
-              // Same columns and gap as VirtualMediaGrid.
-              gridTemplateColumns: COLUMNS,
-              gap: 16,
-            }}
-          >
-            {shown.map((r) => (
-              <PeticionCard
-                key={requestKey(r)}
-                r={r}
-                providers={providers}
-                // Position in the open list (in the chosen order), not after filtering by text.
-                rank={filter === "open" ? inTab.indexOf(r) + 1 : null}
-                es={es}
-                ftp={several ? ftpAccounts.find((a) => a.id === r.account_id) : undefined}
-                busy={pet.busyKey === requestKey(r)}
-                autodl={autodl.marks.has(requestKey(r))}
-                autodlBusy={autodl.busyKey === requestKey(r)}
-                onAutodl={() => setAutodlFor(r)}
-                onVote={() => (r.voted_by_me ? void pet.unvote(r) : setVotingKey(requestKey(r)))}
-                onOpen={() => {
-                  // The details show errors too: not one from before.
-                  pet.clearError();
-                  setDetailKey(requestKey(r));
-                }}
-              />
+          <div style={{ display: "grid", gap: 28 }}>
+            {groups.map((g) => (
+              <section key={g.id} data-peticiones-group={g.id} aria-label={g.title} style={{ display: "grid", gap: 14, minWidth: 0 }}>
+                {g.title && (
+                  <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "var(--color-text)" }}>
+                    {g.title} <span style={{ color: "var(--color-text-muted)", fontWeight: 600, fontSize: 13 }}>{g.items.length}</span>
+                  </h2>
+                )}
+                <div
+                  style={{
+                    display: "grid",
+                    // Same columns and gap as VirtualMediaGrid.
+                    gridTemplateColumns: COLUMNS,
+                    gap: 16,
+                  }}
+                >
+                  {g.items.map(card)}
+                </div>
+              </section>
             ))}
           </div>
         )}
