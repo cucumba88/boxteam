@@ -1,14 +1,15 @@
 import { useBackClose } from "../../lib/backClose";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BarChart3, Bell, CheckCheck, CircleAlert, Download, Inbox, Send, Settings as SettingsIcon, Tv, type LucideIcon } from "lucide-react";
+import { Bell, CheckCheck, Send, Settings as SettingsIcon, Trash2 } from "lucide-react";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import IconButton from "../../components/ui/IconButton";
-import { noticeAge, noticeText, noticeTitle, type Notice } from "./types";
+import ConfirmDialog from "../../components/ConfirmDialog";
+import NoticeRow from "./NoticeRow";
+import type { Notice } from "./types";
 import type { UseNoticesReturn } from "./useNotices";
 import "./notices.css";
 
-const TMDB_THUMB = "https://image.tmdb.org/t/p/w92";
 const PANEL_WIDTH = 380;
 const GAP = 8;
 
@@ -21,35 +22,6 @@ interface NoticesBellProps {
   onLinkTelegram?: () => void;
 }
 
-function iconOf(kind: string): LucideIcon {
-  if (kind === "download_failed") return CircleAlert;
-  if (kind === "download_done") return Download;
-  if (kind === "stats_share") return BarChart3;
-  return kind === "followed" ? Tv : Inbox;
-}
-
-function Thumb({ notice }: { notice: Notice }) {
-  const poster = notice.data.poster;
-  const [broken, setBroken] = useState(false);
-  const Icon = iconOf(notice.kind);
-  if (!poster || broken) {
-    return (
-      <span className={`notice-thumb notice-thumb--icon${notice.kind === "download_failed" ? " is-error" : ""}`}>
-        <Icon size={18} strokeWidth={2} aria-hidden="true" />
-      </span>
-    );
-  }
-  return (
-    <img
-      className="notice-thumb"
-      src={poster.startsWith("http") ? poster.replace(/\/t\/p\/w\d+/, "/t/p/w92") : `${TMDB_THUMB}${poster}`}
-      alt=""
-      loading="lazy"
-      onError={() => setBroken(true)}
-    />
-  );
-}
-
 /** The bell with the unread count, and its panel. */
 export default function NoticesBell({ language, notices: list, onOpen, onOpenSettings, onLinkTelegram }: NoticesBellProps) {
   const es = language === "es";
@@ -59,7 +31,8 @@ export default function NoticesBell({ language, notices: list, onOpen, onOpenSet
   const button = useRef<HTMLButtonElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const panelId = useId();
-  const { unread, notices, markRead } = list;
+  const { unread, notices, markRead, remove } = list;
+  const [confirming, setConfirming] = useState(false);
 
   // The sidebar clips what sticks out of it, so the panel hangs from <body>.
   useLayoutEffect(() => {
@@ -76,7 +49,8 @@ export default function NoticesBell({ language, notices: list, onOpen, onOpenSet
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    // The confirmation is outside the panel, and has its own Escape.
+    if (!open || confirming) return;
     panel.current?.focus();
     const onPointer = (e: PointerEvent) => {
       const target = e.target as Node;
@@ -93,7 +67,9 @@ export default function NoticesBell({ language, notices: list, onOpen, onOpenSet
       window.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, confirming]);
+
+  const closeConfirm = useCallback(() => setConfirming(false), []);
 
   const now = Date.now() / 1000;
   const label =
@@ -142,6 +118,15 @@ export default function NoticesBell({ language, notices: list, onOpen, onOpenSet
                   onClick={() => markRead()}
                 />
               )}
+              {notices.length > 0 && (
+                <IconButton
+                  icon={Trash2}
+                  variant="ghost"
+                  size="sm"
+                  label={es ? "Borrar todos" : "Delete all"}
+                  onClick={() => setConfirming(true)}
+                />
+              )}
               <IconButton
                 icon={SettingsIcon}
                 variant="ghost"
@@ -184,40 +169,44 @@ export default function NoticesBell({ language, notices: list, onOpen, onOpenSet
               </div>
             ) : (
               <ul className="notices-list">
-                {notices.map((n) => {
-                  const { what, detail } = noticeText(n, language);
-                  return (
-                    <li key={n.id}>
-                      <button
-                        type="button"
-                        className={`notice${n.read ? "" : " is-unread"}`}
-                        onClick={() => {
-                          if (!n.read) markRead(n.id);
-                          setOpen(false);
-                          onOpen(n);
-                        }}
-                      >
-                        <Thumb notice={n} />
-                        <span className="notice-body">
-                          <span className="notice-what">{what}</span>
-                          <span className="notice-title">{noticeTitle(n, language)}</span>
-                          {detail && <span className="notice-detail">{detail}</span>}
-                        </span>
-                        <span className="notice-side">
-                          <time dateTime={new Date(n.created_at * 1000).toISOString()}>
-                            {noticeAge(n.created_at, now, language)}
-                          </time>
-                          {!n.read && <span className="notice-dot" role="img" aria-label={es ? "Sin leer" : "Unread"} />}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
+                {notices.map((n) => (
+                  <NoticeRow
+                    key={n.id}
+                    notice={n}
+                    language={language}
+                    now={now}
+                    onOpen={() => {
+                      if (!n.read) markRead(n.id);
+                      setOpen(false);
+                      onOpen(n);
+                    }}
+                    onRemove={() => {
+                      remove(n.id);
+                      panel.current?.focus();
+                    }}
+                  />
+                ))}
               </ul>
             )}
           </div>,
           document.body,
         )}
+      <ConfirmDialog
+        open={confirming}
+        title={es ? "¿Borrar todos los avisos?" : "Delete all notices?"}
+        description={
+          es
+            ? "Se vacía la campana, también lo que no has leído. Tus peticiones, descargas y Seguimiento no cambian."
+            : "The bell is emptied, unread ones too. Your requests, downloads and watchlist don't change."
+        }
+        confirmLabel={es ? "Borrar todos" : "Delete all"}
+        cancelLabel={es ? "Cancelar" : "Cancel"}
+        onCancel={closeConfirm}
+        onConfirm={() => {
+          remove();
+          setConfirming(false);
+        }}
+      />
     </>
   );
 }

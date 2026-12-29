@@ -288,6 +288,7 @@ pub fn run() {
             commands::set_peticion_note,
             notices::get_notices,
             notices::mark_notices_read,
+            notices::delete_notices,
             notices::set_notice_topic,
             plex::get_plex_account,
             plex::start_plex_login,

@@ -73,6 +73,9 @@ const TOPICS: [(&str, &[&str]); 7] = [
     ("plex", &["plex_new", "plex_followed", "plex_asked", "plex_voted", "plex_waiting", "plex_ended"]),
 ];
 
+/// What is left of a deleted notice that has a `source`: never shown, only
+/// there so the same thing isn't told again.
+const DELETED: &str = "deleted";
 /// The oldest ones go when a list grows past this.
 const KEEP: i64 = 200;
 const SHOWN: i64 = 100;
@@ -191,11 +194,11 @@ pub fn list(db: &Db, user_id: i64) -> Result<NoticeList, String> {
     let mut stmt = c
         .prepare(
             "SELECT id, kind, title, data, created_at, read_at IS NOT NULL FROM notices
-             WHERE user_id = ?1 ORDER BY created_at DESC, id DESC LIMIT ?2",
+             WHERE user_id = ?1 AND kind <> ?3 ORDER BY created_at DESC, id DESC LIMIT ?2",
         )
         .map_err(|e| e.to_string())?;
     let notices = stmt
-        .query_map(params![user_id, SHOWN], |r| {
+        .query_map(params![user_id, SHOWN, DELETED], |r| {
             Ok(Notice {
                 id: r.get(0)?,
                 kind: r.get(1)?,
@@ -225,6 +228,28 @@ pub fn mark_read(db: &Db, user_id: i64, id: Option<i64>) -> Result<(), String> {
             params![user_id, id, chrono::Utc::now().timestamp()],
         )
         .map_err(|e| e.to_string())?;
+    changed();
+    Ok(())
+}
+
+/// Deletes one, or all of them up to `up_to`: what arrives while the person
+/// confirms stays.
+pub fn delete(db: &Db, user_id: i64, id: Option<i64>, up_to: Option<i64>) -> Result<(), String> {
+    let which = "user_id = ?1 AND (?2 IS NULL OR id = ?2) AND (?3 IS NULL OR id <= ?3)";
+    let mut c = db.conn()?;
+    let tx = c.transaction().map_err(|e| e.to_string())?;
+    tx.execute(&format!("DELETE FROM notices WHERE {which} AND source IS NULL"), params![user_id, id, up_to])
+        .map_err(|e| e.to_string())?;
+    tx.execute(
+        &format!(
+            "UPDATE notices SET kind = ?4, title = '', data = '{{}}', read_at = COALESCE(read_at, ?5)
+             WHERE {which} AND source IS NOT NULL"
+        ),
+        params![user_id, id, up_to, DELETED, chrono::Utc::now().timestamp()],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    drop(c);
     changed();
     Ok(())
 }
@@ -566,6 +591,11 @@ pub fn mark_notices_read(db: tauri::State<'_, Db>, id: Option<i64>) -> Result<()
 }
 
 #[tauri::command]
+pub fn delete_notices(db: tauri::State<'_, Db>, id: Option<i64>, up_to: Option<i64>) -> Result<(), String> {
+    delete(&db, 0, id, up_to)
+}
+
+#[tauri::command]
 pub fn set_notice_topic(db: tauri::State<'_, Db>, topic: String, enabled: bool) -> Result<(), String> {
     set_topic(&db, 0, &topic, enabled)
 }
@@ -703,6 +733,26 @@ mod tests {
         assert_eq!(list(&db, 0).expect("list").unread, 1);
         mark_read(&db, 0, Some(id)).expect("read");
         assert_eq!(list(&db, 0).expect("list").unread, 0);
+    }
+
+    #[test]
+    fn deleted_notices_do_not_come_back() {
+        let db = Db::in_memory_for_tests();
+        for t in ["Dune", "Shogun"] {
+            download_ended(&db, &download(DownloadStatus::Done, Some(0), t));
+        }
+        leave_from(&db, 0, "household_waiting", "Fallout", &json!({}), "household#1").expect("leave");
+        let ids: Vec<i64> = list(&db, 0).expect("list").notices.iter().map(|n| n.id).collect();
+        delete(&db, 7, Some(ids[0]), None).expect("not theirs");
+        assert_eq!(list(&db, 0).expect("list").notices.len(), 3);
+        delete(&db, 0, Some(ids[1]), None).expect("one");
+        assert_eq!(list(&db, 0).expect("list").unread, 2);
+        // One more arrives before they confirm: it stays.
+        download_ended(&db, &download(DownloadStatus::Done, Some(0), "Andor"));
+        delete(&db, 0, None, Some(ids[0])).expect("all");
+        leave_from(&db, 0, "household_waiting", "Fallout", &json!({}), "household#1").expect("again");
+        let l = list(&db, 0).expect("list");
+        assert_eq!((l.unread, l.notices.len(), l.notices[0].title.as_str()), (1, 1, "Andor"));
     }
 
     #[test]

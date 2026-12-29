@@ -264,6 +264,7 @@ export const WEB_ROUTES: Record<
   // The bell
   get_notices: ["GET", "/notices"],
   mark_notices_read: (a) => ["POST", "/notices/read", { id: a.id ?? null }],
+  delete_notices: (a) => ["POST", "/notices/delete", { id: a.id ?? null, up_to: a.upTo ?? null }],
   set_notice_topic: (a) => ["PUT", "/notices/topics", { topic: a.topic, enabled: a.enabled }],
   get_plex_account: ["GET", "/plex"],
   start_plex_login: ["POST", "/plex/login"],

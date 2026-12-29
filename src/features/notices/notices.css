@@ -100,7 +100,73 @@
   font-size: 14px;
 }
 
+.notice-row {
+  position: relative;
+  border-radius: var(--radius);
+  overflow: hidden;
+  /* Sideways is ours, up and down scrolls the list. */
+  touch-action: pan-y;
+}
+
+.notice-behind {
+  position: absolute;
+  /* Not under the left corners, where the red would show through. */
+  inset: 0 0 0 40px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 22px;
+  background: color-mix(in srgb, var(--color-danger) 45%, var(--color-surface));
+  color: white;
+  transition: background 0.15s ease;
+}
+
+.notice-behind.is-ready {
+  background: var(--color-danger);
+}
+
+/* Opaque, to cover the red while it slides. */
+.notice-slide {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  background: var(--color-surface);
+}
+
+.notice-remove {
+  flex-shrink: 0;
+  width: 32px;
+  height: 36px;
+  margin-top: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+/* Not on touch: it would stay lit on the row that takes its place. */
+@media (hover: hover) {
+  .notice-remove:hover {
+    background: var(--color-surface-2);
+    color: var(--color-danger);
+  }
+}
+
+@media (pointer: coarse) {
+  .notice-remove {
+    width: 40px;
+    height: 44px;
+    margin-top: -3px;
+  }
+}
+
 .notice {
+  min-width: 0;
   width: 100%;
   display: flex;
   align-items: flex-start;
