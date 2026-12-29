@@ -101,6 +101,8 @@ export interface PeticionesStatus {
   role: string | null;
   /** They have no account of their own and ask with an admin's. */
   through?: PeticionesThrough;
+  /** They ask through an admin, connected or not: never offer signing in. */
+  guest?: boolean;
 }
 
 export interface PeticionesThrough {
@@ -170,8 +172,19 @@ export function mergeRequests(lists: Peticion[][], sort: PeticionesSort): Petici
  *  caller is already in through another FTP account. */
 export function linksToOffer(links: PeticionesStatus[]): number[] {
   const seen = new Set(links.filter((l) => l.connected).map((l) => l.server_url));
-  return links.filter((l) => !seen.has(l.server_url) && seen.add(l.server_url)).map((l) => l.account_id);
+  return links.filter((l) => !l.guest && !seen.has(l.server_url) && seen.add(l.server_url)).map((l) => l.account_id);
 }
+
+/** Everywhere they ask through an admin: nothing about signing in is for them. */
+export function isGuest(links: PeticionesStatus[]): boolean {
+  return links.length > 0 && links.every((l) => l.guest);
+}
+
+/** Why a guest can't ask yet. */
+export const GUEST_WAITS = {
+  es: "Falta que quien administra BoxTeam conecte su cuenta de peticiones.",
+  en: "Whoever runs BoxTeam still has to connect their requests account.",
+};
 
 /** The FTP accounts where this person still has no Telegram: those to sign in
  *  on, and those in use through a password. Staff do it in the dashboard. */

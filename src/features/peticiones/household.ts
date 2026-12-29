@@ -4,8 +4,7 @@ import { onBackendChange } from "../../lib/backendEvents";
 import { call, isTauri } from "../../lib/transport";
 import { errorMessage, type PeticionQuality } from "./types";
 
-/** Asking through an admin's account, for the users of this install who have
- *  no Telegram. Only in web mode: the desktop app has no users. */
+/** Asking through an admin's account, for the users of this install. Only in web mode: the desktop app has no users. */
 export const HOUSEHOLD_EVENT = "boxteam:household";
 
 /** "off" = with their own Telegram; the others ask in the admin's name. */
@@ -13,8 +12,8 @@ export type HouseholdMode = "off" | "approval" | "direct";
 
 export interface HouseholdPermission {
   user_id: number;
-  approval: boolean;
-  /** Email of the admin in whose name they ask. */
+  mode: HouseholdMode;
+  /** Email of the admin in whose name they ask; "" when there is none. */
   granted_by: string;
   /** false: that admin has no account connected, so nothing can be asked. */
   connected: boolean;
@@ -43,9 +42,9 @@ export function shortName(email: string): string {
   return email.split("@")[0] || email;
 }
 
-export function modeOf(p: HouseholdPermission | undefined): HouseholdMode {
-  if (!p) return "off";
-  return p.approval ? "approval" : "direct";
+/** How a new user asks when nobody chooses: as the backend does. */
+export function defaultMode(role: string): HouseholdMode {
+  return role === "admin" ? "off" : "approval";
 }
 
 /** Mounted once: every open view hears that an ask or a permission changed. */

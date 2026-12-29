@@ -109,6 +109,9 @@ pub struct PeticionesStatus {
     /// No account of their own: they ask with an admin's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<Through>,
+    /// They ask through an admin: signing in is not offered to them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guest: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -468,7 +471,8 @@ pub async fn status(db: &Db, who: Who) -> Result<PeticionesStatus, PetError> {
         other => other?,
     };
     let account = if url.is_empty() { None } else { current_account(db, who, &url)? };
-    if account.is_none() && !url.is_empty() {
+    let guest = account.is_none() && crate::household::is_guest(db, who.user_id).map_err(PetError::Upstream)?;
+    if guest && !url.is_empty() {
         if let Some(s) = crate::household::sponsor(db, who, &url).map_err(PetError::Upstream)? {
             return Ok(PeticionesStatus {
                 account_id: who.account_id,
@@ -477,6 +481,7 @@ pub async fn status(db: &Db, who: Who) -> Result<PeticionesStatus, PetError> {
                 username: None,
                 role: Some("user".to_string()),
                 through: Some(Through { username: s.username, approval: s.approval }),
+                guest,
             });
         }
     }
@@ -484,6 +489,7 @@ pub async fn status(db: &Db, who: Who) -> Result<PeticionesStatus, PetError> {
         account_id: who.account_id,
         server_url: url,
         through: None,
+        guest,
         connected: account.is_some(),
         username: account.as_ref().map(|a| a.username.clone()),
         role: account.map(|a| a.role),

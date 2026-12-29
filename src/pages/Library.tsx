@@ -121,6 +121,7 @@ import { openTelegramLink } from "../features/peticiones/telegramPrompt";
 import { onStored, personalChanged } from "../lib/personalChanged";
 import { withoutExcluded } from "../utils/exclusions";
 import { libraryKeys as buildLibraryKeys } from "../features/discover/discoverState";
+import { isGuest } from "../features/peticiones/types";
 import { useHouseholdEvents } from "../features/peticiones/household";
 import { lastList } from "../features/lists/lastOpenList";
 import { usePeticionesLinks } from "../features/peticiones/usePeticionesAccount";
@@ -1323,7 +1324,7 @@ export default function Library({
   }, [peticiones.loading, peticiones.links.length]);
   const peticionesOpen = usePeticionesOpenCount(peticiones.connected);
   // Someone who asks with an admin's account has no lists of their own to see.
-  const listsTabVisible = peticionesTabVisible && (peticiones.connected.length === 0 || peticiones.own.length > 0);
+  const listsTabVisible = peticionesTabVisible && (peticiones.own.length > 0 || (peticiones.connected.length === 0 && !isGuest(peticiones.links)));
   const visibleTabs = useMemo(
     () =>
       TABS.filter(

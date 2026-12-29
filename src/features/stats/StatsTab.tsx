@@ -7,7 +7,7 @@ import { formInputStandard, selectChevron } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { useFtpAccounts } from "../accounts/accountsStore";
 import { openTelegramLink } from "../peticiones/telegramPrompt";
-import type { PeticionesStatus } from "../peticiones/types";
+import { isGuest, linksToOffer, type PeticionesStatus } from "../peticiones/types";
 import { useTelegramLogin } from "../peticiones/useTelegramLogin";
 import { SkeletonStats } from "../../components/Skeletons";
 import { TransferBody, TransferEmpty, TransferFilterChips, TransferToolbar } from "../transfers/TransferUI";
@@ -76,8 +76,10 @@ export default function StatsTab({
   const ftpAccounts = useFtpAccounts();
   const { downloads, groups, loading, error, refresh, setNamed } = useStats(accounts);
   /** Where to offer signing in while there is no account yet. */
-  const offer = accounts.length === 0 ? links[0]?.account_id ?? null : null;
+  const offer = accounts.length === 0 ? linksToOffer(links)[0] ?? null : null;
   const telegram = useTelegramLogin(offer);
+  /** The group's need an account of one's own, and nobody offers them one. */
+  const guest = accounts.length === 0 && isGuest(links);
 
   const account = chosen != null && accounts.includes(chosen) ? chosen : accounts[0] ?? null;
   const answer = account != null ? groups.get(account) : undefined;
@@ -224,7 +226,7 @@ export default function StatsTab({
             active={view}
             onChange={setView}
             chips={[
-              { id: "group", label: es ? "Grupo" : "Group" },
+              ...(guest ? [] : [{ id: "group" as const, label: es ? "Grupo" : "Group" }]),
               { id: "mine", label: es ? "Mías" : "Mine" },
               { id: "year", label: es ? "Resumen" : "Review" },
             ]}

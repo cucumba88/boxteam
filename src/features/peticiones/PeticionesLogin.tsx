@@ -8,7 +8,7 @@ import { useFtpAccounts } from "../accounts/accountsStore";
 import { accountCard } from "../accounts/AccountRow";
 import { AccountDot } from "../accounts/AccountTag";
 import { openTelegramLink } from "./telegramPrompt";
-import { isStaffRole, type PeticionesStatus } from "./types";
+import { GUEST_WAITS, isStaffRole, type PeticionesStatus } from "./types";
 import { usePeticionesAccount } from "./usePeticionesAccount";
 import { useTelegramLogin } from "./useTelegramLogin";
 import { usePeticionesProfiles } from "./usePeticionesProfiles";
@@ -58,7 +58,9 @@ export default function PeticionesLogin({
   /** With an account of their own, and not an admin's. */
   const connected = Boolean(account.status?.connected) && !through;
   const profile = usePeticionesProfiles(useMemo(() => (connected ? [accountId] : []), [connected, accountId])).get(accountId) ?? null;
-  const telegram = useTelegramLogin(serverUrl && !connected ? accountId : null, serverUrl);
+  /** An admin asks for them: nothing to sign in to. */
+  const guest = Boolean(account.status?.guest);
+  const telegram = useTelegramLogin(serverUrl && !account.loading && !connected && !guest ? accountId : null, serverUrl);
   /** Accounts from before Telegram sign-in, and staff: the form instead of the button. */
   const [byHand, setByHand] = useState(false);
 
@@ -91,10 +93,7 @@ export default function PeticionesLogin({
         <span style={{ fontSize: 13.5, lineHeight: 1.5, color: "var(--color-text)" }}>
           {es ? "Pides en nombre de " : "You ask in the name of "}
           <strong>{through.username}</strong>
-          {through.approval ? (es ? ", con aprobación. " : ", with approval. ") : ". "}
-          <span style={{ color: "var(--color-text-muted)" }}>
-            {es ? "Si prefieres pedir con tu nombre, conecta tu cuenta." : "To ask in your own name, connect your account."}
-          </span>
+          {through.approval ? (es ? ", con aprobación." : ", with approval.") : "."}
         </span>
       )}
 
@@ -102,6 +101,8 @@ export default function PeticionesLogin({
         <span style={sub}>
           {es ? "Sin dirección. Si este FTP tiene peticiones, ponla al editar la cuenta." : "No address. If this FTP has requests, set it when editing the account."}
         </span>
+      ) : guest ? (
+        !through && <span style={sub}>{es ? GUEST_WAITS.es : GUEST_WAITS.en}</span>
       ) : status && connected ? (
         <div style={{ display: "grid", gap: 12 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>

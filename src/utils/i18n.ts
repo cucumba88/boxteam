@@ -285,7 +285,7 @@ const messages = {
     es: "El canal de Telegram de esta cuenta se configura en Ajustes → Avisos.",
     en: "This account's Telegram channel is set up in Settings → Notifications.",
   },
-  "accounts.mineDescription": { es: "Conecta tu Telegram en cada una para pedir títulos y votar.", en: "Connect your Telegram on each one to ask for titles and vote." },
+  "accounts.mineDescription": { es: "Con qué cuenta pides títulos y votas en cada una.", en: "The account you ask for titles and vote with on each one." },
   "accounts.mineNone": { es: "Ninguna tiene peticiones. Las activa un administrador.", en: "None has requests. An admin can turn them on." },
   "accounts.boxteamUrl": { es: "Dirección de peticiones", en: "Requests address" },
   "accounts.boxteamUrlHint": {

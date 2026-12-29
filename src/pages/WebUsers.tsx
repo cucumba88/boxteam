@@ -13,7 +13,7 @@ import { useAuth, type WebUser } from "../lib/AuthContext";
 import { apiBase, call, getToken } from "../lib/transport";
 import { formInputStandard, formSelectStandard } from "../lib/formStyles";
 import { useIsMobile } from "../hooks/useIsMobile";
-import { modeOf, shortName, type HouseholdMode, type HouseholdPermission } from "../features/peticiones/household";
+import { defaultMode, shortName, type HouseholdMode, type HouseholdPermission } from "../features/peticiones/household";
 import { errorMessage } from "../features/peticiones/types";
 import { usePeticionesLinks } from "../features/peticiones/usePeticionesAccount";
 
@@ -21,7 +21,8 @@ interface CreateForm {
   email: string;
   password: string;
   role: string;
-  asks: HouseholdMode;
+  /** Unset until it is picked: the default of the role. */
+  asks?: HouseholdMode;
 }
 interface EditForm {
   email?: string;
@@ -69,7 +70,6 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
     email: "",
     password: "",
     role: "user",
-    asks: "off",
   });
   const [permissions, setPermissions] = useState<HouseholdPermission[]>([]);
   const { links, own } = usePeticionesLinks();
@@ -119,8 +119,8 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
         setError(d.error);
         return;
       }
-      if (asks !== "off") await saveAsks(((await r.json()) as WebUser).id, asks);
-      setForm({ email: "", password: "", role: "user", asks: "off" });
+      if (asks) await saveAsks(((await r.json()) as WebUser).id, asks);
+      setForm({ email: "", password: "", role: "user" });
       setCreating(false);
       load();
     } catch {
@@ -159,7 +159,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
         setError(d.error);
         return;
       }
-      if (asks && asks !== modeOf(permissions.find((p) => p.user_id === id))) await saveAsks(id, asks);
+      if (asks && asks !== permissions.find((p) => p.user_id === id)?.mode) await saveAsks(id, asks);
       setEditId(null);
       load();
     } catch {
@@ -505,7 +505,7 @@ export default function WebUsers({ onBack }: WebUsersProps = {}) {
             />
             {canAsk && (
               <AsksField
-                value={form.asks}
+                value={form.asks ?? defaultMode(form.role)}
                 connected={own.length > 0}
                 onChange={(asks) => setForm((f) => ({ ...f, asks }))}
               />
@@ -940,10 +940,10 @@ function UserCard({
         </div>
         {canAsk && !isMe && (
           <AsksField
-            value={editForm.asks ?? modeOf(permission)}
+            value={editForm.asks ?? permission?.mode ?? defaultMode(user.role)}
             // Someone else's permission keeps working with their account.
             connected={connected || (editForm.asks == null && permission?.connected === true)}
-            grantedBy={permission && permission.granted_by !== meEmail ? shortName(permission.granted_by) : undefined}
+            grantedBy={permission?.granted_by && permission.granted_by !== meEmail ? shortName(permission.granted_by) : undefined}
             onChange={(asks) => onEditChange({ ...editForm, asks })}
           />
         )}
@@ -1060,7 +1060,7 @@ function UserCard({
             />
             {user.is_active ? "Activo" : "Inactivo"}
           </span>
-          {permission && (
+          {permission && permission.mode !== "off" && (
             <span
               title={permission.connected ? undefined : "Esa cuenta no está conectada: no puede pedir nada"}
               style={{
@@ -1073,7 +1073,7 @@ function UserCard({
                 whiteSpace: "nowrap",
               }}
             >
-              {permission.approval ? "Pide con aprobación" : "Pide sin aprobación"}
+              {permission.mode === "approval" ? "Pide con aprobación" : "Pide sin aprobación"}
             </span>
           )}
         </div>
