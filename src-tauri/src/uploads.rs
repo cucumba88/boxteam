@@ -79,6 +79,10 @@ pub struct UploadItem {
     /// The upload answers a request: detected or marked in the upload form.
     #[serde(default)]
     pub peticion: Option<PeticionMark>,
+    /// Free text written in the upload form for the Telegram announcement
+    /// (see `clean_note`). A season batch carries it on every episode.
+    #[serde(default)]
+    pub note: Option<String>,
     /// The app quit while this upload was running. Its saved byte count may
     /// lag behind what the server got, so the next start resumes from any
     /// prefix of this file the server kept (see `ftp::upload_file`).
@@ -95,6 +99,19 @@ pub struct UploadItem {
     pub season: Option<u8>,
     #[serde(default)]
     pub episode: Option<u8>,
+}
+
+/// Longest note accepted, so the announcement still fits a photo caption.
+/// Same limit as `MAX_UPLOAD_NOTE` in the upload form.
+pub const NOTE_MAX_CHARS: usize = 300;
+
+/// Note as it is announced: no blank lines or stray spaces, capped, and
+/// `None` when nothing is left.
+pub fn clean_note(raw: &str) -> Option<String> {
+    let lines: Vec<&str> = raw.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let note: String = lines.join("\n").chars().take(NOTE_MAX_CHARS).collect();
+    let note = note.trim_end();
+    (!note.is_empty()).then(|| note.to_string())
 }
 
 /// Who is behind the request an upload answers, for its Telegram card.
@@ -277,6 +294,7 @@ impl UploadQueue {
             bit_depth: None,
             season_finale: false,
             peticion: None,
+            note: None,
             interrupted: false,
             series_key: None,
             season: None,
@@ -712,6 +730,13 @@ pub type SharedUploadQueue = Arc<Mutex<UploadQueue>>;
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn note_is_tidied_and_capped() {
+        assert_eq!(clean_note("  hola \r\n\n\n  y adiós\n"), Some("hola\ny adiós".into()));
+        assert_eq!(clean_note(" \n "), None);
+        assert_eq!(clean_note(&"ñ".repeat(500)).unwrap().chars().count(), NOTE_MAX_CHARS);
+    }
 
     fn add(q: &mut UploadQueue, name: &str, size: u64, group: Option<&str>) -> u64 {
         q.add(

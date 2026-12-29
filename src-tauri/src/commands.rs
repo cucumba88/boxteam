@@ -5600,6 +5600,20 @@ fn spawn_upload_job(
                         let bit_depth = bit_depth
                             .or_else(|| crate::parser::detect_bit_depth(&filename));
 
+                        let (marked_finale, peticion, note) = {
+                            let q = upload_queue.lock().unwrap();
+                            q.items.iter().find(|i| i.id == id)
+                                .map(|i| (i.season_finale, i.peticion.clone(), i.note.clone()))
+                                .unwrap_or((false, None, None))
+                        };
+                        let peticion = peticion.filter(|_| config.telegram_request_done);
+                        // The note is said once: in the fulfilled request
+                        // message when there will be one, else on the card.
+                        let (card_note, request_note) = match peticion {
+                            Some(_) => (None, note),
+                            None => (note, None),
+                        };
+
                         let notice = un::UploadNotice {
                             kind,
                             title: display_title,
@@ -5632,6 +5646,7 @@ fn spawn_upload_job(
                             }),
                             tmdb_id,
                             dest: dest_display.clone(),
+                            note: card_note,
                         };
                         let msg = un::build_upload_caption(&notice, un::CAPTION_LIMIT);
 
@@ -5664,23 +5679,17 @@ fn spawn_upload_job(
 
                         match notify_result {
                             Ok(message_id) => {
-                                let (marked, peticion) = {
-                                    let q = upload_queue.lock().unwrap();
-                                    q.items.iter().find(|i| i.id == id)
-                                        .map(|i| (i.season_finale, i.peticion.clone()))
-                                        .unwrap_or((false, None))
-                                };
-                                let peticion = peticion.filter(|_| config.telegram_request_done);
                                 if config.telegram_season_finale
-                                    && is_finale_upload(&config.tmdb_api_key, &notice, marked).await
+                                    && is_finale_upload(&config.tmdb_api_key, &notice, marked_finale).await
                                 {
                                     send_season_finale(
                                         &tg_token, &tg_chat, &notice, peticion.as_ref(),
-                                        poster_url.as_deref(), message_id,
+                                        request_note.as_deref(), poster_url.as_deref(), message_id,
                                     ).await;
                                 } else if let Some(mark) = &peticion {
                                     send_request_done(
-                                        &tg_token, &tg_chat, &notice, mark, poster_url.as_deref(), message_id,
+                                        &tg_token, &tg_chat, &notice, mark,
+                                        request_note.as_deref(), poster_url.as_deref(), message_id,
                                     ).await;
                                 }
                             }
@@ -5762,12 +5771,16 @@ async fn send_season_finale(
     chat_id: &str,
     notice: &crate::upload_notify::UploadNotice,
     peticion: Option<&crate::uploads::PeticionMark>,
+    note: Option<&str>,
     poster_url: Option<&str>,
     reply_to: Option<i64>,
 ) {
     let mut text = crate::upload_notify::build_season_finale(notice);
     if let Some(mark) = peticion {
         text.push_str(&format!("\n🙋 {}", crate::upload_notify::request_line(mark)));
+    }
+    if let Some(note) = note {
+        text.push_str(&format!("\n\n{}", crate::upload_notify::note_line(note)));
     }
     if let Some(url) = poster_url {
         match crate::telegram::send_finale_card(token, chat_id, url, &text, reply_to).await {
@@ -5787,16 +5800,17 @@ async fn send_request_done(
     chat_id: &str,
     notice: &crate::upload_notify::UploadNotice,
     mark: &crate::uploads::PeticionMark,
+    note: Option<&str>,
     poster_url: Option<&str>,
     reply_to: Option<i64>,
 ) {
     if let Some(url) = poster_url {
-        match crate::telegram::send_request_card(token, chat_id, url, notice, mark, reply_to).await {
+        match crate::telegram::send_request_card(token, chat_id, url, notice, mark, note, reply_to).await {
             Ok(_) => return,
             Err(e) => eprintln!("[upload] request card failed, sending text only: {e}"),
         }
     }
-    let text = crate::upload_notify::build_request_done(notice, mark, true);
+    let text = crate::upload_notify::build_request_done(notice, mark, note, true);
     if let Err(e) = crate::telegram::send_message_replying(token, chat_id, &text, reply_to).await {
         eprintln!("[upload] request notify failed: {e}");
     }
@@ -5825,6 +5839,7 @@ pub async fn queue_upload(
     bit_depth: Option<u8>,
     season_finale: Option<bool>,
     peticion: Option<crate::uploads::PeticionMark>,
+    note: Option<String>,
     account_id: Option<i64>,
     upload_queue: tauri::State<'_, crate::uploads::SharedUploadQueue>,
     db: tauri::State<'_, crate::db::Db>,
@@ -5865,6 +5880,7 @@ pub async fn queue_upload(
         item.bit_depth = bit_depth.filter(|&b| (8..=16).contains(&b));
         item.season_finale = season_finale.unwrap_or(false);
         item.peticion = peticion;
+        item.note = note.as_deref().and_then(crate::uploads::clean_note);
         q.place_new(id);
         q.items.iter().find(|i| i.id == id).cloned().ok_or("Upload not found")?
     };

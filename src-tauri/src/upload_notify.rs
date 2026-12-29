@@ -99,6 +99,9 @@ pub struct UploadNotice {
     pub tmdb_id: Option<i64>,
     /// Destination folder as shown to people (already shortened).
     pub dest: String,
+    /// Note written by the uploader. Announced once: here, or in the
+    /// fulfilled request message when there is one.
+    pub note: Option<String>,
 }
 
 /// Minimal HTML escape for Telegram HTML-mode text. Telegram does NOT know
@@ -447,6 +450,9 @@ fn render(n: &UploadNotice, b: Budget) -> String {
     }
 
     let mut blocks: Vec<String> = vec![head.join("\n")];
+    if let Some(note) = &n.note {
+        blocks.push(note_line(note));
+    }
     if !tech.is_empty() {
         blocks.push(tech.join("\n"));
     }
@@ -459,7 +465,7 @@ fn render(n: &UploadNotice, b: Budget) -> String {
 
 /// Caption for the upload card. Always fits `limit` visible chars: the
 /// synopsis shrinks first, then the file name, the audio list and genres go.
-/// Title, tech line, TMDB link and destination are never dropped.
+/// Title, note, tech line, TMDB link and destination are never dropped.
 pub fn build_upload_caption(n: &UploadNotice, limit: usize) -> String {
     let mut b = Budget {
         overview_chars: OVERVIEW_MAX_CHARS,
@@ -548,6 +554,11 @@ pub fn build_new_content_line(n: &UploadNotice) -> String {
     )
 }
 
+/// The uploader's note, the same wherever it is shown.
+pub fn note_line(note: &str) -> String {
+    format!("📝 <b>Nota:</b> {}", html_escape(note))
+}
+
 /// Caption of the season finale card, sent as a reply to the episode's card.
 pub fn build_season_finale(n: &UploadNotice) -> String {
     let (season, last) = match &n.scope {
@@ -565,11 +576,19 @@ pub fn build_season_finale(n: &UploadNotice) -> String {
 /// Text of the fulfilled request message. The card already shows who asked
 /// (`with_names` false); without a card, or when the name couldn't be drawn,
 /// the text says it.
-pub fn build_request_done(n: &UploadNotice, mark: &crate::uploads::PeticionMark, with_names: bool) -> String {
+pub fn build_request_done(
+    n: &UploadNotice,
+    mark: &crate::uploads::PeticionMark,
+    note: Option<&str>,
+    with_names: bool,
+) -> String {
     let season = request_season(&n.scope).map(|s| format!(" · Temporada {s}")).unwrap_or_default();
     let mut out = format!("🙋 <b>{}</b>{}{season}", html_escape(&n.title), year_suffix(&n.year));
     if with_names {
         out.push_str(&format!("\n{}", request_line(mark)));
+    }
+    if let Some(note) = note {
+        out.push_str(&format!("\n\n{}", note_line(note)));
     }
     out
 }
@@ -660,6 +679,7 @@ pub fn sample_notice() -> UploadNotice {
         }),
         tmdb_id: Some(693_134),
         dest: "Compartida/Películas/4K/Dune Parte dos (2024)".into(),
+        note: None,
     }
 }
 
@@ -860,6 +880,7 @@ mod tests {
             tmdb: None,
             tmdb_id: None,
             dest: "Compartida/Películas".into(),
+            note: None,
         }
     }
 
@@ -1072,6 +1093,35 @@ mod tests {
     }
 
     #[test]
+    fn note_goes_under_the_title_and_survives_a_tight_budget() {
+        let mut n = movie();
+        n.note = Some("En Peticiones <1 semana> & fuera\nSegunda línea".into());
+        let c = build_upload_caption(&n, CAPTION_LIMIT);
+        let note = "\n\n📝 <b>Nota:</b> En Peticiones &lt;1 semana&gt; &amp; fuera\nSegunda línea\n\n🎞️";
+        assert!(c.contains(note), "{c}");
+
+        n.note = Some("ñ".repeat(crate::uploads::NOTE_MAX_CHARS));
+        n.tmdb.as_mut().unwrap().overview = Some("palabra ".repeat(400));
+        let c = build_upload_caption(&n, CAPTION_LIMIT);
+        assert!(visible_len(&c) <= CAPTION_LIMIT, "{}", visible_len(&c));
+        assert!(c.contains(n.note.as_deref().unwrap()), "{c}");
+        assert!(c.contains("Ver en TMDB"), "{c}");
+    }
+
+    #[test]
+    fn note_closes_the_fulfilled_request_message() {
+        let mark = crate::uploads::PeticionMark { asked_by: Some("ana".into()), others: 0 };
+        let mut n = bare(MediaKind::Movie, "Fargo");
+        n.year = Some("1996".into());
+        assert_eq!(
+            build_request_done(&n, &mark, Some("En Peticiones durante 1 semana"), false),
+            "🙋 <b>Fargo</b> (1996)\n\n📝 <b>Nota:</b> En Peticiones durante 1 semana"
+        );
+        assert!(build_request_done(&n, &mark, Some("x"), true)
+            .ends_with("la pidió ana\n\n📝 <b>Nota:</b> x"));
+    }
+
+    #[test]
     fn season_finale_caption() {
         let mut n = sample_notice();
         n.title = "Fargo & Co".into();
@@ -1095,15 +1145,15 @@ mod tests {
         let mark = |name: &str, others| PeticionMark { asked_by: Some(name.into()), others };
         let mut n = bare(MediaKind::Movie, "Fargo & Co");
         n.year = Some("1996".into());
-        assert_eq!(build_request_done(&n, &mark("ana", 3), false), "🙋 <b>Fargo &amp; Co</b> (1996)");
+        assert_eq!(build_request_done(&n, &mark("ana", 3), None, false), "🙋 <b>Fargo &amp; Co</b> (1996)");
         assert_eq!(
-            build_request_done(&n, &mark("<ana>", 3), true),
+            build_request_done(&n, &mark("<ana>", 3), None, true),
             "🙋 <b>Fargo &amp; Co</b> (1996)\nPetición cumplida: la pidió &lt;ana&gt; y la votaron 3 más"
         );
         n.scope = Scope::Batch { seasons: vec![2, 2], files: 2 };
-        assert!(build_request_done(&n, &mark("ana", 0), false).ends_with(" · Temporada 2"));
+        assert!(build_request_done(&n, &mark("ana", 0), None, false).ends_with(" · Temporada 2"));
         n.scope = Scope::Batch { seasons: vec![1, 2], files: 2 };
-        assert!(!build_request_done(&n, &mark("ana", 0), false).contains("Temporada"));
+        assert!(!build_request_done(&n, &mark("ana", 0), None, false).contains("Temporada"));
         assert_eq!(request_line(&mark("ana", 1)), "Petición cumplida: la pidió ana y la votó 1 más");
         assert_eq!(request_line(&mark("ana", 0)), "Petición cumplida: la pidió ana");
         assert_eq!(request_line(&PeticionMark::default()), "Petición cumplida");

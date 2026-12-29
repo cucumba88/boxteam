@@ -475,7 +475,8 @@ pub const TELEGRAM_CAPTION_LIMIT: usize = 1024;
 /// cut at the last newline before the limit so we don't slice an open HTML
 /// tag in half; falls back to a hard char cut. Appends `…` when trimmed.
 fn truncate_caption(caption: &str) -> String {
-    if caption.chars().count() <= TELEGRAM_CAPTION_LIMIT {
+    // Telegram counts the visible text, not the tags.
+    if crate::upload_notify::visible_len(caption) <= TELEGRAM_CAPTION_LIMIT {
         return caption.to_string();
     }
     // Reserve 1 char for the ellipsis.
@@ -564,6 +565,7 @@ pub async fn send_request_card(
     poster_url: &str,
     notice: &crate::upload_notify::UploadNotice,
     mark: &crate::uploads::PeticionMark,
+    note: Option<&str>,
     reply_to: Option<i64>,
 ) -> Result<Option<i64>, String> {
     let poster = download_poster(poster_url).await?;
@@ -571,7 +573,7 @@ pub async fn send_request_card(
     let card = tokio::task::spawn_blocking(move || crate::request_card::render(&poster, &who))
         .await
         .map_err(|e| format!("Request card task failed: {e}"))??;
-    let caption = crate::upload_notify::build_request_done(notice, mark, !card.names_shown);
+    let caption = crate::upload_notify::build_request_done(notice, mark, note, !card.names_shown);
     upload_photo(token, chat_id, card.jpeg, &caption, reply_to).await
 }
 
@@ -752,5 +754,8 @@ mod tests {
     #[test]
     fn truncate_caption_keeps_short_text() {
         assert_eq!(truncate_caption("hola"), "hola");
+        // Tags don't count towards the limit.
+        let tagged = format!("<b>{}</b>\nfin", "a".repeat(TELEGRAM_CAPTION_LIMIT - 4));
+        assert_eq!(truncate_caption(&tagged), tagged);
     }
 }

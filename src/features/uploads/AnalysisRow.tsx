@@ -19,6 +19,7 @@ import { isTvType } from "../../utils/mediaKind";
 import Toggle from "../../components/Toggle";
 import FilenameBuilder from "./FilenameBuilder";
 import FtpDirPicker from "./FtpDirPicker";
+import NoteField from "./NoteField";
 import PeticionField from "./PeticionField";
 import { usePeticionMark } from "./usePeticionMark";
 import {
@@ -362,6 +363,9 @@ interface AnalysisRowProps {
   earlierEpisodes: EpisodeRef[];
   /** The request this upload answers, or null. */
   onPeticionChange: (path: string, mark: PeticionMark | null) => void;
+  /** Note for the Telegram announcement. */
+  note: string;
+  onNoteChange: (path: string, note: string) => void;
 }
 
 const MEDIA_TYPES: MediaType[] = ["movie", "classic", "tv", "classic_tv", "documentary"];
@@ -398,6 +402,8 @@ export default function AnalysisRow({
   resolution,
   earlierEpisodes,
   onPeticionChange,
+  note,
+  onNoteChange,
   accountId,
 }: AnalysisRowProps) {
   const { path, filename, info, error } = result;
@@ -2071,6 +2077,8 @@ export default function AnalysisRow({
           </div>
 
           {peticiones && <PeticionField state={peticionMark} />}
+
+          <NoteField value={note} onChange={(text) => onNoteChange(path, text)} />
 
           {/* TV season episode plan — shows the flat upload structure with renamed filenames */}
           {isTv && (
