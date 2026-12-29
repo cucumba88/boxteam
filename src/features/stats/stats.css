@@ -466,8 +466,8 @@ button.stats-rail-title {
 .stats-rail {
   display: flex;
   gap: 14px;
-  margin: 0 -1.5rem;
-  padding: 2px 1.5rem 6px;
+  margin: 0 calc(-1 * var(--page-x));
+  padding: 2px var(--page-x) 6px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -801,8 +801,8 @@ h3.stats-card-title {
     grid-template-columns: none;
     grid-auto-flow: column;
     grid-auto-columns: 132px;
-    margin-inline: -1.5rem;
-    padding: 0 1.5rem 4px;
+    margin-inline: calc(-1 * var(--page-x));
+    padding: 0 var(--page-x) 4px;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
@@ -819,7 +819,8 @@ h3.stats-card-title {
 
 .stats-lines {
   display: grid;
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 12px 32px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -828,6 +829,7 @@ h3.stats-card-title {
 
 .stats-lines li {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 6px;
 }
@@ -852,7 +854,7 @@ h3.stats-card-title {
 
 .stats-bars > div {
   display: grid;
-  grid-template-columns: minmax(0, 116px) minmax(0, 1fr);
+  grid-template-columns: clamp(116px, 22%, 280px) minmax(0, 1fr);
   gap: 12px;
   align-items: center;
 }
