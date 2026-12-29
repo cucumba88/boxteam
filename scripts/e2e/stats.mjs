@@ -72,9 +72,11 @@ const group = {
   uploaded: Array.from({ length: 11 }, (_, i) => ({
     media_type: i % 3 ? "movie" : "tv", tmdb_id: 100 + i, season: i % 3 ? null : 1, title: `Subida ${i + 1}`,
     poster_path: i === 4 ? null : `/p${i}.jpg`, created_at: Date.now() / 1000 - (i + 2) * 86400, uploaded_at: Date.now() / 1000 - i * 3600,
+    people: i === 10 ? null : (i * 3) % 7,
   })),
 };
 let downloads = { [month]: period(1), [year]: period(6) };
+let role = "user";
 let named = true;
 let share = true;
 let notices = [];
@@ -100,7 +102,7 @@ let requests = [
   request(100, { title: "Sirat", status: "uploaded", voted_by_me: true, uploaded_at: ago(3) }),
   request(101, { title: "Los domingos", status: "uploaded", voted_by_me: true, uploaded_at: ago(5) }),
   request(1, { title: "Dune: Parte Dos", status: "uploaded", voted_by_me: true, uploaded_at: ago(5) }),
-  request(201, { title: "Andor", votes: 9, created_at: ago(14) }),
+  request(201, { title: "Andor", votes: 9, votes_uhd: 5, votes_hd: 2, created_at: ago(14) }),
   request(202, { title: "Twin Peaks", media_type: "tv", season: 3, votes: 4, created_at: ago(40) }),
   request(203, { votes: 2 }),
   request(204, {}),
@@ -115,7 +117,7 @@ const STATIC = {
   "/api/settings": { ftp_host: "ftp.example.invalid", ftp_root: "/media", tmdb_api_key: "x", default_language: "es", folder_types: "{}" },
   "/api/indexing/status": { running: false },
   "/api/uploads": { paused: false, queue_mode: false, items: [] },
-  "/api/peticiones/accounts": [{ account_id: 1, server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", role: "user" }],
+  "/api/peticiones/accounts": [{ account_id: 1, server_url: "https://peticiones.example.invalid", connected: true, username: "pablo", get role() { return role; } }],
   "/api/peticiones/login": { telegram: false },
   "/api/stats/downloads": mine,
 };
@@ -293,6 +295,35 @@ try {
     assert.match(await page.locator(".stats-hero").innerText(), /Lo último[\s\S]*Dune/);
     assert.equal(await page.locator(".stats-rail li").count(), 6);
     await fits();
+  });
+  await check("who only asks has no tab to upload; who manages them does", async () => {
+    assert.equal(await tab("Para subir").count(), 0);
+    role = "admin";
+    await open();
+    await tab("Para subir").click();
+    const next = page.getByRole("region", { name: "Qué subir ahora" });
+    assert.match(await next.locator("li").first().innerText(), /Andor[\s\S]*10 votos · UHD 5 · HD 2 · espera desde hace 14 días/);
+    const went = page.getByRole("region", { name: "Cómo ha ido lo que se ha subido" });
+    await went.getByRole("button", { name: "Ver las 10" }).click();
+    const people = await went.locator(".stats-people").allInnerTexts();
+    assert.deepEqual([people.length, people[0], people[1]], [10, "Nadie aún", "3 personas"]);
+    assert.match(await page.locator(".stats-figures").innerText(), /8 de 10/);
+    await went.getByRole("button", { name: "Ver menos" }).click();
+    await fits();
+    await shot("subir", mobile ? 2000 : 1500);
+    await next.getByRole("button", { name: "Ver la petición de Andor" }).click();
+    await page.locator(".stats-tab").waitFor({ state: "detached" });
+    assert.match(page.url(), /peticiones/);
+    await page.goBack();
+    await went.waitFor();
+    // An older server doesn't say how many.
+    const all = group.uploaded;
+    group.uploaded = all.map(({ people: _people, ...u }) => u);
+    await open();
+    await tab("Para subir").click();
+    await page.getByText(/Saldrá cuando se actualice el servidor/).waitFor();
+    group.uploaded = all;
+    await tab("Mías").click();
   });
   await check("the year, one fact at a time", async () => {
     await tab("Resumen").click();

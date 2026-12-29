@@ -55,6 +55,19 @@ export function toVote(requests: Peticion[]): Peticion[] {
     .sort((a, b) => b.votes - a.votes || a.created_at - b.created_at || requestKey(a).localeCompare(requestKey(b)));
 }
 
+/** What to upload first: most voted, then the longest wait. */
+export function toUpload(requests: Peticion[]): Peticion[] {
+  return requests
+    .filter((r) => isOpen(r.status) && !r.waiting)
+    .sort((a, b) => b.votes - a.votes || a.created_at - b.created_at || requestKey(a).localeCompare(requestKey(b)));
+}
+
+/** Uploads whose downloads can be told, and how many of them have any. */
+export function downloadedUploads(uploaded: UploadedTitle[]): { known: UploadedTitle[]; some: number } {
+  const known = uploaded.filter((u) => u.people != null);
+  return { known, some: known.filter((u) => (u.people ?? 0) > 0).length };
+}
+
 export interface Waits {
   total: number;
   /** Seconds within which half, and 8 out of 10, were uploaded. */
