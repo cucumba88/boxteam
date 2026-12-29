@@ -930,3 +930,8 @@ h3.stats-card-title {
   margin-inline: -16px;
   padding-inline: 16px;
 }
+
+.stats-people {
+  flex-shrink: 0;
+  font-weight: 600;
+}

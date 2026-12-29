@@ -261,8 +261,8 @@ function ShareCard({ es, shown, onShown }: { es: boolean; shown: boolean; onShow
       </div>
       <p className="stats-muted">
         {es
-          ? "Se envía el título, el tamaño, la calidad y el día y la hora aproximada de cada descarga nueva. El servidor de tu grupo solo guarda sumas: ni quién eres ni tu IP. Un título sale cuando lo han descargado dos personas, o una si participan tres o más, y nunca con quién. Si lo desactivas, dejas de sumar, pero lo ya sumado no se puede quitar porque no sabemos cuál es tuyo."
-          : "We send the title, size, quality, and the day and approximate time of each new download. Your group's server only keeps sums: not who you are nor your IP. A title shows up once two people have downloaded it, or one when three or more take part, and never with who. If you switch it off you stop adding, but what was already added can't be taken out because we don't know which is yours."}
+          ? "Se envía el título, el tamaño, la calidad y el día y la hora aproximada de cada descarga nueva. El servidor de tu grupo solo guarda sumas: ni quién eres ni tu IP. Un título sale cuando lo han descargado dos personas, o una si participan tres o más, y nunca con quién. De lo que se sube también se ve cuánta gente lo ha descargado, con la misma regla: con menos de tres no se dice si ha sido una o ninguna. Si lo desactivas, dejas de sumar, pero lo ya sumado no se puede quitar porque no sabemos cuál es tuyo."
+          : "We send the title, size, quality, and the day and approximate time of each new download. Your group's server only keeps sums: not who you are nor your IP. A title shows up once two people have downloaded it, or one when three or more take part, and never with who. Uploads also say how many people downloaded them, by the same rule: with fewer than three taking part, nobody is told whether it was one or none. If you switch it off you stop adding, but what was already added can't be taken out because we don't know which is yours."}
       </p>
     </section>
   );

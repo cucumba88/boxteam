@@ -3364,6 +3364,7 @@ export default function Library({
                   showShare={showStatsShare}
                   onShareShown={() => setShowStatsShare(false)}
                   libraryKeys={discoverLibraryKeys}
+                  canUpload={uploadsTabVisible}
                   onOpenRequests={(key) => {
                     switchTab("peticiones");
                     if (key) setPeticionToOpen(key);

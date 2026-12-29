@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Peticion } from "../peticiones/types";
 import type { Downloaded, Period, TopTitle } from "./types";
-import { biggest, comparedWith, lastDownloads, missing, periodBefore, readyToDownload, toVote, waits, waitsText } from "./useful";
+import { biggest, comparedWith, downloadedUploads, lastDownloads, missing, periodBefore, readyToDownload, toUpload, toVote, waits, waitsText } from "./useful";
 
 const DAY = 86_400;
 const NOW = 1_800_000_000;
@@ -55,6 +55,20 @@ describe("toVote", () => {
   it("is open, not voted by them, most voted first", () => {
     const list = [ask(1, { status: "pending", voted_by_me: false }), ask(2, { status: "accepted", voted_by_me: false, votes: 4 }), ask(3, { status: "pending" }), ask(4, { voted_by_me: false })];
     expect(toVote(list).map((r) => r.id)).toEqual([2, 1]);
+  });
+});
+
+describe("for who uploads", () => {
+  it("starts with the most voted, mine included, without the ones waiting for a yes", () => {
+    const open = (id: number, over: Partial<Peticion>) => ask(id, { status: "pending", ...over });
+    const list = [open(1, { created_at: NOW - DAY }), open(2, { votes: 3 }), open(3, {}), ask(4), open(-5, { waiting: true })];
+    expect(toUpload(list).map((r) => r.id)).toEqual([2, 3, 1]);
+  });
+
+  it("tells nobody yet from not known", () => {
+    const up = (people?: number | null) => ({ media_type: "movie" as const, tmdb_id: 1, season: null, title: "", poster_path: null, created_at: 0, uploaded_at: 0, people });
+    const { known, some } = downloadedUploads([up(3), up(0), up(null), up()]);
+    expect([known.length, some]).toEqual([2, 1]);
   });
 });
 

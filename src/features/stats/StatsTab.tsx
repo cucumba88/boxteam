@@ -7,7 +7,7 @@ import { formInputStandard, selectChevron } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { useFtpAccounts } from "../accounts/accountsStore";
 import { openTelegramLink } from "../peticiones/telegramPrompt";
-import { isGuest, isOpen, linksToOffer, type PeticionesStatus } from "../peticiones/types";
+import { isGuest, isOpen, isStaffRole, linksToOffer, type PeticionesStatus } from "../peticiones/types";
 import { useTelegramLogin } from "../peticiones/useTelegramLogin";
 import { SkeletonStats } from "../../components/Skeletons";
 import { TransferBody, TransferEmpty, TransferFilterChips, TransferToolbar } from "../transfers/TransferUI";
@@ -15,6 +15,7 @@ import { usePeticiones } from "../peticiones/usePeticiones";
 import { usePrefs } from "../../utils/userPrefs";
 import { MonthChart, SplitBar } from "./Charts";
 import { downloadFigures, Figures, genreName, Habits, Hero, Rail, type CoverTitle } from "./Cover";
+import UploadView from "./UploadView";
 import GroupView, { NamedQuestion } from "./GroupView";
 import { formatSize, formatWait, hasMine, lastTitles, monthName, myPeriod, myYear, periodName, periodsOf, tmdbOf, yearsWith } from "./types";
 import { biggest, lastDownloads, periodBefore, readyToDownload, toVote } from "./useful";
@@ -23,7 +24,7 @@ import { useStats } from "./useStats";
 import YearStories from "./YearStories";
 import "./stats.css";
 
-type View = "mine" | "group" | "year";
+type View = "mine" | "group" | "upload" | "year";
 
 const selectStyle = {
   ...formInputStandard,
@@ -47,6 +48,7 @@ export default function StatsTab({
   showShare,
   onShareShown,
   libraryKeys,
+  canUpload,
   onOpenRequests,
   onOpenTitle,
   onOpenSettings,
@@ -65,6 +67,8 @@ export default function StatsTab({
   onShareShown: () => void;
   /** Titles on the FTP ("movie:5"). */
   libraryKeys: Set<string>;
+  /** This install uploads to the FTP. */
+  canUpload: boolean;
   /** With the `requestKey` of one, opens it. */
   onOpenRequests: (key?: string) => void;
   onOpenTitle: OpenTitle;
@@ -72,7 +76,10 @@ export default function StatsTab({
 }) {
   const es = language === "es";
   const [picked, setView] = useKeptState<View | null>("stats", "view", () => null);
-  const view = picked ?? (accountsLoading || accounts.length > 0 ? "group" : "mine");
+  /** The groups where they manage the requests, or all if they upload here. */
+  const uploadsTo = accounts.filter((id) => canUpload || isStaffRole(links.find((l) => l.account_id === id)?.role));
+  const wanted = picked === "upload" && !accountsLoading && uploadsTo.length === 0 ? null : picked;
+  const view = wanted ?? (accountsLoading || accounts.length > 0 ? "group" : "mine");
   const scroller = useScrollMemory("stats", view);
   const [today] = useState(() => new Date());
   const thisYear = today.getFullYear();
@@ -99,7 +106,8 @@ export default function StatsTab({
   /** The group's need an account of one's own, and nobody offers them one. */
   const guest = accounts.length === 0 && isGuest(links);
 
-  const account = chosen != null && accounts.includes(chosen) ? chosen : accounts[0] ?? null;
+  const choices = view === "upload" ? uploadsTo : accounts;
+  const account = chosen != null && choices.includes(chosen) ? chosen : choices[0] ?? null;
   const answer = account != null ? groups.get(account) : undefined;
   const nameOf = (id: number) => ftpAccounts.find((a) => a.id === id)?.name ?? String(id);
 
@@ -271,9 +279,24 @@ export default function StatsTab({
       />
     ) : null;
 
+  const uploadView = account != null && (
+    <UploadView
+      requests={peticiones.requests.filter((r) => r.account_id === account)}
+      pet={peticiones}
+      uploaded={answer?.stats?.group.uploaded}
+      period={period}
+      now={now}
+      language={language}
+      onOpenRequests={onOpenRequests}
+      onOpenTitle={onOpenTitle}
+    />
+  );
+
+  /** What they show comes from the group's server. */
+  const ofGroup = view === "group" || view === "upload";
   // Also while the group being looked at has not answered yet.
-  const waiting = accountsLoading || (loading && (view === "group" ? account != null && !answer : downloads.length === 0 && groups.size === 0));
-  const problem = error || (view === "group" ? answer?.error : "");
+  const waiting = accountsLoading || (loading && (ofGroup ? account != null && !answer : downloads.length === 0 && groups.size === 0));
+  const problem = error || (ofGroup ? answer?.error : "");
 
   return (
     <div ref={scroller} className="stats-tab">
@@ -285,15 +308,16 @@ export default function StatsTab({
             chips={[
               ...(guest ? [] : [{ id: "group" as const, label: es ? "Grupo" : "Group" }]),
               { id: "mine", label: es ? "Mías" : "Mine" },
+              ...(uploadsTo.length > 0 ? [{ id: "upload" as const, label: es ? "Para subir" : "To upload" }] : []),
               { id: "year", label: es ? "Resumen" : "Review" },
             ]}
           />
         }
         right={
           <>
-            {view !== "mine" && accounts.length > 1 && account != null && (
+            {view !== "mine" && choices.length > 1 && account != null && (
               <select value={account} onChange={(e) => setChosen(Number(e.target.value))} aria-label="FTP" style={selectStyle}>
-                {accounts.map((id) => (
+                {choices.map((id) => (
                   <option key={id} value={id}>
                     {nameOf(id)}
                   </option>
@@ -337,7 +361,7 @@ export default function StatsTab({
         }
       />
       <TransferBody>
-        {view === "group" && accountsFailed && <LoadFailed language={language} detail={accountsFailed} onRetry={onRetryAccounts} />}
+        {ofGroup && accountsFailed && <LoadFailed language={language} detail={accountsFailed} onRetry={onRetryAccounts} />}
         {problem && (
           <div role="alert" className="stats-error">
             {problem}
@@ -346,7 +370,7 @@ export default function StatsTab({
         {asking.map((id) => (
           <NamedQuestion key={id} es={es} group={accounts.length > 1 ? nameOf(id) : undefined} save={(named) => setNamed(id, named)} />
         ))}
-        {view === "group" && accountsFailed ? null : waiting ? <SkeletonStats label={es ? "Cargando estadísticas…" : "Loading statistics…"} /> : view === "group" ? groupView : view === "year" ? yearView : mineView}
+        {ofGroup && accountsFailed ? null : waiting ? <SkeletonStats label={es ? "Cargando estadísticas…" : "Loading statistics…"} /> : view === "group" ? groupView : view === "upload" ? uploadView : view === "year" ? yearView : mineView}
       </TransferBody>
     </div>
   );

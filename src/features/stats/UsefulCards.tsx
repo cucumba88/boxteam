@@ -115,7 +115,7 @@ function HaveButton({ title, titleKey, es }: { title: string; titleKey: string; 
 }
 
 /** A poster, the title with a line under it, and what to do. */
-function Line({ title, poster, detail, open, children }: { title: string; poster: string | null; detail: string; open: () => void; children: ReactNode }) {
+export function Line({ title, poster, detail, open, children }: { title: string; poster: string | null; detail: string; open: () => void; children: ReactNode }) {
   return (
     <li>
       <button type="button" onClick={open}>
@@ -132,7 +132,7 @@ function Line({ title, poster, detail, open, children }: { title: string; poster
   );
 }
 
-const seasonOf = (r: Peticion, es: boolean) => (r.season == null ? "" : `${es ? "Temporada" : "Season"} ${r.season} · `);
+export const seasonOf = (r: Pick<Peticion, "season">, es: boolean) => (r.season == null ? "" : `${es ? "Temporada" : "Season"} ${r.season} · `);
 
 const FIRST_READY = 5;
 

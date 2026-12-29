@@ -78,6 +78,9 @@ export interface UploadedTitle {
   poster_path: string | null;
   created_at: number;
   uploaded_at: number;
+  /** How many have downloaded it; null when it can't be said, missing on
+   *  older servers. */
+  people?: number | null;
 }
 
 export interface GroupStats {
