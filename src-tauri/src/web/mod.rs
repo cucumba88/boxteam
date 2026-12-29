@@ -227,6 +227,7 @@ fn build_router(state: AppState) -> Router {
         .route("/peticiones/test",                      post(handlers::test_peticiones_handler))
         .route("/notices",                              get(handlers::list_notices_handler))
         .route("/notices/read",                         post(handlers::read_notices_handler))
+        .route("/notices/delete",                       post(handlers::delete_notices_handler))
         .route("/notices/topics",                       put(handlers::set_notice_topic_handler))
         .route("/plex",                                 get(handlers::plex_account_handler).put(handlers::set_plex_options_handler).delete(handlers::disconnect_plex_handler))
         .route("/plex/login",                           post(handlers::start_plex_login_handler))

@@ -14,6 +14,8 @@ const MAX_TOASTS = 2;
 export interface UseNoticesReturn extends NoticeList {
   /** Without `id`, all of them. */
   markRead: (id?: number) => void;
+  /** Without `id`, all of them. */
+  remove: (id?: number) => void;
 }
 
 /** The caller's notices, kept up to date. What arrives while the app is open
@@ -24,6 +26,9 @@ export function useNotices(language: AppLanguage, onOpen: (n: Notice) => void): 
   const lastId = useRef<number | null>(null);
   const latest = useRef({ language, onOpen });
   latest.current = { language, onOpen };
+  const shown = useRef<Notice[]>([]);
+  shown.current = list.notices;
+  const reloadNow = useRef<() => Promise<void>>(async () => undefined);
 
   const markRead = useCallback((id?: number) => {
     setList((prev) => ({
@@ -33,6 +38,29 @@ export function useNotices(language: AppLanguage, onOpen: (n: Notice) => void): 
     }));
     // If it fails, the next reload shows them unread again.
     void call("mark_notices_read", { id: id ?? null }).catch(() => undefined);
+  }, []);
+
+  const remove = useCallback((id?: number) => {
+    // What arrives while they confirm is not on screen yet: it stays.
+    const upTo = id == null ? Math.max(0, ...shown.current.map((n) => n.id)) : null;
+    setList((prev) => {
+      const gone = (n: Notice) => (id == null ? n.id <= (upTo ?? 0) : n.id === id);
+      const lost = prev.notices.filter((n) => gone(n) && !n.read).length;
+      return {
+        ...prev,
+        unread: id == null ? prev.notices.filter((n) => !gone(n) && !n.read).length : Math.max(0, prev.unread - lost),
+        notices: prev.notices.filter((n) => !gone(n)),
+      };
+    });
+    call("delete_notices", { id: id ?? null, upTo }).catch(() => {
+      const es = latest.current.language === "es";
+      pushToast({
+        kind: "error",
+        title: es ? "No se ha podido borrar" : "Couldn't delete",
+        body: es ? "Prueba otra vez en un momento." : "Try again in a moment.",
+      });
+      void reloadNow.current();
+    });
   }, []);
 
   useEffect(() => {
@@ -72,6 +100,7 @@ export function useNotices(language: AppLanguage, onOpen: (n: Notice) => void): 
       if (lastId.current != null) announce(arrivedSince(next.notices, lastId.current));
       lastId.current = Math.max(lastId.current ?? 0, ...next.notices.map((n) => n.id));
     };
+    reloadNow.current = reload;
     void reload();
     const stop = onBackendChange("notices:changed", () => void reload());
     const onVisible = () => document.visibilityState === "visible" && void reload();
@@ -85,7 +114,7 @@ export function useNotices(language: AppLanguage, onOpen: (n: Notice) => void): 
     };
   }, [markRead]);
 
-  return { ...list, markRead };
+  return { ...list, markRead, remove };
 }
 
 /** Which types are on, for Settings. `null` while loading. */

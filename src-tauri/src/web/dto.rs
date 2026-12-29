@@ -413,6 +413,15 @@ pub struct OptionalIdRequest {
     pub id: Option<i64>,
 }
 
+/// One notice (`id`), or all up to the newest one on screen (`up_to`).
+#[derive(Debug, Deserialize)]
+pub struct DeleteNoticesRequest {
+    #[serde(default)]
+    pub id: Option<i64>,
+    #[serde(default)]
+    pub up_to: Option<i64>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct NoticeTopicRequest {
     pub topic: String,

@@ -2141,6 +2141,19 @@ pub async fn read_notices_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// POST /notices/delete — one of the caller's notices, or all up to `up_to`.
+pub async fn delete_notices_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<DeleteNoticesRequest>,
+) -> ApiResult<StatusCode> {
+    if body.id.is_none() && body.up_to.is_none() {
+        return Err(ApiError::bad_request("Falta qué aviso borrar."));
+    }
+    crate::notices::delete(&state.db, user.id, body.id, body.up_to).map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// PUT /notices/topics — switches one type of notice on or off for the caller.
 pub async fn set_notice_topic_handler(
     AuthUser(user): AuthUser,
