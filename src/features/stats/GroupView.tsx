@@ -1,5 +1,5 @@
 import { useKeptState } from "../../hooks/useScrollMemory";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BarChart3 } from "lucide-react";
 import { pushToast } from "../../components/Toaster";
 import Toggle from "../../components/Toggle";
@@ -7,8 +7,10 @@ import Button from "../../components/ui/Button";
 import { errorMessage } from "../peticiones/types";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { MonthChart } from "./Charts";
-import { downloadFigures, Figures, Habits, Hero, Poster, Rail, type CoverTitle } from "./Cover";
-import { averageWait, formatWait, monthsOf, peopleCount, periodName, uploadedIn, type MemberStats, type StatsTitle, type UploadedTitle } from "./types";
+import { downloadFigures, Figures, Habits, Poster, Rail, type CoverTitle } from "./Cover";
+import { formatWait, monthsOf, peopleCount, periodName, uploadedIn, type MemberStats, type StatsTitle, type UploadedTitle } from "./types";
+import { missing, periodBefore, waits } from "./useful";
+import { Fold, Missing, WaitCard, type OpenTitle } from "./UsefulCards";
 import { useStatsShare } from "./useStats";
 
 type SaveNamed = (named: boolean) => Promise<void>;
@@ -54,20 +56,25 @@ export function NamedQuestion({ group, save, es }: { group?: string; save: SaveN
   );
 }
 
-export default function GroupView({
-  stats,
-  period,
-  save,
-  language,
-  onOpenTitle,
-}: {
+interface GroupViewProps {
   stats: MemberStats;
   /** "2026-12" or "2026". */
   period: string;
   save: SaveNamed;
   language: AppLanguage;
-  onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
-}) {
+  /** What this person can download and has already; null while unknown. */
+  library: Set<string> | null;
+  downloaded: Map<string, number> | null;
+  have: Set<string>;
+  /** Requests still to be voted. */
+  vote: ReactNode;
+  /** Open on the switch of the totals. */
+  showShare: boolean;
+  onShareShown: () => void;
+  onOpenTitle: OpenTitle;
+}
+
+export default function GroupView({ stats, period, save, language, library, downloaded, have, vote, showShare, onShareShown, onOpenTitle }: GroupViewProps) {
   const es = language === "es";
   const { group, named, downloads } = stats;
   const { busy, choose } = useSaveNamed(save, es);
@@ -80,154 +87,160 @@ export default function GroupView({
   const ups = group.uploaded ? uploadedIn(period, group.uploaded) : null;
   // The list is in this computer's time, the months in UTC: the same count as the posters.
   const uploaded = ups ? ups.length : inPeriod.reduce((n, m) => n + m.uploaded, 0);
-  // Older servers: only the wait of all time.
-  const wait = ups ? averageWait(ups) : group.avg_wait;
+  const took = useMemo(() => (group.uploaded ? waits(group.uploaded) : null), [group.uploaded]);
   const open = (t: { tmdb_id: number; media_type: string }) => () => onOpenTitle(t.tmdb_id, t.media_type === "tv" ? "tv" : "movie");
+  const figures = downloads?.[period];
+  const p = figures?.enough ? figures : null;
+  const top: CoverTitle[] = (p?.top ?? []).map((t) => ({
+    key: `${t.media_type}:${t.tmdb_id}`,
+    title: t.title,
+    poster: t.poster_path,
+    detail: peopleCount(t.people, es),
+    open: open(t),
+  }));
   return (
     <>
-      <GroupDownloads downloads={downloads} period={period} language={language} onOpenTitle={onOpenTitle} />
-      <h2 className="stats-heading">{es ? "Peticiones" : "Requests"}</h2>
-      {asked === 0 && uploaded === 0 ? (
-        <p className="stats-muted" style={{ margin: 0 }}>{es ? `Nadie ha pedido ni subido nada en ${periodName(period, es)}.` : `Nobody requested or uploaded anything in ${periodName(period, es)}.`}</p>
-      ) : <Figures
-        figures={[
-          { value: String(asked), label: es ? "pedidas" : "asked for" },
-          { value: String(uploaded), label: es ? "subidas" : "uploaded" },
-          { value: wait == null ? "–" : formatWait(wait, es), label: es ? "de espera media" : "average wait" },
-        ]}
-      />}
-      {ups && ups.length > 0 && (
-        <UploadedGrid title={es ? `Subido en ${periodName(period, es)}` : `Uploaded in ${periodName(period, es)}`} titles={ups} es={es} open={open} />
+      {!p ? (
+        <NoDownloads totals={downloads != null} period={period} es={es} />
+      ) : p.top.length === 0 ? (
+        <p className="stats-muted">
+          {es ? "Todavía no hay ningún título que puedan verse sin saber de quién es." : "No title can be shown yet without telling whose it is."}
+        </p>
+      ) : (
+        library && downloaded && <Missing titles={missing(p.top, library, downloaded, have)} language={language} onOpenTitle={onOpenTitle} />
       )}
-      {months.some((m) => m && m.requested + m.uploaded > 0) && <MonthChart
-        title={es ? `Peticiones y subidas en ${year}` : `Requests and uploads in ${year}`}
-        es={es}
-        series={[
-          { label: es ? "Pedidas" : "Requested", values: months.map((m) => m?.requested ?? 0) },
-          { label: es ? "Subidas" : "Uploaded", values: months.map((m) => m?.uploaded ?? 0) },
+      <Figures
+        figures={[
+          ...(p ? downloadFigures(period, p, downloads?.[periodBefore(period)], es) : []),
+          { value: String(uploaded), label: es ? "peticiones subidas" : "requests uploaded" },
+          { value: String(asked), label: es ? "peticiones nuevas" : "new requests" },
         ]}
-      />}
+      />
       <div className="stats-pair">
-        <TitleList
-          title={es ? "Lo más votado" : "Most voted"}
-          titles={group.most_voted}
-          es={es}
-          open={open}
-          detail={(t) => (es ? `${t.votes} votos` : `${t.votes} votes`)}
-          empty={es ? "Nada con más de un voto todavía." : "Nothing with more than one vote yet."}
-        />
-        <TitleList
-          title={es ? "Lo que más lleva esperando" : "Waiting the longest"}
-          titles={group.longest_waiting}
-          es={es}
-          open={open}
-          detail={(t) => formatWait(Math.max(0, now - t.created_at), es)}
-          empty={es ? "No hay nada pendiente." : "Nothing is waiting."}
-        />
+        {group.uploaded && <WaitCard waits={took} es={es} />}
+        {vote}
       </div>
-      <section className="stats-card">
-        <span className="stats-card-title">{es ? "Quién participa, en total" : "Who takes part, all time"}</span>
-        {group.members.length === 0 ? (
-          <span className="stats-muted">{es ? "Nadie ha elegido aparecer con su nombre todavía." : "Nobody has chosen to appear by name yet."}</span>
-        ) : (
-          <div className="stats-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>{es ? "Nombre" : "Name"}</th>
-                  <th>{es ? "Pedidas" : "Requested"}</th>
-                  <th>{es ? "Subidas" : "Uploaded"}</th>
-                  <th>{es ? "Votos a otras" : "Votes for others"}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {group.members.map((m) => (
-                  <tr key={m.username}>
-                    <td>{m.username}</td>
-                    <td>{m.requested}</td>
-                    <td>{m.uploaded}</td>
-                    <td>{m.votes}</td>
+      <Fold
+        title={es ? "Curiosidades" : "Curiosities"}
+        hint={es ? "Lo más descargado, géneros, horas, calidad y lo que se ha subido" : "Most downloaded, genres, hours, quality and what was uploaded"}
+      >
+        {top.length > 0 && (
+          <section className="stats-block">
+            <h3>{es ? "Lo más descargado" : "Most downloaded"}</h3>
+            <Rail label={es ? "Lo más descargado" : "Most downloaded"} titles={top} from={1} />
+          </section>
+        )}
+        {p && <Habits period={p} mine={false} language={language} />}
+        {ups && ups.length > 0 && (
+          <UploadedGrid title={es ? `Subido en ${periodName(period, es)}` : `Uploaded in ${periodName(period, es)}`} titles={ups} es={es} open={open} />
+        )}
+        {months.some((m) => m && m.requested + m.uploaded > 0) && (
+          <MonthChart
+            title={es ? `Peticiones y subidas en ${year}` : `Requests and uploads in ${year}`}
+            es={es}
+            series={[
+              { label: es ? "Pedidas" : "Requested", values: months.map((m) => m?.requested ?? 0) },
+              { label: es ? "Subidas" : "Uploaded", values: months.map((m) => m?.uploaded ?? 0) },
+            ]}
+          />
+        )}
+        <div className="stats-pair">
+          <TitleList
+            title={es ? "Lo más votado" : "Most voted"}
+            titles={group.most_voted}
+            es={es}
+            open={open}
+            detail={(t) => (es ? `${t.votes} votos` : `${t.votes} votes`)}
+            empty={es ? "Nada con más de un voto todavía." : "Nothing with more than one vote yet."}
+          />
+          <TitleList
+            title={es ? "Lo que más lleva esperando" : "Waiting the longest"}
+            titles={group.longest_waiting}
+            es={es}
+            open={open}
+            detail={(t) => formatWait(Math.max(0, now - t.created_at), es)}
+            empty={es ? "No hay nada pendiente." : "Nothing is waiting."}
+          />
+        </div>
+      </Fold>
+      <Fold
+        title={es ? "Quién participa" : "Who takes part"}
+        hint={es ? "Peticiones y votos de quien ha elegido salir con su nombre" : "Requests and votes of those who chose to appear by name"}
+      >
+        <section className="stats-card" aria-label={es ? "Quién participa" : "Who takes part"}>
+          {group.members.length === 0 ? (
+            <span className="stats-muted">{es ? "Nadie ha elegido aparecer con su nombre todavía." : "Nobody has chosen to appear by name yet."}</span>
+          ) : (
+            <div className="stats-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{es ? "Nombre" : "Name"}</th>
+                    <th>{es ? "Pedidas" : "Requested"}</th>
+                    <th>{es ? "Subidas" : "Uploaded"}</th>
+                    <th>{es ? "Votos a otras" : "Votes for others"}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {named != null && (
-          <div className="stats-named">
-            <span>{es ? "Aparecer con mi nombre" : "Appear with my name"}</span>
-            <Toggle checked={named} disabled={busy} onChange={(on) => void choose(on)} label={es ? "Aparecer con mi nombre" : "Appear with my name"} />
-          </div>
-        )}
-      </section>
+                </thead>
+                <tbody>
+                  {group.members.map((m) => (
+                    <tr key={m.username}>
+                      <td>{m.username}</td>
+                      <td>{m.requested}</td>
+                      <td>{m.uploaded}</td>
+                      <td>{m.votes}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {named != null && (
+            <div className="stats-named">
+              <span>{es ? "Aparecer con mi nombre" : "Appear with my name"}</span>
+              <Toggle checked={named} disabled={busy} onChange={(on) => void choose(on)} label={es ? "Aparecer con mi nombre" : "Appear with my name"} />
+            </div>
+          )}
+        </section>
+      </Fold>
+      {downloads && (
+        <Fold
+          title={es ? "Privacidad" : "Privacy"}
+          hint={es ? "Qué se envía de tus descargas, y cómo dejar de sumar" : "What is sent about your downloads, and how to stop adding"}
+          open={showShare}
+        >
+          <ShareCard es={es} shown={showShare} onShown={onShareShown} />
+        </Fold>
+      )}
     </>
   );
 }
 
-function GroupDownloads({
-  downloads,
-  period,
-  language,
-  onOpenTitle,
-}: {
-  downloads: MemberStats["downloads"];
-  period: string;
-  language: AppLanguage;
-  onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
-}) {
-  const es = language === "es";
-  const p = downloads?.[period];
-  if (!p?.enough) {
-    const [title, body] = !downloads
-      ? es
-        ? ["Lo más descargado llegará pronto", "Saldrá cuando se actualice el servidor de peticiones de este grupo."]
-        : ["Most downloaded is coming", "It will show up once this group's request server is updated."]
-      : es
-        ? [
-            `Aún no hay descargas suficientes de ${periodName(period, es)}`,
-            "Saldrán cuando al menos dos personas hayan descargado algo con esta versión de BoxTeam o una posterior.",
-          ]
-        : [
-            `Not enough downloads in ${periodName(period, es)} yet`,
-            "They show up once at least two people have downloaded something with this version of BoxTeam or a later one.",
-          ];
-    return (
-      <section className="stats-card stats-soon">
-        <BarChart3 size={22} aria-hidden="true" />
-        <strong>{title}</strong>
-        <p className="stats-muted">{body}</p>
-      </section>
-    );
-  }
-  const people = (n: number) => peopleCount(n, es);
-  const titles: CoverTitle[] = p.top.map((t) => ({
-    key: `${t.media_type}:${t.tmdb_id}`,
-    title: t.title,
-    poster: t.poster_path,
-    detail: people(t.people),
-    open: () => onOpenTitle(t.tmdb_id, t.media_type),
-  }));
-  const label = es ? "Lo más descargado" : "Most downloaded";
+/** No totals of downloads for that period, and why. */
+function NoDownloads({ totals, period, es }: { totals: boolean; period: string; es: boolean }) {
+  const [title, body] = !totals
+    ? es
+      ? ["Lo más descargado llegará pronto", "Saldrá cuando se actualice el servidor de peticiones de este grupo."]
+      : ["Most downloaded is coming", "It will show up once this group's request server is updated."]
+    : es
+      ? [
+          `Aún no hay descargas suficientes de ${periodName(period, es)}`,
+          "Saldrán cuando al menos dos personas hayan descargado algo con esta versión de BoxTeam o una posterior.",
+        ]
+      : [
+          `Not enough downloads in ${periodName(period, es)} yet`,
+          "They show up once at least two people have downloaded something with this version of BoxTeam or a later one.",
+        ];
   return (
-    <>
-      {titles.length > 0 ? (
-        <div className="stats-cover">
-          <Hero label={label} first={titles[0]} />
-          {titles.length > 1 && <Rail label={label} titles={titles.slice(1)} from={2} />}
-        </div>
-      ) : (
-        <p className="stats-muted">
-          {es ? "Todavía no hay ningún título que puedan verse sin saber de quién es." : "No title can be shown yet without telling whose it is."}
-        </p>
-      )}
-      <Figures figures={[...downloadFigures(p, es), { value: String(p.people), label: es ? "participan" : "taking part" }]} />
-      <Habits period={p} mine={false} language={language} />
-    </>
+    <section className="stats-card stats-soon">
+      <BarChart3 size={22} aria-hidden="true" />
+      <strong>{title}</strong>
+      <p className="stats-muted">{body}</p>
+    </section>
   );
 }
 
 /** Adding my downloads to the group's totals, on or off. */
-export function ShareCard({ es, shown, onShown }: { es: boolean; shown: boolean; onShown: () => void }) {
+function ShareCard({ es, shown, onShown }: { es: boolean; shown: boolean; onShown: () => void }) {
   const { share, setShare } = useStatsShare();
   const { busy, choose } = useSaveNamed(setShare, es);
   const card = useRef<HTMLElement | null>(null);

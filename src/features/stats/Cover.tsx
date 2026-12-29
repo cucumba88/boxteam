@@ -4,6 +4,7 @@ import { t } from "../../utils/i18n";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { GenreMap, HourMap, SplitBar } from "./Charts";
 import { formatSize, namedGenres, type Period } from "./types";
+import { comparedWith } from "./useful";
 
 const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
 
@@ -81,13 +82,21 @@ export function Rail({ label, titles, from }: { label: string; titles: CoverTitl
   );
 }
 
-export function Figures({ figures }: { figures: { value: string; label: string }[] }) {
+export interface Figure {
+  value: string;
+  label: string;
+  /** What to compare it with. */
+  note?: string;
+}
+
+export function Figures({ figures }: { figures: Figure[] }) {
   return (
     <dl className="stats-figures">
       {figures.map((f) => (
         <div key={f.label}>
           <dt>{f.label}</dt>
           <dd>{f.value}</dd>
+          {f.note && <dd className="stats-figure-note">{f.note}</dd>}
         </div>
       ))}
     </dl>
@@ -96,10 +105,12 @@ export function Figures({ figures }: { figures: { value: string; label: string }
 
 export const genreName = (id: number, language: AppLanguage) => t(language, GENRE_MAP[id] as never);
 
-export function downloadFigures(p: Period, es: boolean): { value: string; label: string }[] {
+/** `period` is the one `p` is of; `before`, the figures of the one before. */
+export function downloadFigures(period: string, p: Period, before: Period | undefined, es: boolean): Figure[] {
+  const note = (value: (p: Period) => string) => comparedWith(period, before, value, es);
   return [
-    { value: formatSize(p.bytes, es), label: es ? "descargados" : "downloaded" },
-    { value: String(p.titles), label: es ? (p.titles === 1 ? "título" : "títulos") : p.titles === 1 ? "title" : "titles" },
+    { value: formatSize(p.bytes, es), label: es ? "descargados" : "downloaded", note: note((b) => formatSize(b.bytes, es)) },
+    { value: String(p.titles), label: es ? (p.titles === 1 ? "título" : "títulos") : p.titles === 1 ? "title" : "titles", note: note((b) => String(b.titles)) },
   ];
 }
 

@@ -3363,6 +3363,11 @@ export default function Library({
                   accounts={peticiones.own}
                   showShare={showStatsShare}
                   onShareShown={() => setShowStatsShare(false)}
+                  libraryKeys={discoverLibraryKeys}
+                  onOpenRequests={(key) => {
+                    switchTab("peticiones");
+                    if (key) setPeticionToOpen(key);
+                  }}
                   onOpenTitle={handleOpenFromDiscover}
                   onOpenSettings={() => {
                     setSettingsFocus("peticiones");

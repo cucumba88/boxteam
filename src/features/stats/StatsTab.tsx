@@ -7,14 +7,18 @@ import { formInputStandard, selectChevron } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { useFtpAccounts } from "../accounts/accountsStore";
 import { openTelegramLink } from "../peticiones/telegramPrompt";
-import { isGuest, linksToOffer, type PeticionesStatus } from "../peticiones/types";
+import { isGuest, isOpen, linksToOffer, type PeticionesStatus } from "../peticiones/types";
 import { useTelegramLogin } from "../peticiones/useTelegramLogin";
 import { SkeletonStats } from "../../components/Skeletons";
 import { TransferBody, TransferEmpty, TransferFilterChips, TransferToolbar } from "../transfers/TransferUI";
-import { MonthChart } from "./Charts";
+import { usePeticiones } from "../peticiones/usePeticiones";
+import { usePrefs } from "../../utils/userPrefs";
+import { MonthChart, SplitBar } from "./Charts";
 import { downloadFigures, Figures, genreName, Habits, Hero, Rail, type CoverTitle } from "./Cover";
-import GroupView, { NamedQuestion, ShareCard } from "./GroupView";
+import GroupView, { NamedQuestion } from "./GroupView";
 import { formatSize, formatWait, hasMine, lastTitles, monthName, myPeriod, myYear, periodName, periodsOf, tmdbOf, yearsWith } from "./types";
+import { biggest, lastDownloads, periodBefore, readyToDownload, toVote } from "./useful";
+import { Bars, Fold, Ready, VoteCard, type OpenTitle } from "./UsefulCards";
 import { useStats } from "./useStats";
 import YearStories from "./YearStories";
 import "./stats.css";
@@ -42,6 +46,8 @@ export default function StatsTab({
   onRetryAccounts,
   showShare,
   onShareShown,
+  libraryKeys,
+  onOpenRequests,
   onOpenTitle,
   onOpenSettings,
 }: {
@@ -57,7 +63,11 @@ export default function StatsTab({
   /** Go to the switch of the group's totals. */
   showShare: boolean;
   onShareShown: () => void;
-  onOpenTitle: (tmdbId: number, mediaType: "movie" | "tv") => void;
+  /** Titles on the FTP ("movie:5"). */
+  libraryKeys: Set<string>;
+  /** With the `requestKey` of one, opens it. */
+  onOpenRequests: (key?: string) => void;
+  onOpenTitle: OpenTitle;
   onOpenSettings: () => void;
 }) {
   const es = language === "es";
@@ -75,6 +85,14 @@ export default function StatsTab({
   const [chosen, setChosen] = useKeptState<number | null>("stats", "account", () => null);
   const ftpAccounts = useFtpAccounts();
   const { downloads, groups, loading, error, refresh, setNamed } = useStats(accounts);
+  const peticiones = usePeticiones(accounts);
+  const { have: haveKeys } = usePrefs();
+  const have = useMemo(() => new Set(haveKeys), [haveKeys]);
+  /** Not known: then nothing is said to be missing. */
+  const downloaded = useMemo(() => (error || (loading && downloads.length === 0) ? null : lastDownloads(downloads)), [downloads, loading, error]);
+  const library = libraryKeys.size > 0 ? libraryKeys : null;
+  const now = Date.now() / 1000;
+  const ready = library && downloaded ? readyToDownload(peticiones.requests, library, downloaded, have, now) : [];
   /** Where to offer signing in while there is no account yet. */
   const offer = accounts.length === 0 ? linksToOffer(links)[0] ?? null : null;
   const telegram = useTelegramLogin(offer);
@@ -127,18 +145,52 @@ export default function StatsTab({
       action={whole ? <Button onClick={() => setPeriod(String(year))}>{es ? `Ver todo ${year}` : `See all of ${year}`}</Button> : undefined}
     />
   );
-  const mineView =
-    myDownloads.files === 0 && !hasRequests ? (
-      nothing(periodName(period, es), period.length > 4 && hasMine(mine))
-    ) : (
-      <>
-        {myDownloads.files > 0 && (
-          <>
+  const asked = peticiones.requests.filter((r) => r.voted_by_me);
+  const waitingFor = asked.filter((r) => isOpen(r.status)).length;
+  const got = asked.filter((r) => r.status === "uploaded").length;
+  const largest = biggest(period, downloads);
+  const mineView = (
+    <>
+      <Ready requests={ready} now={now} language={language} onOpenTitle={onOpenTitle} />
+      {myDownloads.files === 0 && !hasRequests && nothing(periodName(period, es), period.length > 4 && hasMine(mine))}
+      {(hasRequests || asked.length > 0) && (
+        <>
+          <h2 className="stats-heading">{es ? "Tus peticiones" : "Your requests"}</h2>
+          {hasRequests && (
+            <Figures
+              figures={[
+                { value: String(myRequests.requested), label: es ? "hechas" : "made" },
+                { value: String(myRequests.uploaded), label: es ? "subidas" : "uploaded" },
+                { value: String(myRequests.votes), label: es ? "votos a otras" : "votes for others" },
+                { value: myRequests.uploaded > 0 ? formatWait(myRequests.waited / myRequests.uploaded, es) : "–", label: es ? "de espera media" : "average wait" },
+              ]}
+            />
+          )}
+          {asked.length > 0 && (
+            <SplitBar
+              title={es ? "Todo lo que has pedido o votado" : "Everything you asked for or voted"}
+              parts={[
+                { label: es ? "Subidas" : "Uploaded", value: got },
+                { label: es ? "Esperando" : "Waiting", value: waitingFor },
+              ]}
+              empty={es ? "Nada subido ni esperando." : "Nothing uploaded or waiting."}
+            />
+          )}
+        </>
+      )}
+      {myDownloads.files > 0 && (
+        <>
+          <h2 className="stats-heading">{es ? "Tus descargas" : "Your downloads"}</h2>
+          <Figures figures={downloadFigures(period, myDownloads, myPeriod(periodBefore(period), downloads), es)} />
+          <section className="stats-card" aria-label={es ? "Lo que más ocupa" : "What takes the most room"}>
+            <h3 className="stats-card-title">{es ? "Lo que más ocupa" : "What takes the most room"}</h3>
+            <Bars rows={largest.map((d) => ({ label: d.title, value: d.bytes, text: formatSize(d.bytes, es) }))} />
+          </section>
+          <Fold title={es ? "Tus curiosidades" : "Your curiosities"} hint={es ? "Lo último que has descargado, géneros, horas y calidad" : "Your latest downloads, genres, hours and quality"}>
             <div className="stats-cover">
               <Hero label={es ? "Lo último que has descargado" : "Your latest download"} first={myTitles[0]} />
               {myTitles.length > 1 && <Rail label={es ? "Antes de eso" : "Before that"} titles={myTitles.slice(1)} />}
             </div>
-            <Figures figures={downloadFigures(myDownloads, es)} />
             <Habits period={myDownloads} mine language={language} />
             {period.length === 4 && (
               <MonthChart
@@ -148,23 +200,11 @@ export default function StatsTab({
                 format={(n) => formatSize(n, es)}
               />
             )}
-          </>
-        )}
-        {hasRequests && (
-          <>
-            <h2 className="stats-heading">{es ? "Tus peticiones" : "Your requests"}</h2>
-            <Figures
-              figures={[
-                { value: String(myRequests.requested), label: es ? "hechas" : "made" },
-                { value: String(myRequests.uploaded), label: es ? "subidas" : "uploaded" },
-                { value: String(myRequests.votes), label: es ? "votos a otras" : "votes for others" },
-                { value: myRequests.uploaded > 0 ? formatWait(myRequests.waited / myRequests.uploaded, es) : "–", label: es ? "de espera media" : "average wait" },
-              ]}
-            />
-          </>
-        )}
-      </>
-    );
+          </Fold>
+        </>
+      )}
+    </>
+  );
   const yearView = hasMine(mine) ? (
     <YearStories
       key={year}
@@ -202,10 +242,27 @@ export default function StatsTab({
         }
       />
     ) : answer?.stats ? (
-      <>
-        <GroupView stats={answer.stats} period={period} language={language} onOpenTitle={onOpenTitle} save={(named) => setNamed(account, named)} />
-        {answer.stats.downloads && <ShareCard es={es} shown={showShare} onShown={onShareShown} />}
-      </>
+      <GroupView
+        stats={answer.stats}
+        period={period}
+        language={language}
+        library={library}
+        downloaded={downloaded}
+        have={have}
+        vote={
+          <VoteCard
+            requests={toVote(peticiones.requests.filter((r) => r.account_id === account))}
+            now={now}
+            pet={peticiones}
+            language={language}
+            onOpenRequests={onOpenRequests}
+          />
+        }
+        showShare={showShare}
+        onShareShown={onShareShown}
+        onOpenTitle={onOpenTitle}
+        save={(named) => setNamed(account, named)}
+      />
     ) : answer && !answer.error ? (
       <TransferEmpty
         icon={BarChart3}
