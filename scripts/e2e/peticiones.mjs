@@ -343,8 +343,11 @@ try {
     req(6, "movie", "La odisea del faro", 2027, null, "pending", "marta", 3, 2, false, { release_state: "future", release_date: "2099-03-12" }),
     req(7, "tv", "Puerto Norte", 2026, 2, "accepted", "javi", 8, 1, false, { release_state: "future", release_date: null }),
     req(8, "movie", "El último tren", 2026, null, "pending", "laura", 6, 1, false, { release_state: "stream", release_date: "2026-10-02", platforms: ["Netflix", "Filmin"] }),
+    req(9, "movie", "Ciudad de sal", 2026, null, "pending", "laura", 5, 1, false, { release_state: "rent", release_date: "2026-11-02", platforms: ["Rakuten TV", "Apple TV"] }),
+    req(10, "movie", "Tierra quemada", 2025, null, "pending", "javi", 4, 1, false, { release_state: "stream", release_date: "2025-11-02", platforms: ["Tele Barrio"] }),
+    req(11, "movie", "Humo blanco", 1998, null, "pending", "javi", 4, 1, false, { release_state: "none", release_date: "1998-11-02", platforms: [] }),
   );
-  for (const r of requests.slice(-3)) known.add(r.title);
+  for (const r of requests.slice(-6)) known.add(r.title);
   await page.goto(`http://localhost:${port}/peticiones`);
   await cardOf("El último tren").waitFor();
   await check("«Futuras» shows only what is not out yet", async () => {
@@ -360,6 +363,21 @@ try {
     await page.waitForTimeout(400);
     await shot("10-futuras");
   });
+  await check("each open card shows where it is now", async () => {
+    await chip("Abiertas").click();
+    const at = (title) => cardOf(title).locator("[data-peticion-platforms]");
+    assert.deepEqual(await at("El último tren").locator("img").evaluateAll((l) => l.map((i) => i.alt)), ["Netflix", "Filmin"]);
+    assert.equal(await at("Ciudad de sal").innerText(), "Alquiler");
+    assert.equal(await at("Ciudad de sal").locator("img").count(), 2);
+    assert.equal(await at("Tierra quemada").innerText(), "Tele Barrio");
+    assert.equal(await at("Humo blanco").count(), 0);
+    assert.equal(await at("Puerto Norte").count(), 0);
+    const over = await at("Ciudad de sal").evaluate((el) => el.scrollWidth - el.clientWidth);
+    assert.equal(over, 0);
+    await at("Ciudad de sal").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await shot("12-plataformas");
+  });
   await check("the details say when it comes out, or where it is", async () => {
     await openDetails("La odisea del faro");
     await dialog.getByText("Se estrena el 12 de marzo de 2099.").waitFor();
@@ -369,6 +387,11 @@ try {
     await chip("Abiertas").click();
     await openDetails("El último tren");
     await dialog.getByText("En Netflix y Filmin.").waitFor();
+    await page.waitForTimeout(300);
+    await shot("13-ficha-plataformas");
+    await closeDetails();
+    await openDetails("Humo blanco");
+    await dialog.getByText("Ahora mismo no está en ninguna plataforma.").waitFor();
     await closeDetails();
   });
   await check("once the last one is out, back to «Abiertas»", async () => {

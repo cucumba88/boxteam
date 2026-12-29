@@ -12,6 +12,7 @@ import {
   mergeRequests,
   ownLinks,
   qualityBadges,
+  platformIds,
   releaseText,
   requestKey,
   type Peticion,
@@ -57,6 +58,12 @@ describe("peticiones helpers", () => {
     expect(isFuture({ status: "pending", release_state: null })).toBe(false);
   });
 
+  it("finds the platforms' logos by name", () => {
+    const known = [{ id: 8, name: "Netflix" }, { id: 63, name: "Filmin" }, { id: 999, name: "Netflix" }];
+    expect(platformIds(["filmin", "Netflix", "Tele Barrio"], known)).toEqual([63, 8]);
+    expect(platformIds([], known)).toEqual([]);
+  });
+
   it("says when it comes out, or where it is", () => {
     const now = new Date(2026, 11, 29);
     const say = (release_state: Peticion["release_state"], release_date: string | null, platforms: string[] = [], status: Peticion["status"] = "pending") =>
@@ -66,7 +73,8 @@ describe("peticiones helpers", () => {
     expect(say("future", null)).toBe("Aún no está en ninguna plataforma. Sin fecha de estreno.");
     expect(say("stream", "2026-10-02", ["Netflix", "Filmin"])).toBe("En Netflix y Filmin.");
     expect(say("rent", "2026-10-02", ["Apple TV"])).toBe("Para alquilar o comprar en Apple TV.");
-    expect(say("none", "2004-01-30")).toBeNull();
+    expect(say("none", "2004-01-30")).toBe("Ahora mismo no está en ninguna plataforma.");
+    expect(say(null, null)).toBeNull();
     expect(say("future", "2027-03-12", [], "rejected")).toBeNull();
   });
 
