@@ -6009,7 +6009,7 @@ mod tests {
 
     #[test]
     fn a_one_account_library_migrates_keeping_ids_and_matches() {
-        let dir = std::env::temp_dir().join(format!("boxteam-migrate-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("boxteam-migrate-one-account-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("library.db");
