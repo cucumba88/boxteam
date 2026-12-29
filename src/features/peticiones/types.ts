@@ -143,7 +143,7 @@ export function isFuture(r: Pick<Peticion, "status" | "release_state">): boolean
 }
 
 /** Local midnight of a "YYYY-MM-DD"; null when there is none. */
-function releaseDay(date: string | null | undefined): Date | null {
+export function releaseDay(date: string | null | undefined): Date | null {
   const [y, m, d] = (date ?? "").split("-").map(Number);
   return y && m && d ? new Date(y, m - 1, d) : null;
 }
@@ -154,15 +154,48 @@ export function isReleased(r: Pick<Peticion, "release_date">, now = new Date()):
   return at != null && at <= now;
 }
 
+function daysTo(at: Date, now: Date): number {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((at.getTime() - today.getTime()) / 86_400_000);
+}
+
+/** How long is left, or since then, next to a date that is already in sight. */
+export function releaseCountdown(r: Pick<Peticion, "release_date">, es: boolean, now = new Date()): string {
+  const at = releaseDay(r.release_date);
+  if (!at) return es ? "Aún sin anunciar" : "Not announced yet";
+  const days = daysTo(at, now);
+  if (days === 0) return es ? "Se estrena hoy" : "Out today";
+  if (days === -1) return es ? "Se estrenó ayer" : "Out since yesterday";
+  if (days < 0) return es ? `Se estrenó hace ${-days} días` : `Out for ${-days} days`;
+  if (days === 1) return es ? "Se estrena mañana" : "Out tomorrow";
+  return es ? `Se estrena en ${days} días` : `Out in ${days} days`;
+}
+
+/** Future requests by month of release ("2027-01"), then "undated" and
+ *  "released". Only the groups with something in them. */
+export function agendaOf<T extends Pick<Peticion, "release_date">>(requests: T[], now = new Date()): { id: string; items: T[] }[] {
+  const months = new Map<string, T[]>();
+  const undated: T[] = [];
+  const released: T[] = [];
+  for (const r of byRelease(requests)) {
+    if (!releaseDay(r.release_date)) undated.push(r);
+    else if (isReleased(r, now)) released.push(r);
+    else {
+      const id = (r.release_date ?? "").slice(0, 7);
+      months.set(id, [...(months.get(id) ?? []), r]);
+    }
+  }
+  return [...[...months].map(([id, items]) => ({ id, items })), { id: "undated", items: undated }, { id: "released", items: released }].filter(
+    (g) => g.items.length > 0,
+  );
+}
+
 /** When a future one comes out, short enough for its poster. */
 export function releaseShort(r: Pick<Peticion, "release_date">, es: boolean, now = new Date()): string {
   const at = releaseDay(r.release_date);
   if (!at) return es ? "Sin fecha de estreno" : "No release date";
   if (at <= now) return es ? "Estrenada, sin plataforma" : "Released, no platform";
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const days = Math.round((at.getTime() - today.getTime()) / 86_400_000);
-  if (days === 1) return es ? "Se estrena mañana" : "Out tomorrow";
-  if (days <= 30) return es ? `Se estrena en ${days} días` : `Out in ${days} days`;
+  if (daysTo(at, now) <= 30) return releaseCountdown(r, es, now);
   const day = at.toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
   return es ? `Estreno: ${day}` : `Out ${day}`;
 }

@@ -3,7 +3,9 @@ import PullToRefresh from "../../components/PullToRefresh";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState } from "react";
 import {
+  CalendarDays,
   Inbox,
+  LayoutGrid,
   Plus,
   RefreshCw,
   Search,
@@ -34,6 +36,8 @@ import { usePeticionAutodl } from "./autodl";
 import PeticionApprovals from "./PeticionApprovals";
 import { useIsHouseholdAdmin } from "./household";
 import PeticionAutodlDialog from "./PeticionAutodlDialog";
+import ViewSwitch from "../../shell/ViewSwitch";
+import PeticionesAgenda from "./PeticionesAgenda";
 import PeticionCard from "./PeticionCard";
 import { useDiscoverProviders } from "../discover/useDiscoverRow";
 import PeticionDetailDialog from "./PeticionDetailDialog";
@@ -83,6 +87,17 @@ function savedShowFuture(): boolean {
   }
 }
 
+const FUTURE_VIEW_KEY = "boxteam.peticiones.futureView";
+type FutureView = "posters" | "calendar";
+
+function savedFutureView(): FutureView {
+  try {
+    return localStorage.getItem(FUTURE_VIEW_KEY) === "calendar" ? "calendar" : "posters";
+  } catch {
+    return "posters";
+  }
+}
+
 const COLUMNS = "repeat(auto-fill, minmax(160px, 1fr))";
 
 interface PeticionesTabProps {
@@ -127,6 +142,16 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
       /* storage off */
     }
   };
+  const [futureView, setFutureViewState] = useState(savedFutureView);
+  const setFutureView = (v: FutureView) => {
+    setFutureViewState(v);
+    try {
+      localStorage.setItem(FUTURE_VIEW_KEY, v);
+    } catch {
+      /* storage off */
+    }
+  };
+  const calendar = filter === "future" && futureView === "calendar";
   const pet = usePeticiones(connected, sort);
   const autodl = usePeticionAutodl(connected.length > 0);
   const [autodlFor, setAutodlFor] = useState<Peticion | null>(null);
@@ -164,7 +189,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   const [votingKey, setVotingKey] = useState<string | null>(null);
   const votingOn = votingKey != null ? pet.requests.find((r) => requestKey(r) === votingKey) ?? null : null;
   const [query, setQuery] = useKeptState("peticiones", "query", () => "");
-  const scroller = useScrollMemory("peticiones", `${filter}:${sort}:${query}`);
+  const scroller = useScrollMemory("peticiones", `${filter}:${calendar ? "calendar" : sort}:${query}`);
 
   const onAsked = (result: AskResult) => {
     const title = result.request.title;
@@ -301,6 +326,12 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
     pushToast({ kind: "success", title: done[status], subject: r.title });
   };
 
+  const openDetails = (r: Peticion) => {
+    // The details show errors too: not one from before.
+    pet.clearError();
+    setDetailKey(requestKey(r));
+  };
+  const ftpOf = (r: Peticion) => (several ? ftpAccounts.find((a) => a.id === r.account_id) : undefined);
   const card = (r: Peticion) => (
     <PeticionCard
       key={requestKey(r)}
@@ -309,17 +340,13 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
       // Position in the open list (in the chosen order), not after filtering by text.
       rank={filter === "open" ? inTab.indexOf(r) + 1 : null}
       es={es}
-      ftp={several ? ftpAccounts.find((a) => a.id === r.account_id) : undefined}
+      ftp={ftpOf(r)}
       busy={pet.busyKey === requestKey(r)}
       autodl={autodl.marks.has(requestKey(r))}
       autodlBusy={autodl.busyKey === requestKey(r)}
       onAutodl={() => setAutodlFor(r)}
       onVote={() => (r.voted_by_me ? void pet.unvote(r) : setVotingKey(requestKey(r)))}
-      onOpen={() => {
-        // The details show errors too: not one from before.
-        pet.clearError();
-        setDetailKey(requestKey(r));
-      }}
+      onOpen={() => openDetails(r)}
     />
   );
   const listed = filter === "open" && showFuture ? inTab.length + future.length : inTab.length;
@@ -353,7 +380,8 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
         }
         right={
           <>
-            <select
+            {/* The calendar only goes by date. */}
+            {!calendar && <select
               value={filter === "future" && futureByRelease ? "release" : sort}
               onChange={(e) => {
                 const to = e.target.value;
@@ -380,7 +408,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
                   {es ? s.es : s.en}
                 </option>
               ))}
-            </select>
+            </select>}
             <label
               style={{
                 position: "relative",
@@ -437,6 +465,17 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
             {pet.error}
           </div>
         )}
+        {filter === "future" && hasFuture && (
+          <div style={{ display: "flex" }}>
+            <ViewSwitch
+              label={es ? "Vista" : "View"}
+              modes={[
+                { id: "posters", label: es ? "Carteles" : "Posters", icon: LayoutGrid, active: !calendar, select: () => setFutureView("posters") },
+                { id: "calendar", label: es ? "Calendario" : "Calendar", icon: CalendarDays, active: calendar, select: () => setFutureView("calendar") },
+              ]}
+            />
+          </div>
+        )}
         {filter === "open" && pet.loaded && hasFuture && (
           <label
             data-peticiones-show-future
@@ -484,7 +523,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
           />
         ) : (
           <div style={{ display: "grid", gap: 28 }}>
-            {groups.map((g) => (
+            {!calendar && groups.map((g) => (
               <section key={g.id} data-peticiones-group={g.id} aria-label={g.title} style={{ display: "grid", gap: 14, minWidth: 0 }}>
                 {g.title && (
                   <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "var(--color-text)" }}>
@@ -503,6 +542,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
                 </div>
               </section>
             ))}
+            {calendar && <PeticionesAgenda requests={groups.flatMap((g) => g.items)} es={es} ftpOf={ftpOf} onOpen={openDetails} />}
           </div>
         )}
       </TransferBody>

@@ -369,6 +369,24 @@ try {
     await page.waitForTimeout(400);
     await shot("10-futuras");
   });
+  await check("«Futuras» as a calendar: by month, undated and released at the end", async () => {
+    await page.getByRole("button", { name: "Calendario" }).click();
+    const groups = page.locator("[data-agenda-group]");
+    assert.deepEqual(await groups.evaluateAll((l) => l.map((g) => g.getAttribute("aria-label"))), ["Marzo 2099", "Sin fecha de estreno", "Ya estrenadas, sin plataforma"]);
+    assert.equal(await page.getByLabel("Orden", { exact: true }).count(), 0);
+    const over = await page.locator("[data-peticiones-pane]").evaluate((el) => el.scrollWidth - el.clientWidth);
+    assert.equal(over, 0);
+    await page.waitForTimeout(400);
+    await shot("15-calendario");
+    await page.locator(".agenda-row", { hasText: "Puerto Norte · T02" }).click();
+    await dialog.getByText("Futura", { exact: true }).waitFor();
+    await closeDetails();
+    await page.reload();
+    await chip("Futuras").click();
+    await groups.first().waitFor();
+    await page.getByRole("button", { name: "Carteles" }).click();
+    await cardOf("Puerto Norte").waitFor();
+  });
   await check("«Abiertas» leaves them out, and shows them apart if asked", async () => {
     await chip("Abiertas").click();
     const open = await titles();

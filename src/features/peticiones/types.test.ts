@@ -6,6 +6,8 @@ import {
   isOpen,
   isStaffRole,
   isVoteFixed,
+  agendaOf,
+  releaseCountdown,
   byRelease,
   isFuture,
   isReleased,
@@ -77,6 +79,29 @@ describe("peticiones helpers", () => {
   it("orders future ones by release, no date last", () => {
     const list = [{ release_date: null }, { release_date: "2027-04-28" }, { release_date: "2027-01-13" }];
     expect(byRelease(list).map((r) => r.release_date)).toEqual(["2027-01-13", "2027-04-28", null]);
+  });
+
+  it("counts the days to a release, or since", () => {
+    const now = new Date(2026, 11, 29, 21);
+    const say = (release_date: string | null) => releaseCountdown({ release_date }, true, now);
+    expect(say("2027-04-28")).toBe("Se estrena en 120 días");
+    expect(say("2026-12-30")).toBe("Se estrena mañana");
+    expect(say("2026-12-29")).toBe("Se estrena hoy");
+    expect(say("2026-12-28")).toBe("Se estrenó ayer");
+    expect(say("2026-12-15")).toBe("Se estrenó hace 14 días");
+    expect(say(null)).toBe("Aún sin anunciar");
+  });
+
+  it("groups the calendar by month, then undated and released", () => {
+    const now = new Date(2026, 11, 29, 21);
+    const list = ["2026-12-15", null, "2027-04-28", "2027-01-20", "2026-10-22", "2027-01-13"].map((release_date) => ({ release_date }));
+    expect(agendaOf(list, now).map((g) => [g.id, ...g.items.map((r) => r.release_date)])).toEqual([
+      ["2027-01", "2027-01-13", "2027-01-20"],
+      ["2027-04", "2027-04-28"],
+      ["undated", null],
+      ["released", "2026-10-22", "2026-12-15"],
+    ]);
+    expect(agendaOf([], now)).toEqual([]);
   });
 
   it("finds the platforms' logos by name", () => {
