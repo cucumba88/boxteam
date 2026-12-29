@@ -222,6 +222,33 @@ try {
     await f.shot("05-a-mano.png");
     assert.deepEqual(await f.queue(), { askedBy: "leo", others: 1 });
   });
+  await check("a note goes with the upload, trimmed, and survives collapsing the row", async () => {
+    const f = await openForm({ film: true, requests: [request({ media_type: "movie", season: null })] });
+    await f.on(true);
+    const note = f.page.getByRole("textbox", { name: "Nota para el aviso (opcional)" });
+    await note.fill("En Peticiones durante 1 semana ");
+    await f.shot("06-nota.png");
+    const row = f.page.getByText("La ultima marea (2026) WEB DL 1080p.mkv").first();
+    await row.click();
+    await note.waitFor({ state: "detached" });
+    await row.click();
+    assert.equal(await note.inputValue(), "En Peticiones durante 1 semana ");
+    await f.page.getByRole("button", { name: "Añadir a la cola" }).click();
+    await note.waitFor({ state: "detached" });
+    const sent = await f.page.evaluate(() => window.__tauriCalls.find(([c]) => c === "queue_upload")[1]);
+    assert.equal(sent.note, "En Peticiones durante 1 semana");
+    assert.deepEqual(sent.peticion, { askedBy: "ana", others: 3 });
+    assert.deepEqual(f.page.errors, []);
+    await f.page.close();
+  });
+  await check("without a note nothing is sent", async () => {
+    const f = await openForm({ film: true, requests: [] });
+    await f.page.getByRole("button", { name: "Añadir a la cola" }).click();
+    await f.toggle.waitFor({ state: "detached" });
+    const sent = await f.page.evaluate(() => window.__tauriCalls.find(([c]) => c === "queue_upload")[1]);
+    assert.equal(sent.note, null);
+    await f.page.close();
+  });
   await check("without a request server the form doesn't ask", async () => {
     const f = await openForm({ requests: [], linked: false });
     await f.page.waitForTimeout(400);

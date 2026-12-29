@@ -70,6 +70,8 @@ interface FileEntry {
   seasonFinale?: boolean;
   /** The request this upload answers. */
   peticion?: PeticionMark | null;
+  /** Free text for the Telegram announcement. */
+  note?: string;
 }
 
 export default function UploadPrepareModal({
@@ -299,6 +301,12 @@ export default function UploadPrepareModal({
     );
   };
 
+  const handleNoteChange = (path: string, note: string) => {
+    setFiles((prev) =>
+      prev.map((f) => (f.path === path ? { ...f, note } : f)),
+    );
+  };
+
   const handleEpisodePlanChange = (
     path: string,
     plan: { localPath: string; filename: string }[],
@@ -410,6 +418,7 @@ export default function UploadPrepareModal({
               videoEncoder: encoder,
               bitDepth,
               peticion: f.peticion ?? null,
+              note: f.note?.trim() || null,
             });
           }
         } else {
@@ -436,6 +445,7 @@ export default function UploadPrepareModal({
             bitDepth,
             seasonFinale: f.seasonFinale ?? false,
             peticion: f.peticion ?? null,
+            note: f.note?.trim() || null,
           });
         }
       }
@@ -775,6 +785,8 @@ export default function UploadPrepareModal({
                           : episodesInName(o.customFilename),
                       )}
                     onPeticionChange={handlePeticionChange}
+                    note={f.note ?? ""}
+                    onNoteChange={handleNoteChange}
                   />
                 );
               })}
