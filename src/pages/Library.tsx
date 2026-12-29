@@ -61,6 +61,7 @@ import { useDownload } from "../hooks/useDownload";
 import DuplicateDownloadDialog from "../features/mediaServers/DuplicateDownloadDialog";
 import { useDuplicateDownloadGuard } from "../features/mediaServers/useDuplicateDownloadGuard";
 import {
+  askForBadges,
   fromBadgeResult,
   toBadgeQuery,
   type MediaBadge,
@@ -1927,40 +1928,19 @@ export default function Library({
     const run = async () => {
       const mergedResults: Array<MediaBadgeResult> = [];
 
-      let cursor = 0;
-      const workers = Math.min(6, badgePayload.length);
-
-      const worker = async () => {
-        while (true) {
-          if (requestId !== badgeRequestIdRef.current) return;
-          const index = cursor;
-          cursor += 1;
-          if (index >= badgePayload.length) return;
-
-          try {
-            const single = await call<
-              Array<MediaBadgeResult>
-            >("check_media_badges", {
-              items: [badgePayload[index]],
-            });
-            if (single[0]) {
-              const result = single[0];
-              mergedResults.push(result);
-
-              if (requestId !== badgeRequestIdRef.current) return;
-              // Progressive UI update: paint badge as soon as each item resolves.
-              setBadgeMap((prev) => ({
-                ...prev,
-                [result.id]: fromBadgeResult(result),
-              }));
-            }
-          } catch {
-            // Keep worker alive; failures are reported in aggregate below.
-          }
-        }
-      };
-
-      await Promise.all(Array.from({ length: workers }, () => worker()));
+      await askForBadges(
+        badgePayload,
+        (batch) => call<Array<MediaBadgeResult>>("check_media_badges", { items: batch }),
+        (results) => {
+          mergedResults.push(...results);
+          // Progressive UI update: paint the badges as each answer arrives.
+          setBadgeMap((prev) => ({
+            ...prev,
+            ...Object.fromEntries(results.map((r) => [r.id, fromBadgeResult(r)])),
+          }));
+        },
+        () => requestId === badgeRequestIdRef.current,
+      );
       if (requestId !== badgeRequestIdRef.current) return;
 
       const downloadedCount = mergedResults.filter(
@@ -2019,39 +1999,16 @@ export default function Library({
 
     const payload = episodes.map(toBadgeQuery);
 
-    const run = async () => {
-      let cursor = 0;
-      const workers = Math.min(6, payload.length);
-
-      const worker = async () => {
-        while (true) {
-          if (requestId !== badgeRequestIdRef.current) return;
-          const index = cursor;
-          cursor += 1;
-          if (index >= payload.length) return;
-
-          try {
-            const single = await call<
-              Array<MediaBadgeResult>
-            >("check_media_badges", { items: [payload[index]] });
-
-            if (single[0] && requestId === badgeRequestIdRef.current) {
-              const result = single[0];
-              setBadgeMap((prev) => ({
-                ...prev,
-                [result.id]: fromBadgeResult(result),
-              }));
-            }
-          } catch {
-            // keep worker alive
-          }
-        }
-      };
-
-      await Promise.all(Array.from({ length: workers }, () => worker()));
-    };
-
-    run().catch(() => {});
+    void askForBadges(
+      payload,
+      (batch) => call<Array<MediaBadgeResult>>("check_media_badges", { items: batch }),
+      (results) =>
+        setBadgeMap((prev) => ({
+          ...prev,
+          ...Object.fromEntries(results.map((r) => [r.id, fromBadgeResult(r)])),
+        })),
+      () => requestId === badgeRequestIdRef.current,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tvShowEpisodesKey, badgeRefreshTick]);
 
