@@ -157,6 +157,7 @@ export function releaseText(
     if (at > now) return es ? `Se estrena el ${day}.` : `Comes out on ${day}.`;
     return es ? `Se estrenó el ${day} y aún no está en ninguna plataforma.` : `Came out on ${day}, not on any platform yet.`;
   }
+  if (r.release_state === "none") return es ? "Ahora mismo no está en ninguna plataforma." : "Not on any platform right now.";
   const names = r.platforms ?? [];
   if (names.length === 0) return null;
   const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} ${es ? "y" : "and"} ${names[names.length - 1]}` : names[0];
@@ -249,6 +250,15 @@ export function qualityBadges(
 }
 
 /** The requests one tab shows, same rules as the request server's filters. */
+/** Platforms by TMDB id, for their logos. The server sends TMDB's names; the
+ *  ones nobody knows are left out. */
+export function platformIds(names: string[], known: Iterable<{ id: number; name: string }>): number[] {
+  const key = (s: string) => s.trim().toLowerCase();
+  const byName = new Map<string, number>();
+  for (const p of known) if (!byName.has(key(p.name))) byName.set(key(p.name), p.id);
+  return [...new Set(names.flatMap((n) => byName.get(key(n)) ?? []))];
+}
+
 export function filterRequests<T extends Pick<Peticion, "status" | "voted_by_me" | "release_state">>(
   requests: T[],
   filter: PeticionesFilter,

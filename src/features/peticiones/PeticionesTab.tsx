@@ -34,6 +34,7 @@ import PeticionApprovals from "./PeticionApprovals";
 import { useIsHouseholdAdmin } from "./household";
 import PeticionAutodlDialog from "./PeticionAutodlDialog";
 import PeticionCard from "./PeticionCard";
+import { useDiscoverProviders } from "../discover/useDiscoverRow";
 import PeticionDetailDialog from "./PeticionDetailDialog";
 import PeticionVoteDialog from "./PeticionVoteDialog";
 import { rememberQuality } from "./WishFields";
@@ -165,6 +166,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
       (r) => r.title.toLocaleLowerCase().includes(q) || r.created_by.toLocaleLowerCase().includes(q),
     );
   }, [inTab, query]);
+  const providers = useDiscoverProviders();
   const hasFuture = pet.requests.some(isFuture);
   // The last one came out, or its FTP went: that chip is gone.
   useEffect(() => {
@@ -419,6 +421,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
               <PeticionCard
                 key={requestKey(r)}
                 r={r}
+                providers={providers}
                 // Position in the open list (in the chosen order), not after filtering by text.
                 rank={filter === "open" ? inTab.indexOf(r) + 1 : null}
                 es={es}

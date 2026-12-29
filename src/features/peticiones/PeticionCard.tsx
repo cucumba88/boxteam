@@ -19,7 +19,10 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import { AccountDot } from "../accounts/AccountTag";
 import type { FtpAccountSummary } from "../accounts/types";
 import { canAutodl } from "./autodl";
-import { isFuture, isOpen, qualityBadges, type Peticion, type PeticionStatus } from "./types";
+import PlatformBadge from "../discover/PlatformBadge";
+import type { DiscoverProvider } from "../discover/types";
+import { PROVIDER_LIST } from "../../utils/providers";
+import { isFuture, isOpen, platformIds, qualityBadges, releaseText, type Peticion, type PeticionStatus } from "./types";
 
 export const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
 
@@ -100,8 +103,43 @@ export function QualityBadges({ r, es }: { r: Peticion; es: boolean }) {
   );
 }
 
+/** Most logos on a poster; the rest are in the details. */
+const MAX_LOGOS = 4;
+
+/** Where an open request can be watched now, at the foot of its poster. */
+function Platforms({ r, es, providers }: { r: Peticion; es: boolean; providers: Map<number, DiscoverProvider> }) {
+  const names = r.platforms ?? [];
+  if (!isOpen(r.status) || isFuture(r) || names.length === 0) return null;
+  const ids = platformIds(names, [
+    ...[...providers.values()].map((p) => ({ id: p.provider_id, name: p.provider_name })),
+    ...PROVIDER_LIST,
+  ]);
+  const text = [r.release_state === "rent" && (es ? "Alquiler" : "Rent"), ids.length === 0 && names[0]].filter(Boolean).join(" · ");
+  const label = releaseText(r, es) ?? undefined;
+  return (
+    <span
+      data-peticion-platforms
+      role="img"
+      aria-label={label}
+      title={label}
+      style={{ position: "absolute", bottom: 8, left: 8, right: 8, display: "flex", alignItems: "center", gap: 4 }}
+    >
+      {text && (
+        <span style={{ ...pill, minWidth: 0, background: "color-mix(in srgb, black 72%, transparent)" }}>
+          <span style={{ ...line, lineHeight: 1.3 }}>{text}</span>
+        </span>
+      )}
+      {ids.slice(0, r.release_state === "rent" ? MAX_LOGOS - 2 : MAX_LOGOS).map((id) => (
+        <PlatformBadge key={id} providerId={id} providers={providers} size={24} />
+      ))}
+    </span>
+  );
+}
+
 interface PeticionCardProps {
   r: Peticion;
+  /** TMDB's platforms by id, for the logos. */
+  providers: Map<number, DiscoverProvider>;
   /** 1-based position in the open list, or null. */
   rank: number | null;
   es: boolean;
@@ -120,7 +158,7 @@ const line: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOver
 
 /** Poster, three lines and the two actions, always: every card is the same height. Notes,
  *  reasons and the staff's buttons are in the details, one click away. */
-export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBusy, onAutodl, onVote, onOpen }: PeticionCardProps) {
+export default function PeticionCard({ r, providers, rank, es, ftp, busy, autodl, autodlBusy, onAutodl, onVote, onOpen }: PeticionCardProps) {
   const meta = stateOf(r);
   const StatusIcon = meta.icon;
   const open = isOpen(r.status);
@@ -272,6 +310,7 @@ export default function PeticionCard({ r, rank, es, ftp, busy, autodl, autodlBus
             <span style={{ ...line, lineHeight: 1.3 }}>{ftp.name}</span>
           </span>
         )}
+        <Platforms r={r} es={es} providers={providers} />
       </div>
 
       <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "0.15rem", padding: "0 0.1rem" }}>
