@@ -1,3 +1,4 @@
+import { keepAnswer, lastAnswer } from "../../lib/lastAnswers";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { call, isTauri } from "../../lib/transport";
 import { errorMessage } from "../peticiones/types";
@@ -31,8 +32,9 @@ async function loadGroup(accountId: number): Promise<GroupAnswer> {
 /** `accounts`: FTP accounts with a Cuenta BoxTeam. A server that fails only
  *  loses its own figures. */
 export function useStats(accounts: number[]): UseStatsReturn {
-  const [downloads, setDownloads] = useState<Downloaded[]>([]);
-  const [groups, setGroups] = useState<Map<number, GroupAnswer>>(new Map());
+  const key = `stats:${accounts.join()}`;
+  const [downloads, setDownloads] = useState<Downloaded[]>(() => lastAnswer("downloaded") ?? []);
+  const [groups, setGroups] = useState<Map<number, GroupAnswer>>(() => lastAnswer(key) ?? new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [round, setRound] = useState(0);
@@ -43,18 +45,24 @@ export function useStats(accounts: number[]): UseStatsReturn {
     const own = call<Downloaded[]>("get_download_stats")
       .then((list) => {
         if (!alive) return;
+        keepAnswer("downloaded", list);
         setDownloads(list);
         setError("");
       })
       .catch((e: unknown) => alive && setError(errorMessage(e)));
     const group = Promise.all(accounts.map(async (id) => [id, await loadGroup(id)] as const)).then(
-      (all) => alive && setGroups(new Map(all)),
+      (all) => {
+        if (!alive) return;
+        // One that failed is asked again, not shown failing from the start.
+        if (all.every(([, answer]) => !answer.error)) keepAnswer(key, new Map(all));
+        setGroups(new Map(all));
+      },
     );
     void Promise.all([own, group]).finally(() => alive && setLoading(false));
     return () => {
       alive = false;
     };
-  }, [accounts, round]);
+  }, [accounts, key, round]);
 
   const refresh = useCallback(async () => setRound((n) => n + 1), []);
 

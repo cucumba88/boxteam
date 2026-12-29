@@ -241,6 +241,64 @@ for (const [name, path, y] of [["Peticiones", "peticiones", 1537], ["Seguimiento
     return page;
   });
 }
+// Forty titles in a list, and enough lists to scroll.
+const LISTS = (() => {
+  const list = (id) => ({ ...group, id, name: `Lista ${id}` });
+  const items = Array.from({ length: 40 }, (_, i) => ({
+    id: 700 + i, media_type: "movie", tmdb_id: 1000 + i * 4, title: `Título ${i * 4}`, year: 2020, poster_path: "/p1.jpg", genres: [], added_by: "ana", voters: ["ana"], votes: 1, voted_by_me: false, can_remove: false,
+  }));
+  const all = Array.from({ length: 24 }, (_, i) => list(i + 1));
+  return { "/api/lists": { lists: all, telegram: true }, ...Object.fromEntries(all.map((l) => [`/api/lists/${l.id}`, { ...l, items }])) };
+})();
+const pressSeen = (page, selector) =>
+  page.evaluate((s) => [...document.querySelectorAll(s)].find((e) => e.getBoundingClientRect().top > 150).click(), selector);
+for (const slow of [0, 900]) {
+  for (const how of ["gesture", "button"]) {
+    check(`lists: a list and back by ${how}, answers in ${slow} ms`, async (mobile) => {
+      const page = await open(mobile, "listas", LISTS);
+      await page.waitForSelector(".lists-cards button");
+      await scrollTo(page, 900);
+      page.wait.ms = slow;
+      await pressSeen(page, ".lists-cards button");
+      await page.waitForSelector(".lists-title");
+      await page.waitForTimeout(200);
+      if (how === "gesture") await page.goBack();
+      else await page.click(".lists-back");
+      await page.waitForSelector(".lists-cards button");
+      await expectTop(page, 900);
+      return page;
+    });
+    check(`lists: a title of a list and back by ${how}, answers in ${slow} ms`, async (mobile) => {
+      const page = await open(mobile, "listas", LISTS);
+      await page.click(".lists-cards button");
+      await page.waitForSelector(".lists-title");
+      await scrollTo(page, 700);
+      page.wait.ms = slow;
+      await pressSeen(page, ".lists-title");
+      await page.waitForFunction(() => !document.querySelector(".lists-title"));
+      await page.waitForTimeout(300);
+      if (how === "gesture") await page.goBack();
+      else await page.getByRole("button", { name: /^(Volver|Atrás|Listas|Biblioteca)/ }).last().click();
+      // At once, with what it had: not after asking for it again.
+      await page.waitForSelector(".lists-title", { timeout: 700 });
+      await expectTop(page, 700);
+      return page;
+    });
+  }
+}
+check("touching the screen while it loads doesn't lose the place", async (mobile) => {
+  const page = await open(mobile, "peticiones");
+  await scrollTo(page, 1537);
+  await go(page, mobile, "Descargas");
+  await page.waitForTimeout(200);
+  await page.reload();
+  page.wait.ms = 900;
+  await page.goBack();
+  await page.waitForSelector("[data-peticiones-pane]");
+  await page.evaluate(() => document.querySelector("[data-peticiones-pane]").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })));
+  await expectTop(page, 1537);
+  return page;
+});
 check("scrolling while it loads wins", async (mobile) => {
   const page = await open(mobile, "peticiones");
   await scrollTo(page, 1537);

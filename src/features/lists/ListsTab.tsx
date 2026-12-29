@@ -112,85 +112,90 @@ export default function ListsTab({
   };
 
   return (
-    <div ref={scroller} className="lists-tab">
-      {open && open.accountId === account ? (
-        <ListPage
-          key={open.id}
-          language={language}
-          accountId={account}
-          id={open.id}
-          telegram={index?.telegram ?? false}
-          library={libraryKeys}
-          downloaded={downloaded}
-          requests={peticiones.requests}
-          onBack={leaveList}
-          onOpenTitle={onOpenTitle}
-          onAsk={setAsking}
-        />
-      ) : (
-        <>
-          <header className="lists-head">
-            <p>
-              {es ? "Hechas entre todos. Cualquiera puede crear una, añadir títulos y votar." : "Made together. Anyone can create one, add titles and vote."}
-            </p>
-            <div className="lists-actions">
-              {accounts.length > 1 && (
-                <select value={account} onChange={(e) => setChosen(Number(e.target.value))} aria-label="FTP" style={{ ...formSelectCompact, width: "auto" }}>
-                  {accounts.map((id) => (
-                    <option key={id} value={id}>
-                      {ftpAccounts.find((a) => a.id === id)?.name ?? "FTP"}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {index !== null && (
-                <Button variant="primary" icon={Plus} disabled={!index} onClick={() => setCreating(true)}>
-                  {es ? "Nueva lista" : "New list"}
-                </Button>
-              )}
-            </div>
-          </header>
-          {error && index === undefined && <LoadFailed language={language} detail={error} onRetry={() => void refresh()} />}
-          {error && index !== undefined && (
-            <p role="alert" className="lists-note">
-              {error}
-            </p>
-          )}
-          {index === undefined && !error && <SkeletonCollages label={es ? "Cargando listas…" : "Loading lists…"} />}
-          {index === null && (
-            <TransferEmpty
-              icon={ListIcon}
-              title={es ? "Este grupo todavía no tiene listas" : "This group has no lists yet"}
-              body={es ? "Saldrán solas cuando se actualice su servidor de peticiones." : "They'll show up once its request server is updated."}
-            />
-          )}
-          {index?.lists.length === 0 && (
-            <TransferEmpty
-              icon={ListIcon}
-              title={es ? "Aún no hay ninguna lista" : "No lists yet"}
-              body={es ? "Crea la primera: para una noche de cine, las vacaciones, los peques…" : "Create the first one: a film night, the holidays, the kids…"}
-            />
-          )}
-          <ul className="lists-cards">
-            {index?.lists.map((l) => (
-              <li key={l.id}>
-                <button type="button" data-closed={l.closed || undefined} onClick={() => setOpen({ accountId: account, id: l.id })}>
-                  <span className="lists-collage" aria-hidden="true">
-                    {Array.from({ length: 4 }, (_, i) =>
-                      l.posters[i] ? <img key={i} src={`https://image.tmdb.org/t/p/w342${l.posters[i]}`} alt="" loading="lazy" /> : <span key={i} />,
-                    )}
-                  </span>
-                  <span className="lists-card-text">
-                    <strong>{l.name}</strong>
-                    <small>{describeList(l, es)}</small>
-                    <People names={l.people} label={es ? "Participan" : "Taking part"} />
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+    <>
+      {/* A box of its own for each list: swapping what is inside the same one
+          shortens it first, and the browser moves it up before we can note
+          where it was. */}
+      <div key={open ? `${open.accountId}:${open.id}` : "all"} ref={scroller} className="lists-tab">
+        {open && open.accountId === account ? (
+          <ListPage
+            key={open.id}
+            language={language}
+            accountId={account}
+            id={open.id}
+            telegram={index?.telegram ?? false}
+            library={libraryKeys}
+            downloaded={downloaded}
+            requests={peticiones.requests}
+            onBack={leaveList}
+            onOpenTitle={onOpenTitle}
+            onAsk={setAsking}
+          />
+        ) : (
+          <>
+            <header className="lists-head">
+              <p>
+                {es ? "Hechas entre todos. Cualquiera puede crear una, añadir títulos y votar." : "Made together. Anyone can create one, add titles and vote."}
+              </p>
+              <div className="lists-actions">
+                {accounts.length > 1 && (
+                  <select value={account} onChange={(e) => setChosen(Number(e.target.value))} aria-label="FTP" style={{ ...formSelectCompact, width: "auto" }}>
+                    {accounts.map((id) => (
+                      <option key={id} value={id}>
+                        {ftpAccounts.find((a) => a.id === id)?.name ?? "FTP"}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {index !== null && (
+                  <Button variant="primary" icon={Plus} disabled={!index} onClick={() => setCreating(true)}>
+                    {es ? "Nueva lista" : "New list"}
+                  </Button>
+                )}
+              </div>
+            </header>
+            {error && index === undefined && <LoadFailed language={language} detail={error} onRetry={() => void refresh()} />}
+            {error && index !== undefined && (
+              <p role="alert" className="lists-note">
+                {error}
+              </p>
+            )}
+            {index === undefined && !error && <SkeletonCollages label={es ? "Cargando listas…" : "Loading lists…"} />}
+            {index === null && (
+              <TransferEmpty
+                icon={ListIcon}
+                title={es ? "Este grupo todavía no tiene listas" : "This group has no lists yet"}
+                body={es ? "Saldrán solas cuando se actualice su servidor de peticiones." : "They'll show up once its request server is updated."}
+              />
+            )}
+            {index?.lists.length === 0 && (
+              <TransferEmpty
+                icon={ListIcon}
+                title={es ? "Aún no hay ninguna lista" : "No lists yet"}
+                body={es ? "Crea la primera: para una noche de cine, las vacaciones, los peques…" : "Create the first one: a film night, the holidays, the kids…"}
+              />
+            )}
+            <ul className="lists-cards">
+              {index?.lists.map((l) => (
+                <li key={l.id}>
+                  <button type="button" data-closed={l.closed || undefined} onClick={() => setOpen({ accountId: account, id: l.id })}>
+                    <span className="lists-collage" aria-hidden="true">
+                      {Array.from({ length: 4 }, (_, i) =>
+                        l.posters[i] ? <img key={i} src={`https://image.tmdb.org/t/p/w342${l.posters[i]}`} alt="" loading="lazy" /> : <span key={i} />,
+                      )}
+                    </span>
+                    <span className="lists-card-text">
+                      <strong>{l.name}</strong>
+                      <small>{describeList(l, es)}</small>
+                      <People names={l.people} label={es ? "Participan" : "Taking part"} />
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
 
       {creating && <ListForm es={es} onSave={create} onClose={() => setCreating(false)} />}
       {asking && (
@@ -211,6 +216,6 @@ export default function ListsTab({
           }}
         />
       )}
-    </div>
+    </>
   );
 }

@@ -1,3 +1,4 @@
+import { keepAnswer, lastAnswer } from "../../lib/lastAnswers";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call } from "../../lib/transport";
 import type { TmdbSeason } from "../watchlist/types";
@@ -69,9 +70,10 @@ export function usePeticiones(
   sort: PeticionesSort = "votes",
 ): UsePeticionesReturn {
   const enabled = accounts.length > 0;
-  const [requests, setRequests] = useState<Peticion[]>([]);
+  const key = `requests:${accounts.join()}:${sort}`;
+  const [requests, setRequests] = useState<Peticion[]>(() => lastAnswer<Peticion[]>(key) ?? []);
   const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(() => lastAnswer(key) !== undefined);
   const [error, setError] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   /** Last list of each account, to keep showing the one that fails. */
@@ -111,6 +113,7 @@ export function usePeticiones(
       return list ? [list] : [];
     });
     if (known.length > 0) {
+      keyLoaded.current = key;
       setRequests(mergeRequests(known, sort));
       setLoaded(true);
     }
@@ -119,7 +122,7 @@ export function usePeticiones(
     if (text) fail(text);
     else setError("");
     setLoading(false);
-  }, [enabled, accounts, sort, fail]);
+  }, [enabled, accounts, key, sort, fail]);
 
   useEffect(() => {
     void refresh();
@@ -129,6 +132,13 @@ export function usePeticiones(
   useEffect(() => {
     if (loaded) announceOpenCount(filterRequests(requests, "open").length);
   }, [loaded, requests]);
+
+  // Votes and other changes included. Not while these are the requests of the
+  // accounts there were before.
+  const keyLoaded = useRef(key);
+  useEffect(() => {
+    if (loaded && keyLoaded.current === key) keepAnswer(key, requests);
+  }, [key, loaded, requests]);
 
   // Keep the list current while the tab is open: every minute when the
   // page is visible, and right away when the window comes back.

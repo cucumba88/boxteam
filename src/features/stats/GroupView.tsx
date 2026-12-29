@@ -1,3 +1,4 @@
+import { useKeptState } from "../../hooks/useScrollMemory";
 import { useEffect, useRef, useState } from "react";
 import { BarChart3 } from "lucide-react";
 import { pushToast } from "../../components/Toaster";
@@ -266,7 +267,7 @@ function UploadedGrid({
   es: boolean;
   open: (t: UploadedTitle) => () => void;
 }) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useKeptState("stats", title, () => false);
   const shown = all ? titles : titles.slice(0, FIRST_UPLOADS);
   return (
     <section className="stats-block">

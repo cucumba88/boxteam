@@ -1,4 +1,4 @@
-import { useScrollMemory } from "../../hooks/useScrollMemory";
+import { useKeptState, useScrollMemory } from "../../hooks/useScrollMemory";
 import PullToRefresh from "../../components/PullToRefresh";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState } from "react";
@@ -92,7 +92,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   const ftpAccounts = useFtpAccounts();
   /** Requests from more than one FTP: each one says which. */
   const several = connected.length > 1;
-  const [filter, setFilter] = useState<PeticionesFilter>("open");
+  const [filter, setFilter] = useKeptState<PeticionesFilter>("peticiones", "filter", () => "open");
   const [sort, setSortState] = useState<PeticionesSort>(savedSort);
   const setSort = (s: PeticionesSort) => {
     setSortState(s);
@@ -138,7 +138,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   }, [openKey, onOpened]);
   const [votingKey, setVotingKey] = useState<string | null>(null);
   const votingOn = votingKey != null ? pet.requests.find((r) => requestKey(r) === votingKey) ?? null : null;
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useKeptState("peticiones", "query", () => "");
   const scroller = useScrollMemory("peticiones", `${filter}:${sort}:${query}`);
 
   const onAsked = (result: AskResult) => {

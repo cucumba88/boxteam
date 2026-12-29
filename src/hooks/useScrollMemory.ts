@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type RefObject } from "react";
+import { useCallback, useEffect, useState, type RefObject } from "react";
 import { pageId } from "../lib/backClose";
 
 /**
@@ -57,6 +57,24 @@ export function forgetScroll(section: string) {
   const key = keyOf(section);
   forgotten.set(key, (forgotten.get(key) ?? 0) + 1);
   for (const place of places.keys()) if (place === key || place.startsWith(`${key}/`)) places.delete(place);
+  for (const choice of choices.keys()) if (choice.startsWith(`${key}#`)) choices.delete(choice);
+}
+
+const choices = new Map<string, unknown>();
+
+/** `useState` for the filters of a section: coming back finds the same list,
+ *  without which its position would mean nothing. */
+export function useKeptState<T>(section: string, name: string, initial: () => T): [T, (value: T) => void] {
+  const [key] = useState(() => `${keyOf(section)}#${name}`);
+  const [value, setValue] = useState<T>(() => (choices.has(key) ? (choices.get(key) as T) : initial()));
+  const set = useCallback(
+    (next: T) => {
+      choices.set(key, next);
+      setValue(next);
+    },
+    [key],
+  );
+  return [value, set];
 }
 
 /** Puts the list back and follows it. Returns the clean-up. */
@@ -103,8 +121,9 @@ export function rememberScroll(node: HTMLElement, section: string, view: string,
     save();
   }
 
-  // Whatever the user does wins over a list that is still loading.
-  const gestures = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+  // The user's own scrolling wins over a list that is still loading. Just
+  // touching the screen doesn't: the list would stay at the top.
+  const gestures = ["wheel", "touchmove", "mousedown", "keydown"] as const;
   for (const name of gestures) window.addEventListener(name, finish, { passive: true, capture: true });
   node.addEventListener("scroll", save, { passive: true });
   return () => {
