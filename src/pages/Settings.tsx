@@ -1,5 +1,5 @@
 import AccountsSettings from "../features/accounts/AccountsSettings";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import ConfirmDialog from "../components/ConfirmDialog";
 import {
   AppWindow,
@@ -1209,7 +1209,7 @@ export default function Settings({
   }, []);
 
   // Load personal Telegram subscription
-  useEffect(() => {
+  const loadPersonalSub = useCallback(() => {
     call<TelegramSub | null>("get_telegram_sub")
       .then((sub) => {
         if (sub) {
@@ -1219,6 +1219,7 @@ export default function Settings({
       })
       .catch(() => {});
   }, []);
+  useEffect(loadPersonalSub, [loadPersonalSub]);
 
   // Non-admin users go straight to personal tab
   useEffect(() => {
@@ -3890,17 +3891,21 @@ export default function Settings({
 
             <SectionCard
               group="notifications"
-              keywords="campana avisos en la app peticiones seguimiento descargas notices bell in-app"
+              keywords="campana push móvil iphone notificaciones avisos en la app peticiones seguimiento descargas notices bell in-app"
               icon={Bell}
               anchor="notices"
               title={language === "es" ? "Avisos en la app" : "In-app notices"}
               description={
                 language === "es"
-                  ? "Elige qué te llega a la campana. Solo cambia para ti."
-                  : "Choose what reaches your bell. It only changes for you."
+                  ? `Elige qué te llega a la campana${isTauri() ? "" : " y al móvil"}. Solo cambia para ti.`
+                  : `Choose what reaches your bell${isTauri() ? "" : " and your phone"}. It only changes for you.`
               }
             >
-              <NoticeSettings language={language} />
+              <NoticeSettings
+                language={language}
+                telegramDownloads={personalSub?.notify_downloads === true}
+                onTelegramChanged={loadPersonalSub}
+              />
             </SectionCard>
 
             <SectionCard

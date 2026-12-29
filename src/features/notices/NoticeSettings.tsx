@@ -1,9 +1,12 @@
 import Toggle from "../../components/Toggle";
+import { isTauri } from "../../lib/transport";
 import type { AppLanguage } from "../../utils/mediaLanguage";
 import { useIsHouseholdAdmin } from "../peticiones/household";
 import { isStaffRole } from "../peticiones/types";
 import { usePeticionesLinks } from "../peticiones/usePeticionesAccount";
 import { usePlexStatus } from "../plex/usePlex";
+import PushSettings from "./PushSettings";
+import SettingRow from "./SettingRow";
 import type { NoticeTopic } from "./types";
 import { useNoticeTopics } from "./useNotices";
 
@@ -58,10 +61,19 @@ const ROWS: Row[] = [
   },
 ];
 
-/** Settings → Avisos → Avisos en la app: each type on or off, saved at once. */
-export default function NoticeSettings({ language }: { language: AppLanguage }) {
+interface NoticeSettingsProps {
+  language: AppLanguage;
+  /** Their own bot tells them their downloads. */
+  telegramDownloads: boolean;
+  /** A push switch may have taken the downloads from that bot. */
+  onTelegramChanged: () => void;
+}
+
+/** Settings → Avisos → Avisos en la app: push on this device, and each type of
+ *  notice on or off, saved at once. */
+export default function NoticeSettings({ language, telegramDownloads, onTelegramChanged }: NoticeSettingsProps) {
   const es = language === "es";
-  const { off, error, setTopic } = useNoticeTopics();
+  const { off, error, saved, setTopic, reload } = useNoticeTopics();
   const { links } = usePeticionesLinks();
   const staff = links.some((l) => l.connected && isStaffRole(l.role));
   const admin = useIsHouseholdAdmin();
@@ -70,21 +82,32 @@ export default function NoticeSettings({ language }: { language: AppLanguage }) 
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
+      {!isTauri() && (
+        <>
+          <PushSettings
+            language={language}
+            depends={`${saved}|${telegramDownloads}`}
+            onTopicChanged={() => {
+              reload();
+              onTelegramChanged();
+            }}
+          />
+          <span style={{ paddingTop: 12, borderTop: "1px solid var(--color-border)", fontSize: 12, color: "var(--color-text-muted)" }}>
+            {es ? "Qué llega a la campana" : "What reaches the bell"}
+          </span>
+        </>
+      )}
       {rows.map((row) => {
         const [title, text] = es ? row.es : row.en;
         return (
-          <div key={row.topic} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
-            <span style={{ display: "grid", gap: 2, minWidth: 0 }}>
-              <span style={{ fontSize: 13.5, fontWeight: 600, color: "var(--color-text)" }}>{title}</span>
-              <span style={{ fontSize: 12, lineHeight: 1.5, color: "var(--color-text-muted)" }}>{text}</span>
-            </span>
+          <SettingRow key={row.topic} title={title} text={text}>
             <Toggle
               label={title}
               checked={off != null && !off.includes(row.topic)}
               disabled={off == null}
               onChange={(on) => void setTopic(row.topic, on)}
             />
-          </div>
+          </SettingRow>
         );
       })}
       {error && <span role="alert" style={{ fontSize: 12, color: "var(--color-danger)" }}>{error}</span>}

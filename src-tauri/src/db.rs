@@ -293,7 +293,7 @@ const PETICIONES_TABLES_SQL: &str = "
 /// Tables holding web access, parents first. Kept from the running database
 /// when a backup is restored from the web interface. Static names: they are
 /// interpolated into SQL, so never build this from input.
-const WEB_ACCESS_TABLES: [&str; 17] = [
+const WEB_ACCESS_TABLES: [&str; 21] = [
     "web_users",
     "web_sessions",
     "web_otp_challenges",
@@ -311,16 +311,22 @@ const WEB_ACCESS_TABLES: [&str; 17] = [
     "download_log",
     "stats_share",
     "personal_settings",
+    "push_key",
+    "push_subscriptions",
+    "push_sent",
+    "push_topics",
 ];
 
 /// Live login material stripped from a downloaded backup.
-const WEB_LOGIN_TABLES: [&str; 6] = [
+const WEB_LOGIN_TABLES: [&str; 8] = [
     "web_sessions",
     "web_otp_challenges",
     "web_invites",
     "telegram_verify_tokens",
     "peticiones_accounts",
     "plex_accounts",
+    "push_key",
+    "push_subscriptions",
 ];
 
 /// Rows copied out of one table, with their column names.
@@ -1271,6 +1277,7 @@ impl Db {
 
         conn.execute_batch(PETICIONES_TABLES_SQL)?;
         conn.execute_batch(crate::notices::TABLES_SQL)?;
+        conn.execute_batch(crate::push::TABLES_SQL)?;
         conn.execute_batch(crate::household::TABLES_SQL)?;
         conn.execute_batch(crate::plex::TABLES_SQL)?;
         crate::plex::migrate(conn);
@@ -2484,7 +2491,7 @@ impl Db {
         conn.execute("DELETE FROM peticion_permissions WHERE granted_by = ?1", params![id])
             .map_err(|e| e.to_string())?;
         // No FK (user 0 is the desktop): drop what is theirs by hand.
-        for table in ["peticion_permissions", "household_asks", "peticiones_accounts", "notices", "notice_off", "notice_cursors", "plex_accounts", "plex_titles", "download_log", "stats_share", "personal_settings"] {
+        for table in ["peticion_permissions", "household_asks", "peticiones_accounts", "notices", "notice_off", "notice_cursors", "plex_accounts", "plex_titles", "download_log", "stats_share", "personal_settings", "push_subscriptions", "push_topics"] {
             conn.execute(&format!("DELETE FROM {table} WHERE user_id=?1"), params![id])
                 .map_err(|e| e.to_string())?;
         }
@@ -3190,6 +3197,9 @@ impl Db {
             "download_log",
             "stats_share",
             "personal_settings",
+            "push_subscriptions",
+            "push_sent",
+            "push_topics",
         ] {
             tx.execute(&format!("DELETE FROM {table}"), [])
                 .map_err(|e| format!("factory reset: {table}: {e}"))?;

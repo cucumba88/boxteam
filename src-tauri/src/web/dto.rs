@@ -422,6 +422,23 @@ pub struct DeleteNoticesRequest {
     pub up_to: Option<i64>,
 }
 
+/// A browser's push subscription. No Debug: its address is a secret.
+#[derive(Deserialize)]
+pub struct PushOnRequest {
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+    pub language: String,
+    /// Just switched on: send one to see that it works.
+    #[serde(default)]
+    pub welcome: bool,
+}
+
+#[derive(Deserialize)]
+pub struct PushOffRequest {
+    pub endpoint: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct NoticeTopicRequest {
     pub topic: String,

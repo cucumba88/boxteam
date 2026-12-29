@@ -2,6 +2,7 @@ import { forgetAnswers } from "./lastAnswers";
 import { createContext, useContext, useEffect, useState } from "react";
 import { syncAtStart } from "./personalSync";
 import { isTauri, getToken, setToken, clearToken, apiBase } from "./transport";
+import { forgetPush } from "../features/notices/push";
 
 export interface WebUser {
   id: number;
@@ -121,6 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = () => {
     const tok = getToken();
+    void forgetPush().catch(() => undefined);
     if (tok) {
       fetch(`${apiBase}/auth/logout`, {
         method: "POST",

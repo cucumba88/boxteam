@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pushToast } from "../../components/Toaster";
 import { onBackendChange } from "../../lib/backendEvents";
-import { call } from "../../lib/transport";
+import { call, isTauri } from "../../lib/transport";
 import type { AppLanguage } from "../../utils/mediaLanguage";
+import { isOpenNoticeMessage, renewPush, takeOpenedNotice, tidyNotifications } from "./push";
 import { arrivedSince, noticeText, noticeTitle, type Notice, type NoticeList, type NoticeTopic } from "./types";
 
 const EMPTY: NoticeList = { unread: 0, notices: [], off: [] };
@@ -19,8 +20,9 @@ export interface UseNoticesReturn extends NoticeList {
 }
 
 /** The caller's notices, kept up to date. What arrives while the app is open
- *  also shows as a message on screen; `onOpen` is its "Ver". */
-export function useNotices(language: AppLanguage, onOpen: (n: Notice) => void): UseNoticesReturn {
+ *  also shows as a message on screen; `onOpen` is its "Ver", and what a tap
+ *  on a push notification does once the library is `ready`. */
+export function useNotices(language: AppLanguage, onOpen: (n: Notice) => void, ready: boolean): UseNoticesReturn {
   const [list, setList] = useState<NoticeList>(EMPTY);
   /** Newest id seen; null until the first list, which never shows messages. */
   const lastId = useRef<number | null>(null);
@@ -114,6 +116,37 @@ export function useNotices(language: AppLanguage, onOpen: (n: Notice) => void): 
     };
   }, [markRead]);
 
+  useEffect(() => {
+    if (!isTauri()) void renewPush(language).catch(() => undefined);
+  }, [language]);
+
+  // Until the first list nobody knows what is unread.
+  const loaded = list !== EMPTY;
+  useEffect(() => {
+    if (!loaded) return;
+    void tidyNotifications(list.notices.filter((n) => !n.read).map((n) => n.id), list.unread).catch(() => undefined);
+  }, [loaded, list]);
+
+  /** From a push notification, waiting for its notice and the library. */
+  const [toOpen, setToOpen] = useState<number | null>(takeOpenedNotice);
+  useEffect(() => {
+    if (isTauri() || !("serviceWorker" in navigator)) return;
+    const onMessage = (e: MessageEvent<unknown>) => {
+      if (!isOpenNoticeMessage(e.data)) return;
+      setToOpen(e.data.id);
+      void reloadNow.current();
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, []);
+  useEffect(() => {
+    const notice = toOpen != null && ready ? list.notices.find((n) => n.id === toOpen) : undefined;
+    if (!notice) return;
+    setToOpen(null);
+    if (!notice.read) markRead(notice.id);
+    latest.current.onOpen(notice);
+  }, [toOpen, ready, list, markRead]);
+
   return { ...list, markRead, remove };
 }
 
@@ -121,15 +154,20 @@ export function useNotices(language: AppLanguage, onOpen: (n: Notice) => void): 
 export function useNoticeTopics(): {
   off: NoticeTopic[] | null;
   error: string;
+  /** Goes up with each change the server has kept. */
+  saved: number;
   setTopic: (topic: NoticeTopic, enabled: boolean) => Promise<void>;
+  reload: () => void;
 } {
   const [off, setOff] = useState<NoticeTopic[] | null>(null);
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState(0);
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     call<NoticeList>("get_notices").then((l) => setOff(l.off), fail);
   }, []);
+  useEffect(reload, [reload]);
 
   const setTopic = useCallback(async (topic: NoticeTopic, enabled: boolean) => {
     const put = (on: boolean) =>
@@ -138,11 +176,12 @@ export function useNoticeTopics(): {
     put(enabled);
     try {
       await call("set_notice_topic", { topic, enabled });
+      setSaved((n) => n + 1);
     } catch (e) {
       put(!enabled);
       fail(e);
     }
   }, []);
 
-  return { off, error, setTopic };
+  return { off, error, saved, setTopic, reload };
 }
