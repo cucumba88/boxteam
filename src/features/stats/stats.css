@@ -487,7 +487,7 @@ button.stats-rail-title {
   padding-left: 34px;
 }
 
-.stats-rail li:nth-child(9) {
+.stats-rail li:nth-child(10) {
   padding-left: 68px;
 }
 
@@ -737,4 +737,196 @@ button.stats-rail-title {
       transform: translateY(8px);
     }
   }
+}
+
+/* ── What to do ───────────────────────────────────────────────────────── */
+
+.stats-heading--first {
+  margin-top: 0;
+}
+
+h3.stats-card-title {
+  margin: 0;
+}
+
+.stats-figures .stats-figure-note {
+  order: -1;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}
+
+.stats-missing {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(138px, 1fr));
+  gap: 18px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stats-missing li {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+}
+
+.stats-missing-title,
+.stats-lines li > button:first-child {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.stats-missing-title {
+  display: grid;
+  gap: 2px;
+}
+
+.stats-missing-row {
+  display: grid;
+  gap: 2px;
+}
+
+/* On a phone ten posters in a grid would push the rest far down. */
+@media (max-width: 767px) {
+  .stats-missing {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 132px;
+    margin-inline: -1.5rem;
+    padding: 0 1.5rem 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .stats-missing::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stats-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.stats-lines {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+
+.stats-lines li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stats-lines li > button:first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+}
+
+.stats-card > .ui-btn {
+  justify-self: start;
+}
+
+.stats-bars {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.stats-bars > div {
+  display: grid;
+  grid-template-columns: minmax(0, 116px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+.stats-bars dt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+
+.stats-bars dd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(24px, auto);
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-bars-track i {
+  display: block;
+  height: 12px;
+  border-radius: 0 4px 4px 0;
+}
+
+.stats-fold {
+  border: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
+  border-radius: var(--radius-lg);
+}
+
+.stats-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  border-radius: var(--radius-lg);
+  font-size: 14px;
+  list-style: none;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.stats-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.stats-fold > summary:hover {
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+}
+
+.stats-fold > summary > svg {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  transition: transform 0.15s ease;
+}
+
+.stats-fold[open] > summary > svg {
+  transform: rotate(90deg);
+}
+
+.stats-fold > summary > span {
+  display: grid;
+  min-width: 0;
+}
+
+.stats-fold-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  padding: 6px 16px 18px;
+}
+
+.stats-fold .stats-rail {
+  margin-inline: -16px;
+  padding-inline: 16px;
 }

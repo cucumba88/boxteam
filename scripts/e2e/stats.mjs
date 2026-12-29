@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// E2E of Estadísticas: the group's cover, mine, the year in stories, the
-// switch of the totals, its notice and a request server without totals.
+// E2E of Estadísticas: what is missing, how long requests take, what to vote,
+// mine with what is ready, the year in stories, the switch of the totals, its
+// notice and a request server without totals.
 // Mocked API, nothing real.
 //
 //   node scripts/e2e/stats.mjs [--dist dist] [--port 4433] [--width 1440] [--shots <dir>]
@@ -78,11 +79,35 @@ let named = true;
 let share = true;
 let notices = [];
 const calls = [];
+/** The settings of each person sync on their own time, in between. */
+const lastCall = (path) => calls.filter((c) => c[0] === path).at(-1)?.[1];
 const mine = TITLES.slice(0, 7).map((title, i) => ({
   month, key: i === 6 ? "archivo" : `${i % 2 ? "tv" : "movie"}:${i + 1}`, title, media_type: i % 2 ? "tv" : "movie", genres: [[878, 18], [18], [10759], [35]][i % 4],
   files: i + 1, bytes: 21e9 * (i + 1), poster: i === 6 ? null : `/p${i}.jpg`, hd: i, uhd: 1, last: Date.now() / 1000 - i * 86400, slots: Array(i + 1).fill(39 - i),
 }));
+const ago = (days) => Math.floor(Date.now() / 1000 - days * 86400);
+/** The ten most downloaded but the ninth, and two requests of mine. */
+const media = [1, 2, 3, 4, 5, 6, 7, 8, 10, 100, 101].map((n) => ({
+  id: n, ftp_path: `/Peliculas/T${n}.2024.1080p.mkv`, filename: `T${n}.2024.1080p.mkv`, size_bytes: 9e9, title: `T${n}`, year: 2024,
+  media_type: n % 2 || n > 99 ? "movie" : "tv", tmdb_type: n % 2 || n > 99 ? "movie" : "tv", tmdb_id: n, tmdb_title: TITLES[n - 1] ?? `Subida ${n}`, tmdb_poster: `/p${n}.jpg`,
+  account_id: 1, resolution: "1080p", added_at: "2026-12-01 10:00:00",
+}));
+const request = (id, over) => ({
+  account_id: 1, id, media_type: "movie", tmdb_id: id, season: null, title: `Petición ${id}`, year: 2024, poster_path: `/p${id % 10}.jpg`, status: "pending", reject_reason: null,
+  created_by: "ana", created_at: ago(9), updated_at: ago(2), votes: 1, voted_by_me: false, uploaded_at: null, ...over,
+});
+let requests = [
+  request(100, { title: "Sirat", status: "uploaded", voted_by_me: true, uploaded_at: ago(3) }),
+  request(101, { title: "Los domingos", status: "uploaded", voted_by_me: true, uploaded_at: ago(5) }),
+  request(1, { title: "Dune: Parte Dos", status: "uploaded", voted_by_me: true, uploaded_at: ago(5) }),
+  request(201, { title: "Andor", votes: 9, created_at: ago(14) }),
+  request(202, { title: "Twin Peaks", media_type: "tv", season: 3, votes: 4, created_at: ago(40) }),
+  request(203, { votes: 2 }),
+  request(204, {}),
+  request(205, { voted_by_me: true }),
+];
 const STATIC = {
+  "/api/media": media,
   "/api/server-info": { bootstrap_required: false, has_config: true },
   "/api/plex": { connected: false, ended: false, username: null, mode: "ask", account_id: null, quality: "hd" },
   "/api/auth/me": { id: 1, email: "e2e@example.invalid", role: "admin", disabled: false },
@@ -122,6 +147,13 @@ await page.route(/\/api\//, (route) => {
     if (request.method() === "PUT") share = request.postDataJSON().enabled;
     return json({ enabled: share });
   }
+  if (path === "/api/peticiones" && request.method() === "POST") {
+    const body = request.postDataJSON();
+    calls.push([path, body]);
+    requests = requests.map((r) => (r.tmdb_id === body.tmdb_id ? { ...r, voted_by_me: true, votes: r.votes + 1 } : r));
+    return json({ outcome: "voted", request: requests.find((r) => r.tmdb_id === body.tmdb_id) });
+  }
+  if (path === "/api/peticiones") return json(requests);
   if (path === "/api/notices") return json({ unread: notices.length, notices, off: [] });
   if (path === "/api/stats/group") return json({ named, mine: [{ month, requested: 4, uploaded: 3, votes: 6, waited: 5e5 }], group, downloads });
   return json(STATIC[path] ?? []);
@@ -140,7 +172,7 @@ const check = async (name, fn) => {
     console.log(`ok   ${name}`);
   } catch (e) {
     failed = true;
-    console.log(`FAIL ${name}\n     ${e.message.split("\n")[0]}`);
+    console.log(`FAIL ${name}\n     ${e.message.split("\n").slice(0, 14).join(" / ")}`);
   }
 };
 /** `height`: the page scrolls inside, so a taller window shows more of it. */
@@ -155,35 +187,82 @@ const shot = async (name, height = 0) => {
 const tab = (name) => page.getByRole("button", { name, exact: true });
 const open = async () => {
   await page.goto(`http://localhost:${port}/estadisticas`);
-  await page.locator(".stats-hero, .stats-soon, .stats-figures").first().waitFor({ timeout: 30_000 });
+  await page.locator(".stats-figures").first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(400);
 };
 const fits = async () =>
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, "wider than the screen");
 const periods = page.getByLabel("Mes o año");
+const fold = (name) => page.locator(".stats-fold > summary").filter({ hasText: name });
+const missingTitles = page.locator(".stats-missing .stats-rail-name");
 const toggle = page.getByRole("switch", { name: /Sumar mis descargas/ });
 
 try {
-  await check("opens on the group's most downloaded of this month", async () => {
+  await check("opens on what the group downloads and I'm missing", async () => {
     await open();
     assert.equal(await periods.inputValue(), month);
-    assert.match(await page.locator(".stats-hero").innerText(), /Lo más descargado[\s\S]*Dune: Parte Dos[\s\S]*14 personas/);
-    assert.equal(await page.locator(".stats-rail li").count(), 9);
-    assert.equal(await page.getByText(/^Sobre todo, viernes de 21 a 24 h/).count(), 1);
+    // Six of the ten are downloaded, the "archivo" has no match and the ninth is not on the FTP.
+    await missingTitles.first().waitFor();
+    assert.deepEqual(await missingTitles.allInnerTexts(), ["Los Bridgerton", "Oppenheimer", "Slow Horses"]);
+    assert.equal(await page.getByText("1 persona", { exact: true }).count(), 1);
     await fits();
-    await shot("grupo", mobile ? 2700 : 1900);
+    await shot("grupo", mobile ? 1900 : 1300);
   });
-  await check("what was uploaded, the first ones and then all", async () => {
+  await check("one I have goes away, and can come back", async () => {
+    await page.getByRole("button", { name: "Ya tengo Oppenheimer" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".stats-missing li").length === 2);
+    await page.getByRole("button", { name: "Deshacer" }).click();
+    await page.waitForFunction(() => document.querySelectorAll(".stats-missing li").length === 3);
+  });
+  await check("downloading leads to the title, and back returns", async () => {
+    await page.getByRole("button", { name: "Descargar Oppenheimer" }).click();
+    await page.locator(".stats-tab").waitFor({ state: "detached" });
+    await page.getByText("Oppenheimer").first().waitFor();
+    await page.goBack();
+    await missingTitles.first().waitFor();
+    // What was unfolded is still so on the way back.
+    await fold("Quién participa").click();
+    await page.getByRole("cell", { name: "lucia" }).waitFor();
+    await page.getByRole("button", { name: "Descargar Oppenheimer" }).click();
+    await page.locator(".stats-tab").waitFor({ state: "detached" });
+    await page.goBack();
+    await page.getByRole("cell", { name: "lucia" }).waitFor();
+    await fold("Quién participa").click();
+  });
+  await check("how long requests take", async () => {
+    const card = page.getByRole("region", { name: "¿Cuánto tarda una petición?" });
+    assert.match(await card.innerText(), /La mitad llega en \d+ días o menos; 8 de cada 10, en \d+ días o menos/);
+    assert.deepEqual(await card.locator(".stats-bars dd").allInnerTexts(), ["0", "2", "5", "4", "0"]);
+  });
+  await check("voting from here: the most voted first, and it goes away", async () => {
+    const card = page.getByRole("region", { name: "Tu voto cuenta" });
+    assert.equal(await card.locator("li").count(), 3);
+    assert.match(await card.locator("li").first().innerText(), /Andor[\s\S]*9 votos · espera desde hace 14 días/);
+    await card.getByRole("button", { name: "Votar Andor" }).click();
+    const dialog = page.getByRole("dialog", { name: "Votar" });
+    await dialog.waitFor();
+    await shot("votar");
+    await dialog.getByRole("button", { name: "Votar", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.equal(lastCall("/api/peticiones").tmdb_id, 201);
+    assert.match(await card.locator("li").first().innerText(), /Twin Peaks[\s\S]*Temporada 3/);
+  });
+  await check("the curiosities are folded: ranking, hours and uploads", async () => {
+    assert.equal(await page.locator(".stats-rail").count(), 0);
+    await fold("Curiosidades").click();
+    await page.locator(".stats-rail li").first().waitFor();
+    assert.equal(await page.locator(".stats-rail li").count(), 10);
+    assert.equal(await page.getByText(/^Sobre todo, viernes de 21 a 24 h/).count(), 1);
     const grid = page.locator(".stats-uploads li");
     assert.equal(await grid.count(), 8);
     await page.getByRole("button", { name: "Ver los 11" }).click();
     assert.equal(await grid.count(), 11);
-    assert.match(await page.locator(".stats-figures").nth(1).innerText(), /\d+ días/);
     await page.getByRole("button", { name: "Ver menos" }).click();
-    await shot("subidas", mobile ? 1400 : 1100);
-  });
-  await check("one person's title shows when enough take part", async () => {
-    assert.equal(await page.getByText("1 persona", { exact: true }).count(), 1);
+    await fits();
+    await shot("curiosidades", mobile ? 4600 : 3000);
+    await fold("Curiosidades").click();
+    await fold("Quién participa").click();
+    await page.getByRole("cell", { name: "lucia" }).waitFor();
   });
   await check("the whole year has its own figures", async () => {
     await periods.selectOption(String(year));
@@ -191,17 +270,29 @@ try {
     await periods.selectOption(month);
   });
   await check("the totals can be switched off", async () => {
+    assert.equal(await toggle.count(), 0);
+    await fold("Privacidad").click();
+    await toggle.waitFor();
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     await toggle.click();
     await page.waitForFunction(() => document.querySelector(".stats-share [role=switch]")?.getAttribute("aria-checked") === "false");
-    assert.deepEqual(calls.at(-1), ["/api/stats/share", { enabled: false }]);
+    assert.deepEqual(lastCall("/api/stats/share"), { enabled: false });
   });
-  await check("mine: the last one, and what comes before", async () => {
+  await check("mine: what I asked for and is ready, without what I downloaded", async () => {
     await tab("Mías").click();
+    const ready = page.getByRole("region", { name: "Pediste esto y ya está" });
+    assert.deepEqual((await ready.locator("li .stats-title-name").allInnerTexts()).map((x) => x.split("\n")[0]), ["Sirat", "Los domingos"]);
+    assert.equal(await page.getByText(/^Subidas: 3/).count(), 1);
+    assert.equal(await page.getByText(/^Esperando: 2/).count(), 1);
+    const largest = page.getByRole("region", { name: "Lo que más ocupa" });
+    assert.deepEqual(await largest.locator("dd").allInnerTexts(), ["147 GB", "126 GB", "105 GB"]);
+    await fits();
+    await shot("mias", mobile ? 1300 : 1100);
+    await fold("Tus curiosidades").click();
+    await page.locator(".stats-hero").waitFor();
     assert.match(await page.locator(".stats-hero").innerText(), /Lo último[\s\S]*Dune/);
     assert.equal(await page.locator(".stats-rail li").count(), 6);
     await fits();
-    await shot("mias", mobile ? 1900 : 1350);
   });
   await check("the year, one fact at a time", async () => {
     await tab("Resumen").click();
@@ -230,7 +321,7 @@ try {
     await tab("Mías").click();
     await periods.selectOption(other);
     await tab(`Ver todo ${year}`).click();
-    await page.locator(".stats-hero").waitFor();
+    await page.getByRole("region", { name: "Lo que más ocupa" }).waitFor();
   });
   await check("the notice leads to the switch", async () => {
     share = true;
@@ -252,7 +343,7 @@ try {
     downloads = { [month]: { ...period(0), people: 1, enough: false, top: [], genres: [], slots: [] } };
     await open();
     assert.equal(await page.getByText(/Aún no hay descargas suficientes/).count(), 1);
-    assert.equal(await page.getByText("pedidas", { exact: true }).count(), 1);
+    assert.equal(await page.getByText("peticiones nuevas", { exact: true }).count(), 1);
     await fits();
     await shot("pocos");
   });
@@ -260,7 +351,7 @@ try {
     downloads = null;
     await open();
     assert.equal(await page.getByText("Lo más descargado llegará pronto").count(), 1);
-    assert.equal(await toggle.count(), 0);
+    assert.equal(await fold("Privacidad").count(), 0);
   });
 } catch (e) {
   failed = true;

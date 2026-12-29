@@ -60,7 +60,12 @@ export interface UserPrefs {
   hideOwned: boolean;
   /** What «Inicio» shows. */
   home: HomePrefs;
+  /** Titles they said they already have ("movie:5"): Estadísticas doesn't
+   *  offer them again. The oldest go first past `MAX_HAVE`. */
+  have: string[];
 }
+
+export const MAX_HAVE = 300;
 
 export const DEFAULT_PREFS: UserPrefs = {
   defaultTab: "all",
@@ -83,6 +88,7 @@ export const DEFAULT_PREFS: UserPrefs = {
   excluded: { genres: [], kinds: [] },
   hideOwned: false,
   home: DEFAULT_HOME,
+  have: [],
 };
 
 const STORAGE_KEY = "boxteam.prefs.v1";
@@ -132,6 +138,12 @@ function posterInfo(raw: unknown): PosterInfo {
 
 function idsOf(raw: unknown, known: (id: number) => boolean): number[] {
   return Array.isArray(raw) ? raw.filter((id): id is number => typeof id === "number" && known(id)) : [];
+}
+
+function titleKeys(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const keys = raw.filter((key): key is string => typeof key === "string" && /^(movie|tv):\d{1,12}$/.test(key));
+  return [...new Set(keys)].slice(-MAX_HAVE);
 }
 
 /** Never all of them: that would leave an empty library. */
@@ -204,6 +216,7 @@ export function readPrefs(): UserPrefs {
       },
       hideOwned: parsed.hideOwned === true,
       home: homeOf(parsed.home),
+      have: titleKeys(parsed.have),
     };
   } catch {
     return DEFAULT_PREFS;
