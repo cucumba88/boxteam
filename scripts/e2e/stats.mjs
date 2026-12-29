@@ -192,8 +192,21 @@ const open = async () => {
   await page.locator(".stats-figures").first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(400);
 };
-const fits = async () =>
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, "wider than the screen");
+/** The page scrolls inside .stats-tab: the document alone never tells. */
+const fits = async () => {
+  const over = await page.evaluate(() => [document.documentElement, document.querySelector(".stats-tab")].map((e) => (e ? e.scrollWidth - e.clientWidth : 0)));
+  assert.deepEqual(over, [0, 0], "wider than the screen");
+};
+/** On a computer it takes the whole width, as the other pages do. */
+const fills = async () => {
+  if (mobile) return;
+  const free = await page.evaluate(() => {
+    const tab = document.querySelector(".stats-tab");
+    const body = document.querySelector(".stats-figures").getBoundingClientRect();
+    return Math.round(tab.clientWidth - body.width);
+  });
+  assert.ok(free <= 48, `${free}px free at the sides`);
+};
 const periods = page.getByLabel("Mes o año");
 const fold = (name) => page.locator(".stats-fold > summary").filter({ hasText: name });
 const missingTitles = page.locator(".stats-missing .stats-rail-name");
@@ -208,6 +221,7 @@ try {
     assert.deepEqual(await missingTitles.allInnerTexts(), ["Los Bridgerton", "Oppenheimer", "Slow Horses"]);
     assert.equal(await page.getByText("1 persona", { exact: true }).count(), 1);
     await fits();
+    await fills();
     await shot("grupo", mobile ? 1900 : 1300);
   });
   await check("one I have goes away, and can come back", async () => {
@@ -273,6 +287,8 @@ try {
   });
   await check("the totals can be switched off", async () => {
     assert.equal(await toggle.count(), 0);
+    // Away from the tab bar and the toasts, which would take the click.
+    await fold("Privacidad").evaluate((e) => e.scrollIntoView({ block: "center" }));
     await fold("Privacidad").click();
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute("aria-checked"), "true");

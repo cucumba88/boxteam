@@ -360,7 +360,7 @@ export default function StatsTab({
           </>
         }
       />
-      <TransferBody>
+      <TransferBody wide>
         {ofGroup && accountsFailed && <LoadFailed language={language} detail={accountsFailed} onRetry={onRetryAccounts} />}
         {problem && (
           <div role="alert" className="stats-error">
