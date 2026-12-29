@@ -53,6 +53,9 @@ export interface Peticion {
    *  rent = only to rent or buy, none = an old title no platform has. */
   release_state?: "future" | "stream" | "rent" | "none" | null;
   platforms?: string[];
+  /** Where a future one comes out: ["cinema"], or platforms spelled as in
+   *  `platforms`. Empty, or absent on older servers: not known. */
+  premiere?: string[];
   /** Only the owner and admins get it. */
   voters?: PeticionVoter[];
   /** Asked through an admin's account and still without their yes: only this
@@ -151,12 +154,25 @@ export function releaseDay(date: string | null | undefined): Date | null {
 /** Already released, but on no platform yet. */
 export function isReleased(r: Pick<Peticion, "release_date">, now = new Date()): boolean {
   const at = releaseDay(r.release_date);
-  return at != null && at <= now;
+  // Its own day is still the day it comes out.
+  return at != null && daysTo(at, now) < 0;
 }
 
 function daysTo(at: Date, now: Date): number {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   return Math.round((at.getTime() - today.getTime()) / 86_400_000);
+}
+
+/** Whole days until the release (negative once out); null without a date. */
+export function daysToRelease(r: Pick<Peticion, "release_date">, now = new Date()): number | null {
+  const at = releaseDay(r.release_date);
+  return at ? daysTo(at, now) : null;
+}
+
+/** Months from this one to a calendar month ("2027-04"). */
+export function monthsTo(month: string, now = new Date()): number {
+  const [y, m] = month.split("-").map(Number);
+  return (y - now.getFullYear()) * 12 + (m - 1 - now.getMonth());
 }
 
 /** How long is left, or since then, next to a date that is already in sight. */
@@ -190,14 +206,99 @@ export function agendaOf<T extends Pick<Peticion, "release_date">>(requests: T[]
   );
 }
 
-/** When a future one comes out, short enough for its poster. */
-export function releaseShort(r: Pick<Peticion, "release_date">, es: boolean, now = new Date()): string {
+/** The server's spelling of a platform (TMDB's) → the name people use, which
+ *  is also the one the bundled logos go by. */
+const PLATFORM_NAMES: Record<string, string> = { "disney plus": "Disney+", "amazon prime video": "Prime Video" };
+
+export function platformName(name: string): string {
+  return PLATFORM_NAMES[name.trim().toLowerCase()] ?? name.trim();
+}
+
+function listOf(all: string[], es: boolean): string {
+  const names = all.map(platformName);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} ${es ? "y" : "and"} ${names[names.length - 1]}` : names[0];
+}
+
+/** Where a future one comes out: cinemas, the platforms, or null when nobody said. */
+export function premiereOf(r: Pick<Peticion, "premiere">): { cinema: boolean; platforms: string[] } | null {
+  const at = r.premiere ?? [];
+  if (at.length === 0) return null;
+  return at.includes("cinema") ? { cinema: true, platforms: [] } : { cinema: false, platforms: at };
+}
+
+/** The same in words: "En cines", "En Netflix y Max". */
+export function premiereWhere(r: Pick<Peticion, "premiere">, es: boolean): string | null {
+  const at = premiereOf(r);
+  if (!at) return null;
+  if (at.cinema) return es ? "En cines" : "In cinemas";
+  return `${es ? "En" : "On"} ${listOf(at.platforms, es)}`;
+}
+
+/** A future one's line on its poster. `words`: what always shows, then what
+ *  goes first when it doesn't fit. `short`: for a small poster, by a calendar.
+ *  `logos`: platforms to draw before it, in place of their names. `said`: all
+ *  of it in words. Once out it is still on no platform, and says only that. */
+export function releaseLine(
+  r: Pick<Peticion, "release_date" | "premiere">,
+  es: boolean,
+  now = new Date(),
+): { words: [string, string?]; short: string; logos: string[]; said: string } {
   const at = releaseDay(r.release_date);
-  if (!at) return es ? "Sin fecha de estreno" : "No release date";
-  if (at <= now) return es ? "Estrenada, sin plataforma" : "Released, no platform";
-  if (daysTo(at, now) <= 30) return releaseCountdown(r, es, now);
-  const day = at.toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
-  return es ? `Estreno: ${day}` : `Out ${day}`;
+  const line = (words: [string, string?], short: string, logos: string[] = [], said = words.join(" ")) => ({ words, short, logos, said });
+  if (!at) return line([es ? "Sin fecha de estreno" : "No release date"], es ? "Sin fecha" : "No date");
+  const days = daysTo(at, now);
+  if (days < 0) return es ? line(["Aún sin plataforma"], "Sin plataforma") : line(["Not on any platform", "yet"], "No platform");
+  const day = at.toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "short" });
+  const [when, year, short]: [string, string | undefined, string] =
+    days === 0
+      ? [es ? "hoy" : "today", undefined, es ? "Hoy" : "Today"]
+      : days === 1
+        ? [es ? "mañana" : "tomorrow", undefined, es ? "Mañana" : "Tomorrow"]
+        : days <= 30
+          ? [es ? `en ${days} días` : `in ${days} days`, undefined, es ? `${days} días` : `${days} days`]
+          : [day, String(at.getFullYear()), day];
+  const where = premiereOf(r);
+  if (where && !where.cinema) return line([when, year], short, where.platforms, [premiereWhere(r, es), when, year].filter(Boolean).join(" "));
+  const lead = where ? premiereWhere(r, es) : es ? "Estreno" : "Out";
+  return line([`${lead} ${when}`, year], short);
+}
+
+const STATUS_WORDS: Record<PeticionStatus, [string, string]> = {
+  pending: ["Pendiente", "Pending"],
+  accepted: ["Aceptada", "Accepted"],
+  uploaded: ["Subida", "Uploaded"],
+  rejected: ["Rechazada", "Rejected"],
+};
+
+/** The state in a word: an ask without its yes is not «Pendiente» yet. */
+export function statusWord(r: Pick<Peticion, "status" | "waiting">, es: boolean): string {
+  if (r.waiting) return es ? "Por aprobar" : "To approve";
+  return STATUS_WORDS[r.status][es ? 0 : 1];
+}
+
+/** All a card says, for who doesn't see it: its poster drops what doesn't fit. */
+export function cardSummary(
+  r: Pick<Peticion, "status" | "waiting" | "votes" | "votes_hd" | "votes_uhd" | "release_state" | "release_date" | "platforms" | "premiere">,
+  es: boolean,
+  autodl: boolean,
+  now = new Date(),
+): string {
+  const votes = `${r.votes} ${r.votes === 1 ? (es ? "voto" : "vote") : es ? "votos" : "votes"}`;
+  return [
+    isFuture(r) && releaseLine(r, es, now).said,
+    statusWord(r, es),
+    !r.waiting && votes,
+    qualityBadges(r).map((b) => b.label).join(", "),
+    !isFuture(r) && releaseText(r, es, now)?.replace(/\.$/, ""),
+    autodl && (es ? "Descarga automática activada" : "Auto-download on"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** Removing the only vote of a pending request deletes it on the server. */
+export function isLastVote(r: Pick<Peticion, "status" | "voted_by_me" | "waiting" | "votes">): boolean {
+  return r.status === "pending" && r.voted_by_me && (Boolean(r.waiting) || r.votes <= 1);
 }
 
 /** Soonest release first, the ones without a date last. */
@@ -206,9 +307,11 @@ export function byRelease<T extends Pick<Peticion, "release_date">>(requests: T[
   return [...requests].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
 }
 
-/** When an open request comes out, or where it already is. null = nothing to say. */
+/** When an open request comes out and where, or where it already is. Being
+ *  out is not being on a platform: it never lets that be understood.
+ *  null = nothing to say. */
 export function releaseText(
-  r: Pick<Peticion, "status" | "release_state" | "release_date" | "platforms">,
+  r: Pick<Peticion, "status" | "release_state" | "release_date" | "platforms" | "premiere">,
   es: boolean,
   now = new Date(),
 ): string | null {
@@ -217,13 +320,28 @@ export function releaseText(
     const at = releaseDay(r.release_date);
     if (!at) return es ? "Aún no está en ninguna plataforma. Sin fecha de estreno." : "Not on any platform yet. No release date.";
     const day = at.toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "long", year: "numeric" });
-    if (at > now) return es ? `Se estrena el ${day}.` : `Comes out on ${day}.`;
-    return es ? `Se estrenó el ${day} y aún no está en ninguna plataforma.` : `Came out on ${day}, not on any platform yet.`;
+    const where = premiereOf(r);
+    const cinemas = where?.cinema ? (es ? " en cines" : " in cinemas") : "";
+    if (daysTo(at, now) < 0) {
+      return es ? `Se estrenó${cinemas} el ${day} y aún no está en ninguna plataforma.` : `Came out${cinemas} on ${day}, not on any platform yet.`;
+    }
+    if (where && !where.cinema) {
+      const list = listOf(where.platforms, es);
+      return es ? `Se estrena en ${list} el ${day}.` : `Comes out on ${list} on ${day}.`;
+    }
+    if (where) {
+      return es
+        ? `Se estrena en cines el ${day}. Todavía no se sabe a qué plataforma llegará después.`
+        : `Comes out in cinemas on ${day}. Nobody knows yet which platform it will reach afterwards.`;
+    }
+    return es
+      ? `Se estrena el ${day}. Todavía no se sabe cuándo llegará a una plataforma.`
+      : `Comes out on ${day}. Nobody knows yet when it will reach a platform.`;
   }
   if (r.release_state === "none") return es ? "Ahora mismo no está en ninguna plataforma." : "Not on any platform right now.";
   const names = r.platforms ?? [];
   if (names.length === 0) return null;
-  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} ${es ? "y" : "and"} ${names[names.length - 1]}` : names[0];
+  const list = listOf(names, es);
   if (r.release_state === "rent") return es ? `Para alquilar o comprar en ${list}.` : `To rent or buy on ${list}.`;
   return es ? `En ${list}.` : `On ${list}.`;
 }
@@ -313,16 +431,16 @@ export function qualityBadges(
 }
 
 /** Platforms by TMDB id, for their logos. The server sends TMDB's names; the
- *  ones nobody knows are left out. */
+ *  ones nobody knows are left out. `known`: TMDB's list first, then the bundled
+ *  one, so every name has its logo before TMDB's list has loaded. */
 export function platformIds(names: string[], known: Iterable<{ id: number; name: string }>): number[] {
-  const key = (s: string) => s.trim().toLowerCase();
+  const key = (s: string) => platformName(s).toLowerCase();
   const byName = new Map<string, number>();
   for (const p of known) if (!byName.has(key(p.name))) byName.set(key(p.name), p.id);
   return [...new Set(names.flatMap((n) => byName.get(key(n)) ?? []))];
 }
 
-/** The requests one tab shows. «Abiertas» leaves out the ones that aren't out
- *  yet: they have their own tab. */
+/** The open requests that are out, for the menu's number and «Abiertas». */
 export function filterRequests<T extends Pick<Peticion, "status" | "voted_by_me" | "release_state">>(
   requests: T[],
   filter: PeticionesFilter,
@@ -331,6 +449,21 @@ export function filterRequests<T extends Pick<Peticion, "status" | "voted_by_me"
   if (filter === "future") return requests.filter(isFuture);
   if (filter === "mine") return requests.filter((r) => r.voted_by_me);
   return requests;
+}
+
+export type PeticionesTabId = "open" | "future" | "resolved";
+
+/** The requests one tab shows; every request is in exactly one. «Resueltas»
+ *  (uploaded and rejected) go latest first. `mine`: only the ones I voted. */
+export function tabRequests<T extends Pick<Peticion, "status" | "voted_by_me" | "release_state" | "updated_at" | "uploaded_at">>(
+  requests: T[],
+  tab: PeticionesTabId,
+  mine = false,
+): T[] {
+  const own = mine ? requests.filter((r) => r.voted_by_me) : requests;
+  if (tab !== "resolved") return filterRequests(own, tab);
+  const at = (r: T) => r.uploaded_at ?? r.updated_at;
+  return own.filter((r) => !isOpen(r.status)).sort((a, b) => at(b) - at(a));
 }
 
 export function errorMessage(err: unknown): string {

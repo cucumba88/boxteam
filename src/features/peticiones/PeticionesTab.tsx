@@ -1,9 +1,12 @@
 import { useKeptState, useScrollMemory } from "../../hooks/useScrollMemory";
 import PullToRefresh from "../../components/PullToRefresh";
 import LoadFailed from "../../components/LoadFailed";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  ArrowDownWideNarrow,
   CalendarDays,
+  ChevronDown,
   Inbox,
   LayoutGrid,
   Plus,
@@ -11,20 +14,17 @@ import {
   Search,
   Send,
   Settings as SettingsIcon,
+  ThumbsUp,
+  X,
 } from "lucide-react";
+import ConfirmDialog from "../../components/ConfirmDialog";
 import { SkeletonCards } from "../../components/Skeletons";
-import Toggle from "../../components/Toggle";
 import Button from "../../components/ui/Button";
+import Tooltips from "../../components/ui/Tooltips";
 import { pushToast } from "../../components/Toaster";
 import { useIsMobile } from "../../hooks/useIsMobile";
-import { formInputStandard, selectChevron } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
-import {
-  TransferBody,
-  TransferEmpty,
-  TransferFilterChips,
-  TransferToolbar,
-} from "../transfers/TransferUI";
+import { TransferBody, TransferEmpty } from "../transfers/TransferUI";
 import PeticionAskModal from "./PeticionAskModal";
 import { usePeticiones } from "./usePeticiones";
 import { useFtpAccounts } from "../accounts/accountsStore";
@@ -36,7 +36,6 @@ import { usePeticionAutodl } from "./autodl";
 import PeticionApprovals from "./PeticionApprovals";
 import { useIsHouseholdAdmin } from "./household";
 import PeticionAutodlDialog from "./PeticionAutodlDialog";
-import ViewSwitch from "../../shell/ViewSwitch";
 import PeticionesAgenda from "./PeticionesAgenda";
 import PeticionCard from "./PeticionCard";
 import { useDiscoverProviders } from "../discover/useDiscoverRow";
@@ -45,17 +44,18 @@ import PeticionVoteDialog from "./PeticionVoteDialog";
 import { rememberQuality } from "./WishFields";
 import {
   byRelease,
-  filterRequests,
   GUEST_WAITS,
   isGuest,
+  isLastVote,
   isReleased,
   isStaffRole,
   linksToOffer,
   requestKey,
+  tabRequests,
   type AskResult,
   type Peticion,
   type PeticionStatus,
-  type PeticionesFilter,
+  type PeticionesTabId,
   type PeticionesSort,
   type PeticionWish,
 } from "./types";
@@ -77,16 +77,6 @@ function savedSort(): PeticionesSort {
   return "votes";
 }
 
-const SHOW_FUTURE_KEY = "boxteam.peticiones.showFuture";
-
-function savedShowFuture(): boolean {
-  try {
-    return localStorage.getItem(SHOW_FUTURE_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 const FUTURE_VIEW_KEY = "boxteam.peticiones.futureView";
 type FutureView = "posters" | "calendar";
 
@@ -99,6 +89,8 @@ function savedFutureView(): FutureView {
 }
 
 const COLUMNS = "repeat(auto-fill, minmax(160px, 1fr))";
+/** Where the phone's header takes «Pedir», by the page's title. */
+const HEADER_SLOT = "peticiones-header-slot";
 
 interface PeticionesTabProps {
   language: AppLanguage;
@@ -121,7 +113,9 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   const ftpAccounts = useFtpAccounts();
   /** Requests from more than one FTP: each one says which. */
   const several = connected.length > 1;
-  const [filter, setFilter] = useKeptState<PeticionesFilter>("peticiones", "filter", () => "open");
+  const [tab, setTab] = useKeptState<PeticionesTabId>("peticiones", "tab", () => "open");
+  /** Only what I voted, in whichever tab. */
+  const [mine, setMine] = useKeptState("peticiones", "mine", () => false);
   const [sort, setSortState] = useState<PeticionesSort>(savedSort);
   const setSort = (s: PeticionesSort) => {
     setSortState(s);
@@ -133,15 +127,6 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   };
   /** «Futuras» goes by release until another order is chosen there. */
   const [futureByRelease, setFutureByRelease] = useKeptState("peticiones", "futureByRelease", () => true);
-  const [showFuture, setShowFutureState] = useState(savedShowFuture);
-  const setShowFuture = (on: boolean) => {
-    setShowFutureState(on);
-    try {
-      localStorage.setItem(SHOW_FUTURE_KEY, on ? "1" : "0");
-    } catch {
-      /* storage off */
-    }
-  };
   const [futureView, setFutureViewState] = useState(savedFutureView);
   const setFutureView = (v: FutureView) => {
     setFutureViewState(v);
@@ -151,15 +136,22 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
       /* storage off */
     }
   };
-  const calendar = filter === "future" && futureView === "calendar";
+  const calendar = tab === "future" && futureView === "calendar";
   const pet = usePeticiones(connected, sort);
   const autodl = usePeticionAutodl(connected.length > 0);
   const [autodlFor, setAutodlFor] = useState<Peticion | null>(null);
+  /** The profile was asked for from the details: back to them afterwards. */
+  const [autodlBack, setAutodlBack] = useState<string | null>(null);
+  const closeAutodl = () => {
+    setAutodlFor(null);
+    if (autodlBack) setDetailKey(autodlBack);
+    setAutodlBack(null);
+  };
   const saveAutodl = async (r: Peticion, profileId: number | null) => {
     const wasOn = autodl.marks.has(requestKey(r));
     try {
       await autodl.save(r, profileId);
-      setAutodlFor(null);
+      if (autodlFor) closeAutodl();
       const on = profileId != null;
       pushToast({
         kind: "success",
@@ -189,7 +181,25 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   const [votingKey, setVotingKey] = useState<string | null>(null);
   const votingOn = votingKey != null ? pet.requests.find((r) => requestKey(r) === votingKey) ?? null : null;
   const [query, setQuery] = useKeptState("peticiones", "query", () => "");
-  const scroller = useScrollMemory("peticiones", `${filter}:${calendar ? "calendar" : sort}:${query}`);
+  /** The search is an icon until it is used, and stays open while it has text. */
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searching = searchOpen || query !== "";
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const closeSearch = () => {
+    setQuery("");
+    setSearchOpen(false);
+    // The field goes: the keyboard stays where it was.
+    requestAnimationFrame(() => searchButton.current?.focus());
+  };
+  const scroller = useScrollMemory("peticiones", `${tab}:${mine}:${calendar ? "calendar" : sort}:${query}`);
+  const [withdrawKey, setWithdrawKey] = useState<string | null>(null);
+  const withdrawing = withdrawKey != null ? pet.requests.find((r) => requestKey(r) === withdrawKey && isLastVote(r)) ?? null : null;
+  // The header mounts again after a ficha or Ajustes: look it up each time.
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const el = document.getElementById(HEADER_SLOT);
+    if (el !== headerSlot) setHeaderSlot(el);
+  });
 
   const onAsked = (result: AskResult) => {
     const title = result.request.title;
@@ -206,34 +216,36 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
     pushToast({ kind: result.outcome === "already_voted" ? "info" : "success", title: text, subject: title });
   };
 
-  const inTab = useMemo(() => filterRequests(pet.requests, filter), [pet.requests, filter]);
-  const future = useMemo(() => filterRequests(pet.requests, "future"), [pet.requests]);
+  const inTab = useMemo(() => tabRequests(pet.requests, tab, mine), [pet.requests, tab, mine]);
+  const future = useMemo(() => tabRequests(pet.requests, "future", mine), [pet.requests, mine]);
+  /** The open ones in the chosen order, whatever is filtered: a card's rank. */
+  const ranked = useMemo(() => tabRequests(pet.requests, "open"), [pet.requests]);
+  const found = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    return (list: Peticion[]) => (q ? list.filter((r) => r.title.toLocaleLowerCase().includes(q) || r.created_by.toLocaleLowerCase().includes(q)) : list);
+  }, [query]);
   /** The list in parts: the future ones never mix with what can be uploaded now. */
   const groups = useMemo(() => {
-    const q = query.trim().toLocaleLowerCase();
-    const found = (list: Peticion[]) =>
-      q ? list.filter((r) => r.title.toLocaleLowerCase().includes(q) || r.created_by.toLocaleLowerCase().includes(q)) : list;
     const parts: { id: string; title?: string; items: Peticion[] }[] = [];
-    if (filter === "future") {
+    if (tab === "future") {
       const list = found(futureByRelease ? byRelease(future) : future);
       parts.push(
         { id: "upcoming", title: es ? "Por estrenar" : "Not released yet", items: list.filter((r) => !isReleased(r)) },
-        { id: "released", title: es ? "Ya estrenadas, sin plataforma" : "Released, on no platform yet", items: list.filter((r) => isReleased(r)) },
+        { id: "released", title: es ? "Aún sin plataforma" : "Not on any platform yet", items: list.filter((r) => isReleased(r)) },
       );
     } else {
       parts.push({ id: "main", items: found(inTab) });
-      if (filter === "open" && showFuture) parts.push({ id: "future", title: es ? "Futuras" : "Upcoming", items: found(byRelease(future)) });
     }
     return parts.filter((p) => p.items.length > 0);
-  }, [inTab, future, filter, futureByRelease, showFuture, query, es]);
+  }, [inTab, future, tab, futureByRelease, found, es]);
   const providers = useDiscoverProviders();
-  const hasFuture = future.length > 0;
-  // The last one came out, or its FTP went: that chip is gone.
+  const hasFuture = useMemo(() => tabRequests(pet.requests, "future").length > 0, [pet.requests]);
+  // The last one came out, or its FTP went: that tab is gone.
   useEffect(() => {
-    if (filter === "future" && pet.loaded && !hasFuture) setFilter("open");
-  }, [filter, pet.loaded, hasFuture, setFilter]);
-  const count = (f: PeticionesFilter) =>
-    pet.loaded ? filterRequests(pet.requests, f).length : undefined;
+    if (tab === "future" && pet.loaded && !hasFuture) setTab("open");
+  }, [tab, pet.loaded, hasFuture, setTab]);
+  const count = (t: PeticionesTabId) => (pet.loaded ? tabRequests(pet.requests, t, mine).length : undefined);
+  const myCount = pet.loaded ? pet.requests.filter((r) => r.voted_by_me).length : undefined;
 
   const skeleton = <SkeletonCards label={es ? "Cargando peticiones…" : "Loading requests…"} columns={COLUMNS} gap={16} />;
   if (linksFailed) return <LoadFailed language={language} detail={linksFailed} onRetry={refreshLinks} />;
@@ -332,24 +344,82 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
     setDetailKey(requestKey(r));
   };
   const ftpOf = (r: Peticion) => (several ? ftpAccounts.find((a) => a.id === r.account_id) : undefined);
+  const unvote = (r: Peticion) => {
+    if (!isLastVote(r)) return void pet.unvote(r);
+    // It would vanish under the details: they close, and it asks first.
+    setDetailKey(null);
+    setWithdrawKey(requestKey(r));
+  };
   const card = (r: Peticion) => (
     <PeticionCard
       key={requestKey(r)}
       r={r}
       providers={providers}
-      // Position in the open list (in the chosen order), not after filtering by text.
-      rank={filter === "open" ? inTab.indexOf(r) + 1 : null}
+      // Position in the open list (in the chosen order), not after filtering.
+      rank={tab === "open" ? ranked.indexOf(r) + 1 : null}
       es={es}
       ftp={ftpOf(r)}
       busy={pet.busyKey === requestKey(r)}
       autodl={autodl.marks.has(requestKey(r))}
       autodlBusy={autodl.busyKey === requestKey(r)}
       onAutodl={() => setAutodlFor(r)}
-      onVote={() => (r.voted_by_me ? void pet.unvote(r) : setVotingKey(requestKey(r)))}
+      onVote={() => (r.voted_by_me ? unvote(r) : setVotingKey(requestKey(r)))}
       onOpen={() => openDetails(r)}
     />
   );
-  const listed = filter === "open" && showFuture ? inTab.length + future.length : inTab.length;
+  const grid = (id: string, items: Peticion[], title?: string) => (
+    <section key={id} data-peticiones-group={id} aria-label={title} style={{ display: "grid", gap: 14, minWidth: 0 }}>
+      {title && (
+        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "var(--color-text)" }}>
+          {title} <span style={{ color: "var(--color-text-muted)", fontWeight: 600, fontSize: 13 }}>{items.length}</span>
+        </h2>
+      )}
+      {/* Same columns and gap as VirtualMediaGrid. */}
+      <div className="peticiones-grid">{items.map(card)}</div>
+    </section>
+  );
+  const askButton = (
+    <Button size="sm" variant="primary" icon={Plus} onClick={() => setAsking(true)}>
+      {es ? "Pedir" : "Request"}
+    </Button>
+  );
+  const askAction = (
+    <Button variant="primary" icon={Plus} onClick={() => setAsking(true)}>
+      {es ? "Pedir un título" : "Request a title"}
+    </Button>
+  );
+  const sortValue = tab === "future" && futureByRelease ? "release" : sort;
+  const sortOptions = (
+    <>
+      {tab === "future" && <option value="release">{es ? "Próximo estreno" : "Next release"}</option>}
+      {SORTS.map((s) => (
+        <option key={s.id} value={s.id}>
+          {es ? s.es : s.en}
+        </option>
+      ))}
+    </>
+  );
+  const sortName = sortValue === "release" ? (es ? "Próximo estreno" : "Next release") : SORTS.filter((o) => o.id === sortValue).map((o) => (es ? o.es : o.en))[0];
+  const onSort = (to: string) => {
+    if (tab === "future") setFutureByRelease(to === "release");
+    if (to !== "release") setSort(to as PeticionesSort);
+  };
+  const orderLabel = es ? "Ordenar por" : "Sort by";
+  const searchLabel = es ? "Buscar peticiones" : "Search requests";
+  const views = [
+    { id: "posters" as const, label: es ? "Carteles" : "Posters", icon: LayoutGrid },
+    { id: "calendar" as const, label: es ? "Calendario" : "Calendar", icon: CalendarDays },
+  ];
+  const otherView = views[calendar ? 0 : 1];
+  const tabs: { id: PeticionesTabId; label: string }[] = [
+    { id: "open", label: es ? "Abiertas" : "Open" },
+    ...(hasFuture ? [{ id: "future" as const, label: es ? "Futuras" : "Upcoming" }] : []),
+    { id: "resolved", label: es ? "Resueltas" : "Resolved" },
+  ];
+  /** «Abiertas» is empty, but not the tab next to it. */
+  const onlyFuture = tab === "open" && !mine && future.length > 0;
+  const nothing = !pet.loading && !pet.error && inTab.length === 0;
+  const noMatch = !pet.loading && inTab.length > 0 && groups.length === 0;
 
   return (
     <PullToRefresh language={language} onRefresh={() => pet.refresh()}>
@@ -365,90 +435,127 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
         flexDirection: "column",
       }}
     >
-      <TransferToolbar
-        left={
-          <TransferFilterChips
-            active={filter}
-            onChange={setFilter}
-            chips={[
-              { id: "open", label: es ? "Abiertas" : "Open", count: count("open") },
-              ...(hasFuture ? [{ id: "future" as const, label: es ? "Futuras" : "Upcoming", count: count("future") }] : []),
-              { id: "mine", label: es ? "Mis votos" : "My votes", count: count("mine") },
-              { id: "all", label: es ? "Todas" : "All", count: count("all") },
-            ]}
-          />
-        }
-        right={
-          <>
-            {/* The calendar only goes by date. */}
-            {!calendar && <select
-              value={filter === "future" && futureByRelease ? "release" : sort}
-              onChange={(e) => {
-                const to = e.target.value;
-                if (filter === "future") setFutureByRelease(to === "release");
-                if (to !== "release") setSort(to as PeticionesSort);
-              }}
-              aria-label={es ? "Orden" : "Order"}
-              title={es ? "Orden" : "Order"}
-              style={{
-                ...formInputStandard,
-                ...selectChevron,
-                width: "auto",
-                flex: "0 0 auto",
-                fontSize: 13,
-                height: 32,
-                padding: "0 30px 0 12px",
-                backgroundColor: "var(--color-surface-2)",
-                cursor: "pointer",
-              }}
-            >
-              {filter === "future" && <option value="release">{es ? "Próximo estreno" : "Next release"}</option>}
-              {SORTS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {es ? s.es : s.en}
-                </option>
-              ))}
-            </select>}
-            <label
-              style={{
-                position: "relative",
-                display: "inline-flex",
-                alignItems: "center",
-                // Phone: the search on its own row, the rest below it.
-                flex: isMobile ? "1 1 100%" : "1 1 160px",
-                maxWidth: isMobile ? undefined : 260,
-                order: isMobile ? -1 : undefined,
-              }}
-            >
-              <Search
-                size={14}
-                aria-hidden="true"
-                style={{ position: "absolute", left: 10, color: "var(--color-text-muted)", pointerEvents: "none" }}
-              />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={es ? "Filtrar peticiones" : "Filter requests"}
-                aria-label={es ? "Filtrar peticiones" : "Filter requests"}
-                style={{ ...formInputStandard, width: "100%", boxSizing: "border-box", paddingLeft: 30, fontSize: 13, height: 32 }}
-              />
-            </label>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={RefreshCw}
+      <Tooltips />
+      {headerSlot && createPortal(askButton, headerSlot)}
+      <div className="peticiones-bar">
+        <div className="peticiones-bar-row">
+          <div className="peticiones-tabs" role="group" aria-label={es ? "Peticiones" : "Requests"}>
+            {tabs.map((t) => (
+              <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>
+                {t.label}
+                {count(t.id) != null && <span>{count(t.id)}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="peticiones-tools">
+            {/* On a phone the search takes the row while it is in use. */}
+            {!(searching && isMobile) && (
+              <>
+                <button
+                  type="button"
+                  className="peticiones-tool peticiones-mine"
+                  aria-pressed={mine}
+                  onClick={() => setMine(!mine)}
+                  data-tip={es ? "Solo lo que has pedido o votado" : "Only what you asked or voted for"}
+                >
+                  <ThumbsUp size={16} strokeWidth={2.2} fill={mine ? "currentColor" : "none"} aria-hidden="true" />
+                  {es ? "Míos" : "Mine"}
+                  {mine && myCount != null && <span className="peticiones-n">{myCount}</span>}
+                </button>
+                {/* The calendar only goes by date, and the resolved by the latest. */}
+                {!calendar && tab !== "resolved" && (
+                  <span className="peticiones-tool peticiones-order" data-tip={orderLabel}>
+                    <ArrowDownWideNarrow size={18} strokeWidth={2.2} aria-hidden="true" />
+                    <span aria-hidden="true" data-tip-word>
+                      {sortName}
+                    </span>
+                    <ChevronDown size={15} strokeWidth={2.2} aria-hidden="true" />
+                    <select value={sortValue} onChange={(e) => onSort(e.target.value)} aria-label={orderLabel}>
+                      {/* The title of the menu a phone opens. */}
+                      <optgroup label={orderLabel}>{sortOptions}</optgroup>
+                    </select>
+                  </span>
+                )}
+                {tab === "future" &&
+                  (isMobile ? (
+                    // No hover on a phone: one button that names the view it leads to.
+                    <button type="button" className="peticiones-tool peticiones-view" onClick={() => setFutureView(otherView.id)}>
+                      <otherView.icon size={18} strokeWidth={2.2} aria-hidden="true" />
+                      <span>{otherView.label}</span>
+                    </button>
+                  ) : (
+                    <div className="peticiones-views" role="group" aria-label={es ? "Vista" : "View"}>
+                      {views.map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          className="peticiones-tool"
+                          aria-pressed={futureView === v.id}
+                          aria-label={v.label}
+                          data-tip={v.label}
+                          onClick={() => setFutureView(v.id)}
+                        >
+                          <v.icon size={18} strokeWidth={2.2} aria-hidden="true" />
+                          <span data-tip-word>{v.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                <span className="peticiones-sep" aria-hidden="true" />
+              </>
+            )}
+            {searching ? (
+              <span className="peticiones-search">
+                <Search size={15} aria-hidden="true" />
+                <input
+                  type="search"
+                  autoFocus={searchOpen}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Escape") return;
+                    e.stopPropagation();
+                    closeSearch();
+                  }}
+                  placeholder={searchLabel}
+                  aria-label={searchLabel}
+                />
+                <button
+                  type="button"
+                  className="peticiones-tool"
+                  aria-label={es ? "Cerrar la búsqueda" : "Close the search"}
+                  data-tip={es ? "Cerrar la búsqueda" : "Close the search"}
+                  onClick={closeSearch}
+                >
+                  <X size={16} strokeWidth={2.2} aria-hidden="true" />
+                </button>
+              </span>
+            ) : (
+              <button
+                ref={searchButton}
+                type="button"
+                className="peticiones-tool"
+                aria-label={searchLabel}
+                data-tip={searchLabel}
+                onClick={() => setSearchOpen(true)}
+              >
+                <Search size={18} strokeWidth={2.2} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              className="peticiones-tool peticiones-refresh"
               onClick={() => void pet.refresh()}
               disabled={pet.loading}
-              aria-label={es ? "Actualizar" : "Refresh"}
-              title={es ? "Actualizar" : "Refresh"}
-            />
-            <Button size="sm" variant="primary" icon={Plus} onClick={() => setAsking(true)} style={isMobile ? { marginLeft: "auto" } : undefined}>
-              {es ? "Pedir" : "Request"}
-            </Button>
-          </>
-        }
-      />
+              aria-label={es ? "Actualizar la lista" : "Refresh the list"}
+              data-tip={es ? "Actualizar la lista" : "Refresh the list"}
+            >
+              <RefreshCw size={18} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+            {!headerSlot && askButton}
+          </div>
+        </div>
+      </div>
       <TransferBody wide>
         {approves && <PeticionApprovals language={language} showFtp={several} />}
         {pet.error && pet.loaded && (
@@ -465,84 +572,59 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
             {pet.error}
           </div>
         )}
-        {filter === "future" && hasFuture && (
-          <div style={{ display: "flex" }}>
-            <ViewSwitch
-              label={es ? "Vista" : "View"}
-              modes={[
-                { id: "posters", label: es ? "Carteles" : "Posters", icon: LayoutGrid, active: !calendar, select: () => setFutureView("posters") },
-                { id: "calendar", label: es ? "Calendario" : "Calendar", icon: CalendarDays, active: calendar, select: () => setFutureView("calendar") },
-              ]}
-            />
-          </div>
-        )}
-        {filter === "open" && pet.loaded && hasFuture && (
-          <label
-            data-peticiones-show-future
-            style={{ display: "inline-flex", alignItems: "center", gap: 10, alignSelf: "flex-start", justifySelf: "start", minHeight: 32, fontSize: 13, color: "var(--color-text-muted)", cursor: "pointer" }}
-          >
-            <Toggle checked={showFuture} onChange={setShowFuture} />
-            {es ? `Mostrar también las futuras (${future.length})` : `Show upcoming ones too (${future.length})`}
-          </label>
-        )}
         {!pet.loaded && pet.error ? (
           <LoadFailed language={language} detail={pet.error} onRetry={() => void pet.refresh()} />
         ) : !pet.loaded ? (
           skeleton
-        ) : !pet.loading && listed > 0 && groups.length === 0 ? (
-          <TransferEmpty
-            icon={Search}
-            title={es ? "Nada coincide con el filtro" : "Nothing matches the filter"}
-            body={es ? "Prueba con otro título o pídelo tú." : "Try another title or request it yourself."}
-            action={
-              <Button variant="primary" icon={Plus} onClick={() => setAsking(true)}>
-                {es ? "Pedir un título" : "Request a title"}
-              </Button>
-            }
-          />
-        ) : !pet.loading && listed === 0 && !pet.error ? (
-          <TransferEmpty
-            icon={Inbox}
-            title={
-              filter === "mine"
-                ? es ? "No has votado nada" : "You haven't voted yet"
-                : filter === "open" && hasFuture
-                ? es ? "Solo quedan peticiones futuras" : "Only upcoming requests left"
-                : es ? "No hay peticiones" : "No requests"
-            }
-            body={
-              es
-                ? "Pide una película o una temporada y el grupo podrá votarla."
-                : "Ask for a movie or a season and the group can vote for it."
-            }
-            action={
-              <Button variant="primary" icon={Plus} onClick={() => setAsking(true)}>
-                {es ? "Pedir un título" : "Request a title"}
-              </Button>
-            }
-          />
         ) : (
           <div style={{ display: "grid", gap: 28 }}>
-            {!calendar && groups.map((g) => (
-              <section key={g.id} data-peticiones-group={g.id} aria-label={g.title} style={{ display: "grid", gap: 14, minWidth: 0 }}>
-                {g.title && (
-                  <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "var(--color-text)" }}>
-                    {g.title} <span style={{ color: "var(--color-text-muted)", fontWeight: 600, fontSize: 13 }}>{g.items.length}</span>
-                  </h2>
-                )}
-                <div
-                  style={{
-                    display: "grid",
-                    // Same columns and gap as VirtualMediaGrid.
-                    gridTemplateColumns: COLUMNS,
-                    gap: 16,
-                  }}
-                >
-                  {g.items.map(card)}
-                </div>
-              </section>
-            ))}
-            {calendar && <PeticionesAgenda requests={groups.flatMap((g) => g.items)} es={es} ftpOf={ftpOf} onOpen={openDetails} />}
+            {noMatch ? (
+              <TransferEmpty
+                icon={Search}
+                title={es ? "Nada coincide con el filtro" : "Nothing matches the filter"}
+                body={es ? "Prueba con otro título o pídelo tú." : "Try another title or request it yourself."}
+                action={askAction}
+              />
+            ) : nothing ? (
+              <TransferEmpty
+                icon={Inbox}
+                title={
+                  mine
+                    ? myCount === 0
+                      ? es ? "No has votado nada" : "You haven't voted yet"
+                      : es ? "Aquí no hay nada tuyo" : "Nothing of yours here"
+                    : onlyFuture
+                    ? es ? "Solo quedan peticiones futuras" : "Only upcoming requests left"
+                    : tab === "resolved"
+                    ? es ? "Aún no hay peticiones resueltas" : "No resolved requests yet"
+                    : es ? "No hay peticiones" : "No requests"
+                }
+                body={
+                  mine && myCount !== 0
+                    ? es ? "Mira en las otras pestañas, o quita «Míos» para ver lo de todos." : "Look in the other tabs, or turn off \"Mine\" to see everyone's."
+                    : onlyFuture
+                    ? es ? "Las que hay aún no están en ninguna plataforma." : "The ones there are aren't on any platform yet."
+                    : tab === "resolved"
+                    ? es ? "Aquí quedan las que ya se han subido y las rechazadas." : "The uploaded and the rejected ones end up here."
+                    : es
+                    ? "Pide una película o una temporada y el grupo podrá votarla."
+                    : "Ask for a movie or a season and the group can vote for it."
+                }
+                action={
+                  onlyFuture ? (
+                    <Button variant="primary" icon={CalendarDays} onClick={() => setTab("future")}>
+                      {es ? `Ver las futuras (${future.length})` : `See the upcoming ones (${future.length})`}
+                    </Button>
+                  ) : (
+                    askAction
+                  )
+                }
+              />
+            ) : calendar ? (
+              <PeticionesAgenda requests={groups.flatMap((g) => g.items)} es={es} providers={providers} ftpOf={ftpOf} onOpen={openDetails} />
+            ) : (
+              groups.map((g) => grid(g.id, g.items, g.title))
+            )}
           </div>
         )}
       </TransferBody>
@@ -553,7 +635,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
           currentProfile={autodl.marks.get(requestKey(autodlFor)) ?? null}
           busy={autodl.busyKey === requestKey(autodlFor)}
           onSave={(profileId) => void saveAutodl(autodlFor, profileId)}
-          onClose={() => setAutodlFor(null)}
+          onClose={closeAutodl}
         />
       )}
       {detail && (
@@ -565,6 +647,16 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
           showFtp={several}
           busy={pet.busyKey === requestKey(detail)}
           error={pet.error}
+          autodlProfile={autodl.marks.get(requestKey(detail)) ?? null}
+          autodlBusy={autodl.busyKey === requestKey(detail)}
+          onAutodl={(on) => {
+            if (!on) return void saveAutodl(detail, null);
+            // Turning it on, or changing it, asks for the profile.
+            setAutodlBack(requestKey(detail));
+            setDetailKey(null);
+            setAutodlFor(detail);
+          }}
+          onUnvote={() => unvote(detail)}
           onEditVote={() => {
             setDetailKey(null);
             setVotingKey(requestKey(detail));
@@ -583,6 +675,26 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
           onClose={() => setVotingKey(null)}
         />
       )}
+      <ConfirmDialog
+        open={withdrawing != null}
+        title={es ? "Retirar la petición" : "Withdraw the request"}
+        description={
+          withdrawing?.waiting
+            ? es
+              ? `«${withdrawing.title}» todavía está sin aprobar. Si la retiras, no se pedirá.`
+              : `"${withdrawing.title}" still needs approval. If you withdraw it, it won't be requested.`
+            : es
+            ? `Tu voto es el único de «${withdrawing?.title}». Si lo quitas, la petición se retira y desaparece de la lista.`
+            : `Yours is the only vote on "${withdrawing?.title}". Removing it withdraws the request.`
+        }
+        confirmLabel={es ? "Retirar" : "Withdraw"}
+        cancelLabel={es ? "Mantener" : "Keep"}
+        onCancel={() => setWithdrawKey(null)}
+        onConfirm={() => {
+          setWithdrawKey(null);
+          if (withdrawing) void pet.unvote(withdrawing);
+        }}
+      />
       {asking && (
         <PeticionAskModal
           language={language}
