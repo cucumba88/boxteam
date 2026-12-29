@@ -1,6 +1,7 @@
 import "./peticionCard.css";
 import { useEffect, useState, type CSSProperties } from "react";
 import {
+  CalendarClock,
   Check,
   CircleCheck,
   Clapperboard,
@@ -18,7 +19,7 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import { AccountDot } from "../accounts/AccountTag";
 import type { FtpAccountSummary } from "../accounts/types";
 import { canAutodl } from "./autodl";
-import { isOpen, qualityBadges, type Peticion, type PeticionStatus } from "./types";
+import { isFuture, isOpen, qualityBadges, type Peticion, type PeticionStatus } from "./types";
 
 export const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
 
@@ -58,6 +59,10 @@ const STATUS_BG: Record<PeticionStatus, string> = {
 export function stateOf(r: Peticion): { icon: LucideIcon; es: string; en: string; background: string } {
   if (r.waiting) {
     return { icon: Hourglass, es: "Por aprobar", en: "To approve", background: "color-mix(in srgb, var(--color-warning) 70%, black 30%)" };
+  }
+  // Nothing to upload yet. Once accepted, that says more.
+  if (r.status === "pending" && isFuture(r)) {
+    return { icon: CalendarClock, es: "Futura", en: "Upcoming", background: STATUS_BG.pending };
   }
   return { ...STATUS_META[r.status], background: STATUS_BG[r.status] };
 }

@@ -40,6 +40,7 @@ import { rememberQuality } from "./WishFields";
 import {
   filterRequests,
   GUEST_WAITS,
+  isFuture,
   isGuest,
   isStaffRole,
   linksToOffer,
@@ -164,6 +165,11 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
       (r) => r.title.toLocaleLowerCase().includes(q) || r.created_by.toLocaleLowerCase().includes(q),
     );
   }, [inTab, query]);
+  const hasFuture = pet.requests.some(isFuture);
+  // The last one came out, or its FTP went: that chip is gone.
+  useEffect(() => {
+    if (filter === "future" && pet.loaded && !hasFuture) setFilter("open");
+  }, [filter, pet.loaded, hasFuture, setFilter]);
   const count = (f: PeticionesFilter) =>
     pet.loaded ? filterRequests(pet.requests, f).length : undefined;
 
@@ -279,6 +285,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
             onChange={setFilter}
             chips={[
               { id: "open", label: es ? "Abiertas" : "Open", count: count("open") },
+              ...(hasFuture ? [{ id: "future" as const, label: es ? "Futuras" : "Upcoming", count: count("future") }] : []),
               { id: "mine", label: es ? "Mis votos" : "My votes", count: count("mine") },
               { id: "all", label: es ? "Todas" : "All", count: count("all") },
             ]}

@@ -78,6 +78,15 @@ pub struct Peticion {
     pub my_quality: Option<String>,
     #[serde(default)]
     pub my_note: Option<String>,
+    /// First release, "YYYY-MM-DD" (servers before 0.2.2 send none of these).
+    #[serde(default)]
+    pub release_date: Option<String>,
+    /// "future" (no platform has it yet), "stream", "rent" or "none".
+    #[serde(default)]
+    pub release_state: Option<String>,
+    /// Platforms that have it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub platforms: Vec<String>,
     /// Who voted, with their notes. The server only sends it to staff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voters: Option<Vec<PeticionVoter>>,
