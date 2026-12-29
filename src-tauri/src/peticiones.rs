@@ -203,6 +203,9 @@ pub struct GroupStats {
     pub uhd: i64,
     pub most_voted: Vec<StatsTitle>,
     pub longest_waiting: Vec<StatsTitle>,
+    /// What was uploaded, as the server lists it; missing on an older one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uploaded: Option<serde_json::Value>,
     /// Only who agreed to appear.
     pub members: Vec<StatsMember>,
 }
@@ -1293,7 +1296,8 @@ mod tests {
             "/api/stats",
             get(|| async {
                 Json(json!({ "named": null, "mine": [], "group": { "months": [], "avg_wait": null, "movies": 1, "tv": 0,
-                    "hd": 0, "uhd": 0, "most_voted": [], "longest_waiting": [], "members": [] } }))
+                    "hd": 0, "uhd": 0, "most_voted": [], "longest_waiting": [], "members": [],
+                    "uploaded": [{ "title": "Sirat", "uploaded_at": 5 }] } }))
             }),
         ))
         .await;
@@ -1301,6 +1305,8 @@ mod tests {
         db.upsert_peticiones_account(0, MAIN_ACCOUNT, &new, "laura", "user", "t").expect("account");
         let s = stats(&db, ME).await.expect("stats").expect("some");
         assert_eq!((s.named, s.group.movies), (None, 1));
+        // The page draws it, so it has to get through.
+        assert_eq!(json!(s)["group"]["uploaded"][0]["title"], "Sirat");
     }
 
     #[tokio::test]
