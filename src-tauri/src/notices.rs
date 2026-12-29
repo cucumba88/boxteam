@@ -113,6 +113,7 @@ fn topic_of(kind: &str) -> Option<&'static str> {
 /// every signed-in browser hears it.
 fn changed() {
     tell("notices:changed");
+    crate::push::wake();
 }
 
 /// An event without content, for every open window and browser.
@@ -293,9 +294,14 @@ pub fn download_ended(db: &Db, item: &DownloadItem) {
     }
 }
 
+/// What a download is called in its notice.
+pub fn download_title(item: &DownloadItem) -> &str {
+    item.media_title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&item.filename)
+}
+
 /// A season ends as one notice that counts, not as twenty.
 fn add_download(c: &Connection, user_id: i64, kind: &str, item: &DownloadItem, now: i64) -> Result<bool, String> {
-    let title = item.media_title.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(&item.filename);
+    let title = download_title(item);
     let open: Option<(i64, String)> = c
         .query_row(
             "SELECT id, data FROM notices

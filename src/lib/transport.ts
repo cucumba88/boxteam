@@ -265,6 +265,11 @@ export const WEB_ROUTES: Record<
   get_notices: ["GET", "/notices"],
   mark_notices_read: (a) => ["POST", "/notices/read", { id: a.id ?? null }],
   delete_notices: (a) => ["POST", "/notices/delete", { id: a.id ?? null, up_to: a.upTo ?? null }],
+  // Push notifications of this browser (there are none in the desktop app)
+  get_push: ["GET", "/push"],
+  push_on: (a) => ["POST", "/push", { endpoint: a.endpoint, p256dh: a.p256dh, auth: a.auth, language: a.language, welcome: a.welcome }],
+  push_off: (a) => ["POST", "/push/off", { endpoint: a.endpoint }],
+  set_push_topic: (a) => ["PUT", "/push/topics", { topic: a.topic, enabled: a.enabled }],
   set_notice_topic: (a) => ["PUT", "/notices/topics", { topic: a.topic, enabled: a.enabled }],
   get_plex_account: ["GET", "/plex"],
   start_plex_login: ["POST", "/plex/login"],

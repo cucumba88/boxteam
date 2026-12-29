@@ -2154,6 +2154,64 @@ pub async fn delete_notices_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// GET /push — the public key a browser needs to subscribe, and what the
+/// caller wants pushed.
+pub async fn push_key_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Value>> {
+    let key = crate::push::public_key(&state.db).map_err(ApiError::from)?;
+    let topics = {
+        let c = state.db.conn().map_err(ApiError::from)?;
+        crate::push::topics(&c, user.id).map_err(ApiError::from)?
+    };
+    Ok(Json(serde_json::json!({ "key": key, "topics": topics })))
+}
+
+/// POST /push — this browser gets the caller's notices, until it signs out.
+pub async fn push_on_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<PushOnRequest>,
+) -> ApiResult<StatusCode> {
+    let session = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .ok_or_else(ApiError::unauthorized)?;
+    let browser = crate::push::Browser { endpoint: &body.endpoint, p256dh: &body.p256dh, auth: &body.auth };
+    crate::push::subscribe(&state.db, user.id, session, &browser, &body.language).map_err(ApiError::bad_request)?;
+    if body.welcome {
+        if let Err(message) = crate::push::welcome(&state.db, &browser, &body.language).await {
+            crate::push::unsubscribe(&state.db, user.id, &body.endpoint).map_err(ApiError::from)?;
+            return Err(ApiError { status: StatusCode::BAD_GATEWAY, message });
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// PUT /push/topics — switches one type on or off for the caller, on all their
+/// devices.
+pub async fn push_topic_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<NoticeTopicRequest>,
+) -> ApiResult<Json<Vec<crate::push::Topic>>> {
+    crate::push::set_topic(&state.db, user.id, &body.topic, body.enabled).map(Json).map_err(ApiError::from)
+}
+
+/// POST /push/off — this browser stops getting them.
+pub async fn push_off_handler(
+    AuthUser(user): AuthUser,
+    State(state): State<AppState>,
+    Json(body): Json<PushOffRequest>,
+) -> ApiResult<StatusCode> {
+    crate::push::unsubscribe(&state.db, user.id, &body.endpoint).map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// PUT /notices/topics — switches one type of notice on or off for the caller.
 pub async fn set_notice_topic_handler(
     AuthUser(user): AuthUser,

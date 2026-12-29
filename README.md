@@ -32,6 +32,7 @@ Desde la **v0.21.0** la app se **actualiza sola** (instalador de Windows, macOS 
 - **Varias cuentas FTP** en la misma biblioteca, con un filtro para ver todas o solo una.
 - **Peticiones** en cada cuenta FTP que tenga un servidor de peticiones: pide, vota y sigue lo que falta.
 - **Campana de avisos**, **estadísticas** y, si quieres, tu **lista de Plex** conectada.
+- **Notificaciones en el móvil** (en la versión web por HTTPS; en iPhone, con BoxTeam en la pantalla de inicio): petición cumplida, novedades de lo que sigues y descargas.
 - **Avisos de Telegram**: anuncio de cada subida en un canal o grupo, y avisos personales de contenido nuevo y descargas terminadas.
 - **Interfaz web** con usuarios y roles (administrador, editor, usuario), invitaciones y código por email opcional.
 - Comprobación de presencia en **Emby** y **Plex**.

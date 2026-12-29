@@ -37,10 +37,7 @@ export interface WaitingPeticion {
   created_at: number;
 }
 
-/** "marta@example.com" → "marta". */
-export function shortName(email: string): string {
-  return email.split("@")[0] || email;
-}
+export { shortName } from "../../utils/shortName";
 
 /** How a new user asks when nobody chooses: as the backend does. */
 export function defaultMode(role: string): HouseholdMode {

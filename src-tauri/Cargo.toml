@@ -27,6 +27,9 @@ suppaftp = { version = "13", features = ["tokio-rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1"
+# Web Push (push.rs): message encryption and signature. Both already in the tree.
+ring = "0.17"
+base64 = "0.22"
 jiff = { version = "1", default-features = false, features = ["std"] }
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "gzip", "brotli", "deflate", "multipart"] }

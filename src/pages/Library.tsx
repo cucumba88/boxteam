@@ -1183,7 +1183,7 @@ export default function Library({
   useHouseholdEvents();
   const peticiones = usePeticionesLinks();
   const telegramPending = useTelegramPending(peticiones.links, peticiones.own);
-  const notices = useNotices(language, openNotice);
+  const notices = useNotices(language, openNotice, !initialLoading);
   const bell = (
     <NoticesBell
       language={language}

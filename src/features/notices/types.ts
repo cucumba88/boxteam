@@ -1,5 +1,5 @@
 import type { AppLanguage } from "../../utils/mediaLanguage";
-import { shortName } from "../peticiones/household";
+import { shortName } from "../../utils/shortName";
 
 export type NoticeTopic = "requests" | "new_requests" | "followed" | "downloads" | "download_errors" | "plex" | "approvals";
 

@@ -8,6 +8,7 @@ mod env_compat;
 mod ftp;
 mod household;
 mod notices;
+mod push;
 mod omdb;
 mod parser;
 #[cfg(test)]
@@ -431,6 +432,7 @@ pub fn run() {
             // Spawn WEBGUI HTTP server if enabled in config
             web::spawn_if_enabled(db.clone(), queue.clone(), app.handle().clone());
             notices::start(app.handle().clone(), db.clone());
+            push::start(db.clone(), queue.clone());
             stats::start(db.clone());
             plex::start(app.handle().clone(), db.clone(), queue.clone());
             let current_version = app.package_info().version.to_string();
