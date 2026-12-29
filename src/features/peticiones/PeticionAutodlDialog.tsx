@@ -94,6 +94,7 @@ export default function PeticionAutodlDialog({
             type="button"
             onClick={onClose}
             aria-label={es ? "Cerrar" : "Close"}
+            data-tip={es ? "Cerrar" : "Close"}
             style={{
               background: "transparent",
               border: "none",

@@ -167,14 +167,12 @@ const shot = async (name, opts = {}) => {
   if (shots) await page.screenshot({ path: join(shots, `${name}${suffix}.png`), ...opts });
 };
 const card = (title) => page.locator("article.media-card", { hasText: title });
-const autoBtn = (title) => card(title).getByRole("button", { name: /autom|Se descargará sola/ });
+// The bolt a card offers where there is a pointer; by touch it is in the details (peticiones.mjs).
+const autoBtn = (title) => card(title).locator(".peticion-auto");
 
 try {
   await page.goto(`http://localhost:${port}/peticiones`);
   await page.getByText("Dune: Parte dos").first().waitFor({ timeout: 30_000 });
-  // Show rejected ones too.
-  await page.getByRole("button", { name: /^Todas/ }).first().click().catch(() => undefined);
-  await page.getByText("Oppenheimer").first().waitFor().catch(() => undefined);
   await page.waitForTimeout(500);
   await shot("01-tarjetas");
 
@@ -201,7 +199,10 @@ try {
     assert.equal(await autoBtn("Dune: Parte dos").getAttribute("aria-pressed"), "false");
   });
   await check("rejected requests offer no switch", async () => {
+    await page.getByRole("button", { name: /^Resueltas/ }).first().click();
+    await card("Oppenheimer").waitFor();
     assert.equal(await autoBtn("Oppenheimer").count(), 0);
+    await page.getByRole("button", { name: /^Abiertas/ }).first().click();
   });
   await check("the card opens the dialog and marks a movie with the chosen profile", async () => {
     await autoBtn("Dune: Parte dos").click();

@@ -1,5 +1,5 @@
 import "./peticionCard.css";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import {
   CalendarClock,
   Check,
@@ -7,31 +7,23 @@ import {
   Clapperboard,
   Clock,
   Hourglass,
-  MessageSquare,
-  StickyNote,
   ThumbsUp,
   Tv2,
   X,
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import ConfirmDialog from "../../components/ConfirmDialog";
 import { AccountDot } from "../accounts/AccountTag";
 import type { FtpAccountSummary } from "../accounts/types";
 import { canAutodl } from "./autodl";
 import PlatformBadge from "../discover/PlatformBadge";
 import type { DiscoverProvider } from "../discover/types";
 import { PROVIDER_LIST } from "../../utils/providers";
-import { isFuture, isOpen, platformIds, qualityBadges, releaseText, type Peticion, type PeticionStatus } from "./types";
+import { cardSummary, isFuture, isLastVote, isOpen, platformIds, qualityBadges, releaseLine, releaseText, statusWord, type Peticion, type PeticionStatus } from "./types";
 
 export const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
 
-const STATUS_META: Record<PeticionStatus, { icon: LucideIcon; es: string; en: string }> = {
-  pending: { icon: Clock, es: "Pendiente", en: "Pending" },
-  accepted: { icon: Check, es: "Aceptada", en: "Accepted" },
-  uploaded: { icon: CircleCheck, es: "Subida", en: "Uploaded" },
-  rejected: { icon: X, es: "Rechazada", en: "Rejected" },
-};
+const STATUS_ICON: Record<PeticionStatus, LucideIcon> = { pending: Clock, accepted: Check, uploaded: CircleCheck, rejected: X };
 
 export const pill: CSSProperties = {
   display: "inline-flex",
@@ -60,14 +52,9 @@ const STATUS_BG: Record<PeticionStatus, string> = {
 
 /** The state as it is shown: an ask without its yes is not «Pendiente» yet. */
 export function stateOf(r: Peticion): { icon: LucideIcon; es: string; en: string; background: string } {
-  if (r.waiting) {
-    return { icon: Hourglass, es: "Por aprobar", en: "To approve", background: "color-mix(in srgb, var(--color-warning) 70%, black 30%)" };
-  }
-  // Nothing to upload yet. Once accepted, that says more.
-  if (r.status === "pending" && isFuture(r)) {
-    return { icon: CalendarClock, es: "Futura", en: "Upcoming", background: STATUS_BG.pending };
-  }
-  return { ...STATUS_META[r.status], background: STATUS_BG[r.status] };
+  const words = { es: statusWord(r, true), en: statusWord(r, false) };
+  if (r.waiting) return { icon: Hourglass, ...words, background: "color-mix(in srgb, var(--color-warning) 70%, black 30%)" };
+  return { icon: STATUS_ICON[r.status], ...words, background: STATUS_BG[r.status] };
 }
 
 export function seasonCode(r: Peticion, es: boolean): string | null {
@@ -103,35 +90,45 @@ export function QualityBadges({ r, es }: { r: Peticion; es: boolean }) {
   );
 }
 
-/** Most logos on a poster; the rest are in the details. */
-const MAX_LOGOS = 4;
+/** The colour of what is not out yet. On a poster, never on the page. */
+const FUTURE_COLOR = "#f6bd4b";
 
-/** Where an open request can be watched now, at the foot of its poster. */
+/** Not out yet, whatever its state: accepting it doesn't change that. */
+export function FuturePill({ es }: { es: boolean }) {
+  return (
+    <span style={{ ...pill, boxShadow: "none", color: "#1a1a1a", borderColor: "transparent", background: FUTURE_COLOR }}>
+      <CalendarClock size={12} strokeWidth={2.6} aria-hidden="true" />
+      {es ? "Futura" : "Upcoming"}
+    </span>
+  );
+}
+
+/** Platforms by name as their logos; the ones nobody knows are left out. */
+export function PlatformLogos({ names, providers, size, max }: { names: string[]; providers: Map<number, DiscoverProvider>; size: number; max: number }) {
+  const ids = platformIds(names, [...[...providers.values()].map((p) => ({ id: p.provider_id, name: p.provider_name })), ...PROVIDER_LIST]);
+  return (
+    <>
+      {ids.slice(0, max).map((id) => (
+        <PlatformBadge key={id} providerId={id} providers={providers} size={size} />
+      ))}
+    </>
+  );
+}
+
+/** Most logos on a poster; the rest are in the details. */
+const MAX_LOGOS = 3;
+
+/** Where an open request can be watched now. Each logo is its own piece of the
+ *  line and «Alquiler» goes before them: when not all fit, the word stays. */
 function Platforms({ r, es, providers }: { r: Peticion; es: boolean; providers: Map<number, DiscoverProvider> }) {
   const names = r.platforms ?? [];
   if (!isOpen(r.status) || isFuture(r) || names.length === 0) return null;
-  const ids = platformIds(names, [
-    ...[...providers.values()].map((p) => ({ id: p.provider_id, name: p.provider_name })),
-    ...PROVIDER_LIST,
-  ]);
-  const text = [r.release_state === "rent" && (es ? "Alquiler" : "Rent"), ids.length === 0 && names[0]].filter(Boolean).join(" · ");
-  const label = releaseText(r, es) ?? undefined;
+  const known = platformIds(names, [...[...providers.values()].map((p) => ({ id: p.provider_id, name: p.provider_name })), ...PROVIDER_LIST]).length > 0;
+  const text = [r.release_state === "rent" && (es ? "Alquiler" : "Rent"), !known && names[0]].filter(Boolean).join(" · ");
   return (
-    <span
-      data-peticion-platforms
-      role="img"
-      aria-label={label}
-      title={label}
-      style={{ position: "absolute", bottom: 8, left: 8, right: 8, display: "flex", alignItems: "center", gap: 4 }}
-    >
-      {text && (
-        <span style={{ ...pill, minWidth: 0, background: "color-mix(in srgb, black 72%, transparent)" }}>
-          <span style={{ ...line, lineHeight: 1.3 }}>{text}</span>
-        </span>
-      )}
-      {ids.slice(0, r.release_state === "rent" ? MAX_LOGOS - 2 : MAX_LOGOS).map((id) => (
-        <PlatformBadge key={id} providerId={id} providers={providers} size={24} />
-      ))}
+    <span data-peticion-platforms title={releaseText(r, es) ?? undefined} className="peticion-platforms">
+      {text && <span>{text}</span>}
+      <PlatformLogos names={names} providers={providers} size={18} max={MAX_LOGOS} />
     </span>
   );
 }
@@ -150,39 +147,24 @@ interface PeticionCardProps {
   autodl: boolean;
   autodlBusy: boolean;
   onAutodl: () => void;
+  /** Votes, or takes the vote back. */
   onVote: () => void;
   onOpen: () => void;
 }
 
-const line: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
-
-/** Poster, three lines and the two actions, always: every card is the same height. Notes,
- *  reasons and the staff's buttons are in the details, one click away. */
+/** The poster and, on it, the votes, the title and the state: one line, and
+ *  before it when and where it comes out for a future one. It adapts to its own
+ *  width: a line shows only the pieces that fit whole, the least important
+ *  last, and a small poster says it shorter. All of it is in the card's name
+ *  and in the details, one click away. */
 export default function PeticionCard({ r, providers, rank, es, ftp, busy, autodl, autodlBusy, onAutodl, onVote, onOpen }: PeticionCardProps) {
   const meta = stateOf(r);
-  const StatusIcon = meta.icon;
   const open = isOpen(r.status);
   const season = seasonCode(r, es);
-  const date = new Date(r.created_at * 1000).toLocaleDateString(es ? "es-ES" : "en-GB", {
-    day: "numeric",
-    month: "short",
-  });
-  // Removing the only vote on a pending request deletes it on the server, so
-  // that click asks first instead of making the card vanish.
-  const lastVote = r.status === "pending" && r.voted_by_me && (r.waiting || r.votes <= 1);
-  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const release = isFuture(r) ? releaseLine(r, es) : null;
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgBroken, setImgBroken] = useState(false);
   const poster = r.poster_path && !imgBroken ? `${TMDB_IMG}${r.poster_path}` : null;
-  useEffect(() => {
-    if (!lastVote) setConfirmWithdraw(false);
-  }, [lastVote]);
-  const clickVote = () => {
-    if (lastVote) setConfirmWithdraw(true);
-    else onVote();
-  };
-  const hasQuality = qualityBadges(r).length > 0;
-  const memberNotes = (r.voters ?? []).filter((v) => v.note).length;
   const autodlLabel = autodl
     ? es
       ? "Se descargará sola cuando esté en el FTP. Pulsa para cambiar el perfil o desactivarlo."
@@ -195,212 +177,102 @@ export default function PeticionCard({ r, providers, rank, es, ftp, busy, autodl
     : !open
     ? `${r.votes} ${es ? "votos" : "votes"}`
     : r.voted_by_me
-      ? lastVote
+      ? isLastVote(r)
         ? es ? "Quitar mi voto (retira la petición)" : "Remove my vote (withdraws the request)"
         : es ? "Quitar mi voto" : "Remove my vote"
       : es ? "Votar" : "Vote";
+  const name = season ? `${r.title} · ${season}` : r.title;
 
   return (
-    <article
-      className="media-card"
-      style={{
-        position: "relative",
-        display: "flex",
-        flexDirection: "column",
-        gap: "0.4rem",
-        minWidth: 0,
-        opacity: busy ? 0.6 : 1,
-        transition: "opacity 0.15s ease",
-      }}
-    >
-      {/* Covers the card; voting and auto-download sit above it. */}
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label={es ? `Ver la petición de ${r.title}` : `See the request for ${r.title}`}
-        style={{
-          position: "absolute",
-          inset: 0,
-          zIndex: 1,
-          background: "none",
-          border: "none",
-          padding: 0,
-          borderRadius: "var(--radius-lg)",
-          cursor: "pointer",
-        }}
-      />
-      <div
-        className="media-card-poster"
-        style={{
-          position: "relative",
-          aspectRatio: "2 / 3",
-          borderRadius: "var(--radius-lg)",
-          overflow: "hidden",
-          background: "var(--color-surface-2)",
-          border: "1px solid color-mix(in srgb, var(--color-border) 80%, transparent)",
-          transition: "border-color 0.18s ease, box-shadow 0.18s ease",
-        }}
-      >
+    <article className="media-card peticion-card" data-status={r.waiting ? "waiting" : r.status} data-future={release ? "" : undefined} data-busy={busy ? "" : undefined}>
+      <div className="media-card-poster peticion-poster">
         {poster ? (
           <img
             className={`media-card-img ${imgLoaded ? "loaded" : ""}`}
             loading="lazy"
             decoding="async"
             src={poster}
-            alt={r.title}
+            alt=""
             onLoad={() => setImgLoaded(true)}
             onError={() => setImgBroken(true)}
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              display: "block",
-              filter: r.status === "rejected" ? "grayscale(0.85)" : undefined,
-              opacity: imgLoaded ? 1 : 0,
-              transition: "opacity 0.3s ease, transform 0.2s ease",
-            }}
+            style={{ opacity: imgLoaded ? 1 : 0 }}
           />
         ) : (
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "var(--color-text-muted)",
-            }}
-          >
-            {r.media_type === "tv" ? (
-              <Tv2 size={34} strokeWidth={1.8} aria-hidden="true" />
-            ) : (
-              <Clapperboard size={34} strokeWidth={1.8} aria-hidden="true" />
-            )}
-          </div>
-        )}
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            background: "linear-gradient(to top, rgba(0,0,0,0.78) 0%, transparent 42%)",
-            pointerEvents: "none",
-          }}
-        />
-        <div style={{ position: "absolute", top: 8, left: 8, right: 8, display: "flex", justifyContent: "space-between", gap: 6 }}>
-          <span style={{ ...pill, background: meta.background }}>
-            <StatusIcon size={12} strokeWidth={2.6} aria-hidden="true" />
-            {es ? meta.es : meta.en}
-          </span>
-          {season && <span style={{ ...pill, background: "color-mix(in srgb, black 72%, transparent)" }}>{season}</span>}
-        </div>
-        {ftp && (
-          <span
-            title={`FTP · ${ftp.name}`}
-            data-peticion-ftp={ftp.id}
-            style={{
-              ...pill,
-              position: "absolute",
-              top: 36,
-              left: 8,
-              maxWidth: "calc(100% - 16px)",
-              background: "color-mix(in srgb, black 72%, transparent)",
-            }}
-          >
-            <AccountDot color={ftp.color} size={7} onDark />
-            <span style={{ ...line, lineHeight: 1.3 }}>{ftp.name}</span>
+          <span className="peticion-noposter">
+            {r.media_type === "tv" ? <Tv2 size={38} strokeWidth={1.6} aria-hidden="true" /> : <Clapperboard size={38} strokeWidth={1.6} aria-hidden="true" />}
           </span>
         )}
-        <Platforms r={r} es={es} providers={providers} />
-      </div>
-
-      <div style={{ minWidth: 0, display: "flex", flexDirection: "column", gap: "0.15rem", padding: "0 0.1rem" }}>
-        <div title={r.title} style={{ ...line, fontSize: "0.78rem", fontWeight: 600, color: "var(--color-text)", lineHeight: 1.3 }}>
-          {rank != null && rank > 0 && (
-            <span
-              title={es ? `Puesto ${rank}` : `Rank ${rank}`}
-              style={{ color: "var(--color-primary)", fontVariantNumeric: "tabular-nums", marginRight: 5 }}
-            >
-              #{rank}
+        {/* A screen reader gets the button's name: this is the same, drawn. */}
+        <div className="peticion-foot" aria-hidden="true">
+          <div className="peticion-name">
+            <span className="peticion-title" title={r.title}>
+              {rank != null && rank > 0 && <span title={es ? `Puesto ${rank}` : `Rank ${rank}`}>#{rank}</span>}
+              {r.title}
             </span>
-          )}
-          {r.title}
-        </div>
-        <div style={{ ...line, fontSize: "0.7rem", lineHeight: 1.4, color: "var(--color-text-muted)" }}>
-          {r.year ? `${r.year} · ` : ""}
-          {r.created_by} · {date}
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 5, height: 22, color: "var(--color-text-muted)" }}>
-          {hasQuality ? (
-            <QualityBadges r={r} es={es} />
-          ) : (
-            <span style={{ ...line, fontSize: 12 }}>{es ? "Sin calidad indicada" : "No quality given"}</span>
-          )}
-          <span style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12, flexShrink: 0 }}>
-            {memberNotes > 0 && (
-              <span
-                title={es ? "Notas de quien la pide" : "Notes from who asked"}
-                style={{ display: "inline-flex", alignItems: "center", gap: 3, color: "var(--color-primary)", fontWeight: 700 }}
-              >
-                <MessageSquare size={13} strokeWidth={2.4} aria-hidden="true" />
-                {memberNotes}
+            {/* Its own piece: a long title is cut, the season never. */}
+            {season && <span className="peticion-season">{season}</span>}
+          </div>
+          <div className="peticion-lines">
+            {release && (
+              <span className="peticion-release" data-peticion-future title={releaseText(r, es) ?? undefined}>
+                {/* Where it comes out, when it is a platform; else the calendar. */}
+                {release.logos.length > 0 ? <PlatformLogos names={release.logos} providers={providers} size={16} max={2} /> : <CalendarClock size={13} strokeWidth={2.4} />}
+                <span className="peticion-fit peticion-wide">
+                  <span>{release.words[0]}</span>
+                  {release.words[1] && <span>{release.words[1]}</span>}
+                </span>
+                <span className="peticion-narrow">{release.short}</span>
               </span>
             )}
-            {r.admin_note && (
-              <StickyNote size={13} strokeWidth={2.4} aria-label={es ? "Tiene nota del equipo" : "Has a staff note"} style={{ color: "var(--color-warning)" }} />
-            )}
-          </span>
+            <span className="peticion-line">
+              <span className="peticion-fit">
+                <span className="peticion-state" title={es ? meta.es : meta.en}>
+                  <meta.icon size={12} strokeWidth={2.8} />
+                  <span>{es ? meta.es : meta.en}</span>
+                </span>
+                <Platforms r={r} es={es} providers={providers} />
+                {qualityBadges(r).map((b) => (
+                  <span key={b.quality} className="peticion-q" data-q={b.quality}>
+                    {b.label}
+                  </span>
+                ))}
+              </span>
+              {autodl && <Zap className="peticion-bolt" size={14} strokeWidth={2.4} fill="currentColor" />}
+            </span>
+          </div>
         </div>
       </div>
-
-      <div className="peticion-actions">
-        <button
-          type="button"
-          className="peticion-vote"
-          onClick={clickVote}
-          disabled={busy || !open}
-          aria-pressed={open ? r.voted_by_me : undefined}
-          aria-label={voteLabel}
-          title={voteLabel}
-        >
-          <ThumbsUp size={15} strokeWidth={2.4} fill={r.voted_by_me ? "currentColor" : "none"} aria-hidden="true" />
-          {r.waiting ? (es ? "Retirar" : "Withdraw") : r.votes}
-        </button>
-        {(canAutodl(r) || autodl) && (
-          <button
-            type="button"
-            className="peticion-auto"
-            onClick={onAutodl}
-            disabled={autodlBusy}
-            aria-pressed={autodl}
-            aria-label={autodlLabel}
-            title={autodlLabel}
-          >
-            <Zap size={15} strokeWidth={2.4} fill={autodl ? "currentColor" : "none"} aria-hidden="true" />
-            Auto
-          </button>
-        )}
-      </div>
-
-      <ConfirmDialog
-        open={confirmWithdraw}
-        title={es ? "Retirar la petición" : "Withdraw the request"}
-        description={
-          r.waiting
-            ? es
-              ? `«${r.title}» todavía está sin aprobar. Si la retiras, no se pedirá.`
-              : `"${r.title}" still needs approval. If you withdraw it, it won't be requested.`
-            : es
-            ? `Tu voto es el único de «${r.title}». Si lo quitas, la petición se retira y desaparece de la lista.`
-            : `Yours is the only vote on "${r.title}". Removing it withdraws the request.`
-        }
-        confirmLabel={es ? "Retirar" : "Withdraw"}
-        cancelLabel={es ? "Mantener" : "Keep"}
-        onCancel={() => setConfirmWithdraw(false)}
-        onConfirm={() => {
-          setConfirmWithdraw(false);
-          onVote();
-        }}
+      {/* Covers the card; voting and auto-download sit above it. */}
+      <button
+        type="button"
+        className="peticion-open"
+        onClick={onOpen}
+        aria-label={`${es ? `Ver la petición de ${name}` : `See the request for ${name}`}. ${cardSummary(r, es, autodl)}`}
       />
+      {ftp && (
+        <span title={`FTP · ${ftp.name}`} data-peticion-ftp={ftp.id} className="peticion-ftp" style={pill}>
+          <AccountDot color={ftp.color} size={7} onDark />
+          <span>{ftp.name}</span>
+        </span>
+      )}
+      <button
+        type="button"
+        className="peticion-vote"
+        onClick={onVote}
+        disabled={busy || !open}
+        aria-pressed={open ? r.voted_by_me : undefined}
+        aria-label={voteLabel}
+        data-tip={voteLabel}
+      >
+        <ThumbsUp size={14} strokeWidth={2.4} fill={r.voted_by_me ? "currentColor" : "none"} aria-hidden="true" />
+        {r.waiting ? (es ? "Retirar" : "Withdraw") : r.votes}
+      </button>
+      {/* Only where there is a pointer to hover with: by touch it is in the details. */}
+      {(canAutodl(r) || autodl) && (
+        <button type="button" className="peticion-auto" onClick={onAutodl} disabled={autodlBusy} aria-pressed={autodl} aria-label={autodlLabel} data-tip={autodlLabel}>
+          <Zap size={15} strokeWidth={2.4} fill={autodl ? "currentColor" : "none"} aria-hidden="true" />
+        </button>
+      )}
     </article>
   );
 }

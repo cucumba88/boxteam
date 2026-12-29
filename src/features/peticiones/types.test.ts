@@ -6,7 +6,21 @@ import {
   isOpen,
   isStaffRole,
   isVoteFixed,
+  agendaOf,
+  daysToRelease,
+  monthsTo,
+  releaseLine,
+  tabRequests,
+  isLastVote,
+  cardSummary,
+  statusWord,
+  premiereOf,
+  premiereWhere,
+  platformName,
+  releaseCountdown,
+  byRelease,
   isFuture,
+  isReleased,
   isGuest,
   linksToOffer,
   mergeRequests,
@@ -55,7 +69,123 @@ describe("peticiones helpers", () => {
       { id: 4, status: "pending" as const, voted_by_me: false },
     ];
     expect(filterRequests(list, "future").map((r) => r.id)).toEqual([1]);
+    expect(filterRequests(list, "open").map((r) => r.id)).toEqual([3, 4]);
     expect(isFuture({ status: "pending", release_state: null })).toBe(false);
+  });
+
+  it("says on the poster when a future one comes out, and never that being out means a platform has it", () => {
+    const now = new Date(2026, 11, 29, 21);
+    const say = (release_date: string | null, es = true) => {
+      const { words, short } = releaseLine({ release_date }, es, now);
+      return [words, short];
+    };
+    expect(say("2026-12-29")).toEqual([["Estreno hoy", undefined], "Hoy"]);
+    expect(say("2026-12-30")).toEqual([["Estreno mañana", undefined], "Mañana"]);
+    expect(say("2027-01-13")).toEqual([["Estreno en 15 días", undefined], "15 días"]);
+    // The year is the piece that goes when there is no room.
+    expect(say("2027-04-28")).toEqual([["Estreno 28 abr", "2027"], "28 abr"]);
+    expect(say("2026-10-22")).toEqual([["Aún sin plataforma"], "Sin plataforma"]);
+    expect(say(null)).toEqual([["Sin fecha de estreno"], "Sin fecha"]);
+    expect(say("2026-10-22", false)).toEqual([["Not on any platform", "yet"], "No platform"]);
+    expect(say("2027-01-13", false)).toEqual([["Out in 15 days", undefined], "15 days"]);
+    expect(isReleased({ release_date: "2026-12-15" }, now)).toBe(true);
+    expect(isReleased({ release_date: null }, now)).toBe(false);
+  });
+
+  it("says where a future one comes out when the server knows", () => {
+    const now = new Date(2026, 11, 29, 21);
+    const line = (release_date: string | null, premiere?: string[], es = true) => releaseLine({ release_date, premiere }, es, now);
+    expect(line("2027-04-28", ["cinema"])).toMatchObject({ words: ["En cines 28 abr", "2027"], short: "28 abr", logos: [], said: "En cines 28 abr 2027" });
+    expect(line("2027-01-13", ["cinema"]).words[0]).toBe("En cines en 15 días");
+    expect(line("2027-01-13", ["cinema"], false).words[0]).toBe("In cinemas in 15 days");
+    // A platform is drawn as its logo: its name is only in what is said.
+    expect(line("2027-01-13", ["Netflix"])).toMatchObject({ words: ["en 15 días", undefined], short: "15 días", logos: ["Netflix"], said: "En Netflix en 15 días" });
+    expect(line("2027-04-28", ["Netflix", "Max"])).toMatchObject({ words: ["28 abr", "2027"], logos: ["Netflix", "Max"], said: "En Netflix y Max 28 abr 2027" });
+    // Out already: only that no platform has it. Unknown, empty or an older server: as before.
+    expect(line("2026-12-15", ["cinema"])).toMatchObject({ words: ["Aún sin plataforma"], logos: [] });
+    expect(line("2027-04-28", []).words).toEqual(["Estreno 28 abr", "2027"]);
+    expect(line(null, ["cinema"]).words).toEqual(["Sin fecha de estreno"]);
+    expect(premiereWhere({ premiere: ["cinema"] }, true)).toBe("En cines");
+    expect(premiereWhere({ premiere: ["Netflix", "Max"] }, false)).toBe("On Netflix and Max");
+    expect(premiereWhere({}, true)).toBeNull();
+    expect(premiereOf({ premiere: [] })).toBeNull();
+  });
+
+  it("puts every request in one tab, and «Míos» narrows each", () => {
+    const list = [
+      { id: 1, status: "pending" as const, voted_by_me: false, release_state: "stream" as const, updated_at: 1 },
+      { id: 2, status: "accepted" as const, voted_by_me: true, release_state: "future" as const, updated_at: 2 },
+      { id: 3, status: "uploaded" as const, voted_by_me: true, release_state: null, updated_at: 9, uploaded_at: 3 },
+      { id: 4, status: "rejected" as const, voted_by_me: false, release_state: "future" as const, updated_at: 5 },
+      { id: 5, status: "pending" as const, voted_by_me: true, release_state: null, updated_at: 6 },
+    ];
+    const ids = (tab: "open" | "future" | "resolved", mine = false) => tabRequests(list, tab, mine).map((r) => r.id);
+    expect(ids("open")).toEqual([1, 5]);
+    expect(ids("future")).toEqual([2]);
+    // Latest first: by when it was uploaded, else by its last change.
+    expect(ids("resolved")).toEqual([4, 3]);
+    expect([...ids("open"), ...ids("future"), ...ids("resolved")].sort()).toEqual([1, 2, 3, 4, 5]);
+    expect(ids("open", true)).toEqual([5]);
+    expect(ids("future", true)).toEqual([2]);
+    expect(ids("resolved", true)).toEqual([3]);
+  });
+
+  it("says in words all a card shows", () => {
+    const now = new Date(2026, 11, 29, 21);
+    const r = { status: "pending" as const, votes: 3, votes_hd: 1, votes_uhd: 2, release_state: "stream" as const, release_date: "2024-03-01", platforms: ["Netflix", "Filmin"] };
+    expect(cardSummary(r, true, true, now)).toBe("Pendiente · 3 votos · UHD 2, HD 1 · En Netflix y Filmin · Descarga automática activada");
+    expect(cardSummary({ ...r, status: "accepted", votes: 1, votes_hd: 0, votes_uhd: 0, release_state: "future", release_date: "2027-04-28", platforms: [] }, true, false, now)).toBe(
+      "Estreno 28 abr 2027 · Aceptada · 1 voto",
+    );
+    expect(cardSummary({ ...r, waiting: true, votes_hd: 0, votes_uhd: 0, platforms: [] }, true, false, now)).toBe("Por aprobar");
+    expect(statusWord({ status: "rejected" }, false)).toBe("Rejected");
+  });
+
+  it("knows when taking a vote back withdraws the request", () => {
+    const r = { status: "pending" as const, voted_by_me: true, votes: 1 };
+    expect(isLastVote(r)).toBe(true);
+    expect(isLastVote({ ...r, votes: 2 })).toBe(false);
+    expect(isLastVote({ ...r, votes: 2, waiting: true })).toBe(true);
+    expect(isLastVote({ ...r, status: "accepted" })).toBe(false);
+    expect(isLastVote({ ...r, voted_by_me: false })).toBe(false);
+  });
+
+  it("counts days and months for the calendar", () => {
+    const now = new Date(2026, 11, 29, 21);
+    expect(daysToRelease({ release_date: "2027-01-13" }, now)).toBe(15);
+    expect(daysToRelease({ release_date: "2026-12-24" }, now)).toBe(-5);
+    expect(daysToRelease({ release_date: null }, now)).toBeNull();
+    expect(monthsTo("2026-12", now)).toBe(0);
+    expect(monthsTo("2027-01", now)).toBe(1);
+    expect(monthsTo("2027-06", now)).toBe(6);
+  });
+
+  it("orders future ones by release, no date last", () => {
+    const list = [{ release_date: null }, { release_date: "2027-04-28" }, { release_date: "2027-01-13" }];
+    expect(byRelease(list).map((r) => r.release_date)).toEqual(["2027-01-13", "2027-04-28", null]);
+  });
+
+  it("counts the days to a release, or since", () => {
+    const now = new Date(2026, 11, 29, 21);
+    const say = (release_date: string | null) => releaseCountdown({ release_date }, true, now);
+    expect(say("2027-04-28")).toBe("Se estrena en 120 días");
+    expect(say("2026-12-30")).toBe("Se estrena mañana");
+    expect(say("2026-12-29")).toBe("Se estrena hoy");
+    expect(say("2026-12-28")).toBe("Se estrenó ayer");
+    expect(say("2026-12-15")).toBe("Se estrenó hace 14 días");
+    expect(say(null)).toBe("Aún sin anunciar");
+  });
+
+  it("groups the calendar by month, then undated and released", () => {
+    const now = new Date(2026, 11, 29, 21);
+    const list = ["2026-12-15", null, "2027-04-28", "2027-01-20", "2026-10-22", "2027-01-13"].map((release_date) => ({ release_date }));
+    expect(agendaOf(list, now).map((g) => [g.id, ...g.items.map((r) => r.release_date)])).toEqual([
+      ["2027-01", "2027-01-13", "2027-01-20"],
+      ["2027-04", "2027-04-28"],
+      ["undated", null],
+      ["released", "2026-10-22", "2026-12-15"],
+    ]);
+    expect(agendaOf([], now)).toEqual([]);
   });
 
   it("finds the platforms' logos by name", () => {
@@ -64,12 +194,30 @@ describe("peticiones helpers", () => {
     expect(platformIds([], known)).toEqual([]);
   });
 
+  it("has a logo for every place a premiere can be, before TMDB's list has loaded", async () => {
+    const { PROVIDER_LIST } = await import("../../utils/providers");
+    const names = ["Netflix", "Amazon Prime Video", "HBO Max", "Disney Plus", "Apple TV+", "Movistar Plus+", "SkyShowtime", "Filmin"];
+    for (const name of names) expect(platformIds([name], PROVIDER_LIST), name).toHaveLength(1);
+    expect(platformIds(names, PROVIDER_LIST)).toEqual([8, 9, 384, 337, 350, 149, 1773, 63]);
+    // In words, the names people use.
+    expect(platformName("Amazon Prime Video")).toBe("Prime Video");
+    expect(platformName("Disney Plus")).toBe("Disney+");
+    expect(platformName("Netflix")).toBe("Netflix");
+    expect(premiereWhere({ premiere: ["Disney Plus", "Amazon Prime Video"] }, true)).toBe("En Disney+ y Prime Video");
+  });
+
   it("says when it comes out, or where it is", () => {
     const now = new Date(2026, 11, 29);
     const say = (release_state: Peticion["release_state"], release_date: string | null, platforms: string[] = [], status: Peticion["status"] = "pending") =>
       releaseText({ status, release_state, release_date, platforms }, true, now);
-    expect(say("future", "2027-03-12")).toBe("Se estrena el 12 de marzo de 2027.");
+    expect(say("future", "2027-03-12")).toBe("Se estrena el 12 de marzo de 2027. Todavía no se sabe cuándo llegará a una plataforma.");
     expect(say("future", "2026-12-04")).toBe("Se estrenó el 4 de diciembre de 2026 y aún no está en ninguna plataforma.");
+    const at = (release_date: string, premiere: string[], es = true) => releaseText({ status: "accepted", release_state: "future", release_date, premiere }, es, now);
+    expect(at("2027-01-13", ["Netflix"])).toBe("Se estrena en Netflix el 13 de enero de 2027.");
+    expect(at("2027-04-28", ["cinema"])).toBe("Se estrena en cines el 28 de abril de 2027. Todavía no se sabe a qué plataforma llegará después.");
+    expect(at("2026-12-29", ["cinema"])).toMatch(/^Se estrena en cines el 29 de diciembre/);
+    expect(at("2026-12-15", ["cinema"])).toBe("Se estrenó en cines el 15 de diciembre de 2026 y aún no está en ninguna plataforma.");
+    expect(at("2026-12-15", ["cinema"], false)).toBe("Came out in cinemas on 15 December 2026, not on any platform yet.");
     expect(say("future", null)).toBe("Aún no está en ninguna plataforma. Sin fecha de estreno.");
     expect(say("stream", "2026-10-02", ["Netflix", "Filmin"])).toBe("En Netflix y Filmin.");
     expect(say("rent", "2026-10-02", ["Apple TV"])).toBe("Para alquilar o comprar en Apple TV.");

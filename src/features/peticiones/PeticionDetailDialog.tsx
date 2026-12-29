@@ -1,16 +1,19 @@
 import { useBackClose } from "../../lib/backClose";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Clapperboard, RotateCcw, StickyNote, ThumbsUp, Tv2, Upload, X } from "lucide-react";
+import { Check, Clapperboard, RotateCcw, StickyNote, ThumbsUp, Tv2, Undo2, Upload, X, Zap } from "lucide-react";
+import Toggle from "../../components/Toggle";
 import Button from "../../components/ui/Button";
 import IconButton from "../../components/ui/IconButton";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { formInputStandard } from "../../lib/formStyles";
 import type { AppLanguage } from "../../utils/mediaLanguage";
-import { pill, QualityBadges, seasonCode, stateOf, TMDB_IMG } from "./PeticionCard";
+import { FuturePill, pill, QualityBadges, seasonCode, stateOf, TMDB_IMG } from "./PeticionCard";
 import AccountTag from "../accounts/AccountTag";
 import { shortName } from "./household";
-import { isFuture, isOpen, isVoteFixed, releaseText, type Peticion, type PeticionesThrough, type PeticionStatus } from "./types";
+import { canAutodl } from "./autodl";
+import { useQualityProfiles } from "../watchlist/useQualityProfiles";
+import { isFuture, isLastVote, isOpen, isVoteFixed, releaseText, type Peticion, type PeticionesThrough, type PeticionStatus } from "./types";
 
 interface PeticionDetailDialogProps {
   language: AppLanguage;
@@ -22,8 +25,15 @@ interface PeticionDetailDialogProps {
   showFtp: boolean;
   busy: boolean;
   error: string;
+  /** Quality profile of its automatic download; null when it is off. */
+  autodlProfile: number | null;
+  autodlBusy: boolean;
+  /** true: turn it on, or change its profile (asks which). false: turn it off. */
+  onAutodl: (on: boolean) => void;
   /** Vote, or change the quality and note of the vote already there. */
   onEditVote: () => void;
+  /** Take my vote back; the last one withdraws the request (asks first). */
+  onUnvote: () => void;
   onStatus: (status: PeticionStatus, reason?: string) => void;
   /** Resolves to whether it was saved. */
   onSaveNote: (note: string) => Promise<boolean>;
@@ -40,7 +50,11 @@ export default function PeticionDetailDialog({
   showFtp,
   busy,
   error,
+  autodlProfile,
+  autodlBusy,
+  onAutodl,
   onEditVote,
+  onUnvote,
   onStatus,
   onSaveNote,
   onClose,
@@ -55,6 +69,10 @@ export default function PeticionDetailDialog({
   const StatusIcon = meta.icon;
   const release = releaseText(r, es);
   const date = new Date(r.created_at * 1000).toLocaleDateString(es ? "es-ES" : "en-GB", { day: "numeric", month: "long" });
+  const profiles = useQualityProfiles().profiles;
+  const autoOn = autodlProfile != null;
+  const profileName = profiles.find((p) => p.id === autodlProfile)?.name;
+  const autoLabel = es ? "Descargar automáticamente cuando esté en el FTP" : "Download automatically once it's on the FTP";
   const kind = r.media_type === "tv" ? (es ? "Serie" : "Series") : es ? "Película" : "Movie";
 
   useEffect(() => {
@@ -135,13 +153,16 @@ export default function PeticionDetailDialog({
               </h2>
               <div style={muted}>{[r.year, kind, seasonCode(r, es)].filter(Boolean).join(" · ")}</div>
               <div style={muted}>{es ? `Pedida por ${r.created_by} el ${date}` : `Asked by ${r.created_by} on ${date}`}</div>
-              <span style={{ ...pill, boxShadow: "none", marginTop: 3, background: meta.background }}>
-                <StatusIcon size={12} strokeWidth={2.6} aria-hidden="true" />
-                {es ? meta.es : meta.en}
-              </span>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 3 }}>
+                <span style={{ ...pill, boxShadow: "none", background: meta.background }}>
+                  <StatusIcon size={12} strokeWidth={2.6} aria-hidden="true" />
+                  {es ? meta.es : meta.en}
+                </span>
+                {isFuture(r) && <FuturePill es={es} />}
+              </div>
               {showFtp && <AccountTag accountId={r.account_id} />}
             </div>
-            <IconButton size="sm" variant="ghost" icon={X} label={es ? "Cerrar" : "Close"} onClick={onClose} />
+            <IconButton size="sm" variant="ghost" icon={X} label={es ? "Cerrar" : "Close"} title={undefined} data-tip={es ? "Cerrar" : "Close"} onClick={onClose} />
           </div>
 
           {r.status === "rejected" && r.reject_reason && (
@@ -153,10 +174,48 @@ export default function PeticionDetailDialog({
           {release && (
             <Section title={isFuture(r) ? (es ? "Estreno" : "Release") : es ? "Plataformas" : "Platforms"}>
               <div style={body}>{release}</div>
-              <div style={muted}>{es ? "Plataformas de España, según JustWatch" : "Platforms in Spain, according to JustWatch"}</div>
+              <div style={muted}>
+                {isFuture(r)
+                  ? es ? "Estreno según TMDB; plataformas de España, según JustWatch" : "Release according to TMDB; platforms in Spain, to JustWatch"
+                  : es ? "Plataformas de España, según JustWatch" : "Platforms in Spain, according to JustWatch"}
+              </div>
             </Section>
           )}
 
+          {(canAutodl(r) || autoOn) && (
+            <section
+              data-peticion-autodl
+              aria-label={es ? "Descarga automática" : "Auto-download"}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "12px 14px",
+                borderRadius: "var(--radius)",
+                border: `1px solid ${autoOn ? "color-mix(in srgb, var(--color-success) 45%, transparent)" : "var(--color-border)"}`,
+                background: autoOn ? "color-mix(in srgb, var(--color-success) 9%, transparent)" : "transparent",
+              }}
+            >
+              <Zap size={18} strokeWidth={2.2} fill={autoOn ? "currentColor" : "none"} aria-hidden="true" style={{ flexShrink: 0, color: autoOn ? "var(--color-success)" : "var(--color-text-muted)" }} />
+              <div style={{ flex: 1, minWidth: 0, display: "grid", gap: 2 }}>
+                <h3 style={{ margin: 0, fontSize: 13, fontWeight: 700, color: "var(--color-text)" }}>{es ? "Descarga automática" : "Auto-download"}</h3>
+                <div style={muted}>
+                  {autoOn
+                    ? es ? "Se descargará sola cuando esté en el FTP." : "It will download by itself once it's on the FTP."
+                    : es ? "Descárgala sola cuando esté en el FTP." : "Download it by itself once it's on the FTP."}
+                </div>
+                {autoOn && (
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 8px", ...muted }}>
+                    {profileName && <span style={{ color: "var(--color-text)", overflowWrap: "anywhere" }}>{es ? `Perfil: ${profileName}` : `Profile: ${profileName}`}</span>}
+                    <button type="button" style={linkButton} disabled={autodlBusy} onClick={() => onAutodl(true)}>
+                      {es ? "Cambiar perfil" : "Change profile"}
+                    </button>
+                  </div>
+                )}
+              </div>
+              <Toggle checked={autoOn} disabled={autodlBusy} label={autoLabel} onChange={onAutodl} />
+            </section>
+          )}
           {r.asked_for && r.asked_for.length > 0 && (
             <Section title={es ? "En tu nombre, para" : "In your name, for"}>
               <div style={body} title={r.asked_for.join(", ")}>{r.asked_for.map(shortName).join(", ")}</div>
@@ -167,10 +226,19 @@ export default function PeticionDetailDialog({
             title={r.waiting ? (es ? "Tu petición" : "Your request") : `${r.votes} ${r.votes === 1 ? (es ? "voto" : "vote") : es ? "votos" : "votes"}`}
             extra={<QualityBadges r={r} es={es} />}
             action={
-              open && !isVoteFixed(r, through) && (
-                <Button size="sm" variant={r.voted_by_me ? "ghost" : "primary"} icon={ThumbsUp} disabled={busy} onClick={onEditVote}>
-                  {r.waiting ? (es ? "Cambiar" : "Change") : r.voted_by_me ? (es ? "Cambiar mi voto" : "Change my vote") : es ? "Votar" : "Vote"}
-                </Button>
+              open && (
+                <span style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 6 }}>
+                  {r.voted_by_me && (
+                    <Button size="sm" variant="ghost" icon={Undo2} disabled={busy} onClick={onUnvote}>
+                      {r.waiting || isLastVote(r) ? (es ? "Retirar la petición" : "Withdraw the request") : es ? "Quitar mi voto" : "Remove my vote"}
+                    </Button>
+                  )}
+                  {!isVoteFixed(r, through) && (
+                    <Button size="sm" variant={r.voted_by_me ? "ghost" : "primary"} icon={ThumbsUp} disabled={busy} onClick={onEditVote}>
+                      {r.waiting ? (es ? "Cambiar" : "Change") : r.voted_by_me ? (es ? "Cambiar mi voto" : "Change my vote") : es ? "Votar" : "Vote"}
+                    </Button>
+                  )}
+                </span>
               )
             }
           >
@@ -348,6 +416,17 @@ function Row({ children }: { children: ReactNode }) {
   return <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>{children}</div>;
 }
 
+const linkButton: CSSProperties = {
+  minHeight: 32,
+  padding: 0,
+  border: "none",
+  background: "none",
+  color: "var(--color-primary)",
+  font: "inherit",
+  fontWeight: 600,
+  textDecoration: "underline",
+  cursor: "pointer",
+};
 const muted: CSSProperties = { fontSize: 13, color: "var(--color-text-muted)", lineHeight: 1.4 };
 const body: CSSProperties = { fontSize: 13.5, color: "var(--color-text)", lineHeight: 1.45, overflowWrap: "anywhere" };
 const field: CSSProperties = { ...formInputStandard, width: "100%", boxSizing: "border-box", resize: "vertical", fontFamily: "inherit" };

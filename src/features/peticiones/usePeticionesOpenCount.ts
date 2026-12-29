@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "../../lib/transport";
 import { announcePeticionesAccountChange } from "./usePeticionesAccount";
-import { errorMessage, type Peticion } from "./types";
+import { errorMessage, filterRequests, type Peticion } from "./types";
 
 const OPEN_COUNT_EVENT = "boxteam:peticiones-open-count";
 /** How often the menu's number reloads by itself. */
@@ -39,7 +39,7 @@ export function usePeticionesOpenCount(accounts: number[]): number | null {
         accounts.map((accountId) => call<Peticion[]>("list_peticiones", { accountId, filter: "open" })),
       );
       if (!alive) return;
-      const answers = lists.flatMap((l) => (l.status === "fulfilled" ? [l.value.length] : []));
+      const answers = lists.flatMap((l) => (l.status === "fulfilled" ? [filterRequests(l.value, "open").length] : []));
       // With one failing, keep the last number; the tab itself shows what went
       // wrong. An ended session drops the link on the backend: re-read it.
       if (answers.length === lists.length && id === seq) store(answers.reduce((a, b) => a + b, 0));

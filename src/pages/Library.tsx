@@ -2885,7 +2885,12 @@ export default function Library({
                 ? { count: mobileFilterCount, onOpen: () => setFilterDrawerOpen(true) }
                 : undefined
             }
-            actions={selecting || activeTab === "watchlist" ? sectionActions : undefined}
+            actions={
+              selecting || activeTab === "watchlist" ? sectionActions : activeTab === "peticiones" ? (
+                // Peticiones puts its «Pedir» here.
+                <span id="peticiones-header-slot" style={{ display: "contents" }} />
+              ) : undefined
+            }
             bell={selecting || watchlistSelecting ? undefined : bell}
           />
         ))}
@@ -3239,6 +3244,8 @@ export default function Library({
                 </div>
               )}
               {(activeTab === "watchlist" || (onLibraryPage && !pageTabs)) && <div className="page-toolbar-actions">{sectionActions}</div>}
+              {/* Peticiones puts its «Pedir» here. */}
+              {activeTab === "peticiones" && <span id="peticiones-header-slot" style={{ marginLeft: "auto", display: "inline-flex" }} />}
             </div>
             {pageTabs && (
               <div className="page-toolbar-row">

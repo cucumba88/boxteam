@@ -342,7 +342,7 @@ try {
     await card("Del revés 2").getByRole("button", { name: /Ver la petición/ }).click();
     assert.equal(await dialog.getByRole("button", { name: "Cambiar mi voto" }).count(), 0);
     await dialog.getByRole("button", { name: "Cerrar" }).click();
-    await page.getByRole("button", { name: /^Mis votos/ }).first().click();
+    await page.getByRole("button", { name: /^Resueltas/ }).first().click();
     await card("Wicked").getByText("Rechazada").waitFor();
     await card("Wicked").getByRole("button", { name: /Ver la petición/ }).click();
     await dialog.getByText("Ya la tenemos en el otro disco").waitFor();

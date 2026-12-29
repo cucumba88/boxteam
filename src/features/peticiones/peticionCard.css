@@ -1,41 +1,364 @@
-/* Above the button that covers the card and opens the details. */
-.peticion-actions {
+/* A request as its poster: the votes on top, the title and its state at the
+   foot. The colours on the poster are fixed: it is dark under them in any theme. */
+.peticion-card {
+  container: peticion / inline-size;
   position: relative;
-  z-index: 2;
-  display: flex;
-  gap: 6px;
-  margin-top: auto;
+  min-width: 0;
+  transition: opacity 0.15s ease;
 }
-.peticion-actions button {
+.peticion-card[data-busy] { opacity: 0.6; }
+.peticion-poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: linear-gradient(160deg, #2b2b33, #17171c);
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.peticion-poster img.media-card-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: opacity 0.3s ease, transform 0.2s ease;
+}
+.peticion-card[data-status="rejected"] img.media-card-img { filter: grayscale(0.85); }
+.peticion-noposter {
+  position: absolute;
+  inset: 0 0 34%;
+  display: grid;
+  place-items: center;
+  color: rgb(255 255 255 / 0.5);
+}
+/* Dark under the text, and a little under the votes. */
+.peticion-poster::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to top, rgb(0 0 0 / 0.95) 0%, rgb(0 0 0 / 0.86) 20%, rgb(0 0 0 / 0.45) 38%, transparent 56%),
+    linear-gradient(to bottom left, rgb(0 0 0 / 0.42), transparent 34%);
+  pointer-events: none;
+}
+.peticion-open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-lg);
+  background: none;
+  cursor: pointer;
+}
+.peticion-open:focus-visible,
+.peticion-vote:focus-visible,
+.peticion-auto:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+  box-shadow: 0 0 0 4px var(--color-primary);
+}
+
+.peticion-foot {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  gap: 5px;
+  padding: 0 11px 11px;
+  color: #fff;
+}
+.peticion-name { display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
+.peticion-title {
   flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.22;
+  letter-spacing: -0.005em;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.6);
+}
+.peticion-title > span { margin-right: 5px; color: rgb(255 255 255 / 0.72); font-variant-numeric: tabular-nums; }
+.peticion-season { flex: none; font-size: 12px; font-weight: 800; line-height: 1.42; color: rgb(255 255 255 / 0.86); white-space: nowrap; }
+
+.peticion-lines { display: grid; gap: 4px; min-width: 0; }
+.peticion-release,
+.peticion-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 18px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.peticion-release { color: #f6bd4b; }
+.peticion-release > svg,
+.peticion-release > img,
+.peticion-bolt { flex: none; }
+.peticion-narrow { display: none; }
+/* One line high, wrapping: a piece that doesn't fit goes whole to a line
+   that isn't seen, and every piece after it follows. Never half a word. */
+.peticion-fit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  height: 18px;
+  overflow: hidden;
+}
+.peticion-fit > *,
+.peticion-platforms > * { flex: none; height: 18px; display: inline-flex; align-items: center; gap: 4px; }
+.peticion-release .peticion-fit { column-gap: 4px; }
+.peticion-platforms { display: contents !important; }
+.peticion-platforms > span { font-weight: 600; color: rgb(255 255 255 / 0.9); }
+.peticion-state { color: rgb(255 255 255 / 0.86); font-weight: 600; }
+.peticion-card[data-status="accepted"] .peticion-state { color: color-mix(in srgb, var(--color-primary) 42%, white); font-weight: 700; }
+.peticion-card[data-status="uploaded"] .peticion-state { color: color-mix(in srgb, var(--color-success) 55%, white); font-weight: 700; }
+.peticion-card[data-status="rejected"] .peticion-state { color: color-mix(in srgb, var(--color-danger) 45%, white); font-weight: 700; }
+.peticion-card[data-status="waiting"] .peticion-state { color: color-mix(in srgb, var(--color-warning) 60%, white); font-weight: 700; }
+.peticion-fit > .peticion-q {
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  color: #fff;
+  background: rgb(255 255 255 / 0.18);
+}
+.peticion-fit > .peticion-q[data-q="uhd"] { background: color-mix(in srgb, var(--color-primary) 80%, black); }
+.peticion-bolt { color: color-mix(in srgb, var(--color-success) 70%, white); }
+
+.peticion-ftp {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 86px);
+  background: color-mix(in srgb, black 72%, transparent);
+  pointer-events: none;
+}
+.peticion-ftp > span:last-child { overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+
+.peticion-vote,
+.peticion-auto {
+  position: absolute;
+  z-index: 2;
+  right: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 0 10px;
+  height: 34px;
+  border: 1px solid rgb(255 255 255 / 0.16);
   border-radius: var(--radius-full);
-  border: 1px solid var(--color-border);
+  background: rgb(0 0 0 / 0.66);
+  color: #fff;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  transition: background 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
+}
+.peticion-vote { top: 8px; min-width: 52px; padding: 0 12px; }
+/* A finger gets 44px of it. */
+.peticion-vote::after { content: ""; position: absolute; inset: -6px; }
+.peticion-vote[aria-pressed="true"] { border-color: transparent; background: var(--color-primary); }
+.peticion-vote:disabled { cursor: default; }
+/* Resolved: the count stays, it is no longer a button to press. */
+.peticion-vote:disabled:not([aria-pressed]) { background: rgb(0 0 0 / 0.5); color: rgb(255 255 255 / 0.85); }
+.peticion-auto { display: none; top: 48px; width: 34px; padding: 0; }
+.peticion-auto[aria-pressed="true"] { color: color-mix(in srgb, var(--color-success) 70%, white); border-color: color-mix(in srgb, var(--color-success) 55%, transparent); }
+.peticion-auto:disabled { cursor: default; opacity: 0.6; }
+@media (hover: hover) {
+  .peticion-auto { display: inline-flex; opacity: 0; transform: translateY(-3px); }
+  .peticion-card:hover .peticion-auto,
+  .peticion-card:focus-within .peticion-auto { opacity: 1; transform: none; }
+  .peticion-vote:not(:disabled):hover,
+  .peticion-auto:not(:disabled):hover { background: rgb(0 0 0 / 0.86); }
+  .peticion-vote[aria-pressed="true"]:not(:disabled):hover { background: color-mix(in srgb, var(--color-primary) 86%, black); }
+}
+
+/* A small poster: one line. The date short by its calendar, the state of an
+   open one as its icon (its name is in the card's, and in its tooltip). */
+@container peticion (max-width: 159px) {
+  .peticion-foot { gap: 4px; padding: 0 8px 9px; }
+  .peticion-title { font-size: 13px; }
+  .peticion-lines { display: flex; align-items: center; gap: 5px; }
+  .peticion-release { flex: none; gap: 4px; }
+  .peticion-release, .peticion-line { font-size: 11.5px; }
+  .peticion-line { flex: 1; }
+  .peticion-wide { display: none; }
+  .peticion-narrow { display: inline; }
+  .peticion-fit { column-gap: 5px; }
+  .peticion-card:is([data-status="pending"], [data-status="accepted"], [data-status="waiting"]) .peticion-state > span { display: none; }
+  /* «Pendiente» is what a request is until something happens: nothing to draw. */
+  .peticion-card[data-status="pending"] .peticion-state { display: none; }
+  .peticion-vote { height: 32px; min-width: 48px; padding: 0 10px; font-size: 13px; }
+  .peticion-auto { top: 44px; width: 32px; height: 32px; }
+}
+@container peticion (max-width: 127px) {
+  .peticion-foot { padding: 0 7px 8px; }
+  .peticion-title { font-size: 12.5px; }
+  .peticion-season { font-size: 11px; }
+  .peticion-release, .peticion-line { font-size: 11px; letter-spacing: -0.01em; }
+}
+/* The date's colour says what it is; the room goes to the words. */
+@container peticion (max-width: 135px) {
+  .peticion-release > svg { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .peticion-card, .peticion-vote, .peticion-auto, .peticion-poster img.media-card-img { transition: none; }
+}
+
+/* Small windows give the title its own row (navigation.css): not here, «Pedir» stays by it. */
+.page-toolbar-row:has(> #peticiones-header-slot) > h1 { flex-basis: auto; }
+
+/* ── The top of the page: tabs on the line, and one quiet group of tools ── */
+.peticiones-bar {
+  flex: none;
+  container: peticiones-bar / inline-size;
+  padding: 0 var(--page-x);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 50%, transparent);
+}
+.peticiones-bar-row { display: flex; align-items: stretch; gap: 4px 16px; min-height: 48px; }
+.peticiones-tabs { display: flex; gap: 20px; min-width: 0; }
+.peticiones-tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 2px;
+  /* Sits on the bar's own line. */
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+.peticiones-tabs button > span,
+.peticiones-tool > span.peticiones-n { font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.peticiones-tabs button[aria-pressed="true"] { color: var(--color-text); border-bottom-color: var(--color-primary); }
+.peticiones-tabs button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; border-radius: 6px; }
+
+.peticiones-tools { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; justify-content: flex-end; }
+/* Every tool alike: flat, no outline, one height. Only what is on gets a fill. */
+.peticiones-tool {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0 9px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+.peticiones-tool:disabled { opacity: 0.5; cursor: default; }
+.peticiones-tool[aria-pressed="true"] { background: var(--color-surface-2); color: var(--color-text); }
+.peticiones-mine[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+  color: color-mix(in srgb, var(--color-primary) 60%, var(--color-text));
+}
+.peticiones-tool select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+/* Only for the keyboard: never after a click or a tap. */
+.peticiones-tool:focus { outline: none; }
+.peticiones-tool:focus-visible,
+.peticiones-tool:has(select:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: -1px; }
+.peticiones-order > svg:first-child { display: none; }
+.peticiones-views { display: flex; gap: 2px; margin-left: 4px; }
+.peticiones-sep { flex: none; width: 1px; height: 20px; margin: 0 7px; background: var(--color-border); }
+.peticiones-search { position: relative; display: inline-flex; align-items: center; flex: 0 1 230px; min-width: 0; }
+.peticiones-search > svg { position: absolute; left: 10px; color: var(--color-text-muted); pointer-events: none; }
+.peticiones-search input {
+  width: 100%;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 34px 0 32px;
+  border: 0;
+  border-radius: 8px;
   background: var(--color-surface-2);
   color: var(--color-text);
   font: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 0.15s ease;
+  font-size: 13.5px;
 }
-.peticion-actions button:disabled {
-  cursor: default;
-  opacity: 0.6;
+.peticiones-search input::-webkit-search-cancel-button { display: none; }
+.peticiones-search input:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -1px; }
+.peticiones-search button { position: absolute; right: 0; top: 0; background: none; }
+@media (hover: hover) {
+  .peticiones-tabs button:not([aria-pressed="true"]):hover { color: var(--color-text); }
+  .peticiones-tool:not(:disabled):not([aria-pressed="true"]):hover { background: color-mix(in srgb, var(--color-surface-2) 70%, transparent); color: var(--color-text); }
 }
-.peticion-actions .peticion-vote[aria-pressed="true"] {
-  border-color: transparent;
-  background: var(--color-primary);
-  color: #fff;
+/* Less room: the order is its icon, then the views are theirs (each with its tooltip). */
+@container peticiones-bar (max-width: 899px) {
+  .peticiones-order > svg:first-child { display: block; }
+  .peticiones-order > :not(select):not(svg:first-child) { display: none; }
 }
-.peticion-actions .peticion-auto[aria-pressed="true"] {
-  border-color: color-mix(in srgb, var(--color-success) 45%, transparent);
-  background: color-mix(in srgb, var(--color-success) 16%, transparent);
-  color: var(--color-success);
+@container peticiones-bar (max-width: 759px) {
+  .peticiones-views [data-tip-word] { display: none; }
+}
+/* Still less: the tabs take a row of equal columns, and the tools the next. */
+@container peticiones-bar (max-width: 640px) {
+  .peticiones-bar-row { flex-direction: column; gap: 0; }
+  .peticiones-tabs { gap: 0; min-height: 44px; border-bottom: 1px solid color-mix(in srgb, var(--color-border) 50%, transparent); }
+  .peticiones-tabs button { flex: 1 1 0; min-width: 0; padding: 0; }
+  .peticiones-tools { flex: none; min-height: 52px; }
+  .peticiones-mine { margin-right: auto; }
+  .peticiones-sep { display: none; }
+  .peticiones-search { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .peticiones-tabs button, .peticiones-tool { transition: none; }
+}
+
+.peticiones-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 16px; }
+
+/* A finger gets 44px of each. */
+@media (max-width: 767px) {
+  .peticiones-tool { height: 44px; min-width: 44px; font-size: 15px; }
+  .peticiones-tabs button { font-size: 15px; }
+  .peticiones-search input { height: 44px; font-size: 16px; padding-right: 44px; }
+}
+/* The narrowest phones: pulling down refreshes too, and the view's word is enough. */
+@media (max-width: 359px) {
+  .peticiones-refresh { display: none; }
+  .peticiones-view > svg { display: none; }
+}
+/* Two posters a row down to the narrowest phone. */
+@media (max-width: 365px) {
+  .peticiones-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }

@@ -376,7 +376,7 @@ try {
   await check("no page errors", async () => assert.deepEqual(pageErrors, []));
   await check("a section that breaks leaves the menu working", async () => {
     // Not what the server sends: drawing it throws.
-    const page = await open("peticiones", { ...extra, "/api/peticiones": [{ ...request, voters: 3 }] }, both);
+    const page = await open("peticiones", { ...extra, "/api/peticiones": [{ ...request, release_state: "stream", platforms: 3 }] }, both);
     await page.getByText("Esta sección ha fallado").waitFor();
     assert.doesNotMatch(await page.locator("body").innerText(), /undefined|Cannot read/);
     await shot(page, "broken");
