@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "boxteam"
-version = "0.33.0"
+version = "0.34.0"
 dependencies = [
  "ab_glyph",
  "async-trait",
