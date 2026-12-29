@@ -1,4 +1,4 @@
-import { useScrollMemory } from "../../hooks/useScrollMemory";
+import { useKeptState, useScrollMemory } from "../../hooks/useScrollMemory";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, RefreshCw, Send, Settings as SettingsIcon } from "lucide-react";
@@ -61,18 +61,18 @@ export default function StatsTab({
   onOpenSettings: () => void;
 }) {
   const es = language === "es";
-  const [picked, setView] = useState<View | null>(null);
+  const [picked, setView] = useKeptState<View | null>("stats", "view", () => null);
   const view = picked ?? (accountsLoading || accounts.length > 0 ? "group" : "mine");
   const scroller = useScrollMemory("stats", view);
   const [today] = useState(() => new Date());
   const thisYear = today.getFullYear();
   /** "2026-12" or "2026". */
-  const [period, setPeriod] = useState(() => periodsOf(thisYear, today)[0]);
+  const [period, setPeriod] = useKeptState("stats", "period", () => periodsOf(thisYear, today)[0]);
   const year = Number(period.slice(0, 4));
   useEffect(() => {
     if (showShare) setView("group");
-  }, [showShare]);
-  const [chosen, setChosen] = useState<number | null>(null);
+  }, [showShare, setView]);
+  const [chosen, setChosen] = useKeptState<number | null>("stats", "account", () => null);
   const ftpAccounts = useFtpAccounts();
   const { downloads, groups, loading, error, refresh, setNamed } = useStats(accounts);
   /** Where to offer signing in while there is no account yet. */

@@ -1,3 +1,4 @@
+import { forgetAnswers } from "./lastAnswers";
 import { createContext, useContext, useEffect, useState } from "react";
 import { syncAtStart } from "./personalSync";
 import { isTauri, getToken, setToken, clearToken, apiBase } from "./transport";
@@ -60,6 +61,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(u);
       } else {
         clearToken();
+        forgetAnswers();
         setTokenState(null);
         setUser(false);
       }
@@ -126,6 +128,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }).catch(() => {});
     }
     clearToken();
+    forgetAnswers();
     setTokenState(null);
     setUser(false);
   };

@@ -1,3 +1,4 @@
+import { forgetAnswers } from "../../lib/lastAnswers";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { call } from "../../lib/transport";
 import { FTP_CONFIG_SAVED_EVENT } from "../../components/FtpPermissionsPanel";
@@ -156,5 +157,6 @@ export function usePeticionesLinks(): UsePeticionesLinksReturn {
 
 /** Lets the tab report a session that ended on the server. */
 export function announcePeticionesAccountChange(): void {
+  forgetAnswers();
   announce();
 }

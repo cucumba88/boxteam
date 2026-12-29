@@ -1,4 +1,4 @@
-import { useScrollMemory } from "../hooks/useScrollMemory";
+import { useKeptState, useScrollMemory } from "../hooks/useScrollMemory";
 import LoadFailed from "./LoadFailed";
 import AccountTag from "../features/accounts/AccountTag";
 import { useState } from "react";
@@ -264,7 +264,7 @@ export default function DownloadsTab({
   openDownloadFolder: (localPath: string) => Promise<unknown>;
   deleteDownload: (id: number) => Promise<unknown>;
 }) {
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useKeptState<Filter>("downloads", "filter", () => "all");
   const scroller = useScrollMemory("downloads", filter);
   const isMobile = useIsMobile();
   const es = language === "es";

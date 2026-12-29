@@ -1,4 +1,4 @@
-import { useScrollMemory } from "../../hooks/useScrollMemory";
+import { useKeptState, useScrollMemory } from "../../hooks/useScrollMemory";
 import { goBack, pushPath } from "../../lib/backClose";
 import LoadFailed from "../../components/LoadFailed";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -66,9 +66,9 @@ export default function WatchlistTab({
   top,
   topLoading = false,
 }: WatchlistTabProps) {
-  const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [search, setSearch] = useKeptState("watchlist", "search", () => "");
+  const [typeFilter, setTypeFilter] = useKeptState<TypeFilter>("watchlist", "type", () => "all");
+  const [statusFilter, setStatusFilter] = useKeptState<StatusFilter>("watchlist", "status", () => "all");
   const [selected, setSelected] = useState<WatchlistItem | null>(null);
   const scroller = useScrollMemory("watchlist", `${typeFilter}:${statusFilter}:${search}`);
   const isMobile = useIsMobile();
