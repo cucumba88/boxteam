@@ -693,7 +693,7 @@ try {
     // By release in each part: not out yet (no date last), then the ones already out.
     assert.deepEqual(await titles(), ["La odisea del faro", "Mar de fondo", "Niebla", "Costa de hielo", "Puerto Norte"]);
     assert.equal(await page.getByLabel("Ordenar por", { exact: true }).inputValue(), "release");
-    assert.deepEqual(await page.locator("[data-peticiones-group]").evaluateAll((l) => l.map((g) => g.getAttribute("aria-label"))), ["Por estrenar", "Aún sin plataforma"]);
+    assert.deepEqual(await page.locator("[data-peticiones-group]").evaluateAll((l) => l.map((g) => g.getAttribute("aria-label"))), mobile ? ["Por estrenar", "Aún sin plataforma"] : [null]);
     const text = async (title) => (await mark(title).innerText()).replace(/\s+/g, " ").trim();
     assert.equal(await text("La odisea del faro"), "En cines 12 mar 2099");
     // A platform is its logo; its name is in the card's.

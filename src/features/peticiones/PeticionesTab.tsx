@@ -230,15 +230,23 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
     const parts: { id: string; title?: string; items: Peticion[] }[] = [];
     if (tab === "future") {
       const list = found(futureByRelease ? byRelease(future) : future);
-      parts.push(
-        { id: "upcoming", title: es ? "Por estrenar" : "Not released yet", items: list.filter((r) => !isReleased(r)) },
-        { id: "released", title: es ? "Aún sin plataforma" : "Not on any platform yet", items: list.filter((r) => isReleased(r)) },
-      );
+      const upcoming = list.filter((r) => !isReleased(r));
+      const released = list.filter((r) => isReleased(r));
+      if (isMobile) {
+        parts.push(
+          { id: "upcoming", title: es ? "Por estrenar" : "Not released yet", items: upcoming },
+          { id: "released", title: es ? "Aún sin plataforma" : "Not on any platform yet", items: released },
+        );
+      } else {
+        // One after another, as in the other tabs: two short blocks left half
+        // of a wide screen empty. Each card says which it is.
+        parts.push({ id: "future", items: [...upcoming, ...released] });
+      }
     } else {
       parts.push({ id: "main", items: found(inTab) });
     }
     return parts.filter((p) => p.items.length > 0);
-  }, [inTab, future, tab, futureByRelease, found, es]);
+  }, [inTab, future, tab, futureByRelease, found, es, isMobile]);
   const providers = useDiscoverProviders();
   const hasFuture = useMemo(() => tabRequests(pet.requests, "future").length > 0, [pet.requests]);
   // The last one came out, or its FTP went: that tab is gone.
