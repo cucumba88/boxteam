@@ -77,14 +77,15 @@ function savedSort(): PeticionesSort {
   return "votes";
 }
 
-const FUTURE_VIEW_KEY = "boxteam.peticiones.futureView";
+// A new name: the old one kept «posters» from when it was the default.
+const FUTURE_VIEW_KEY = "boxteam.peticiones.futuras.view";
 type FutureView = "posters" | "calendar";
 
 function savedFutureView(): FutureView {
   try {
-    return localStorage.getItem(FUTURE_VIEW_KEY) === "calendar" ? "calendar" : "posters";
+    return localStorage.getItem(FUTURE_VIEW_KEY) === "posters" ? "posters" : "calendar";
   } catch {
-    return "posters";
+    return "calendar";
   }
 }
 

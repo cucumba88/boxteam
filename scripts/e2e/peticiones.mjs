@@ -687,6 +687,9 @@ try {
   await check("«Futuras» shows only what is not out yet, when and where it comes out, and its state", async () => {
     assert.equal((await chip("Futuras").innerText()).replace(/\D/g, ""), "5");
     await chip("Futuras").click();
+    // The calendar comes first; the posters are one click away.
+    await page.locator("[data-agenda-group]").first().waitFor();
+    await toView("Carteles");
     // By release in each part: not out yet (no date last), then the ones already out.
     assert.deepEqual(await titles(), ["La odisea del faro", "Mar de fondo", "Niebla", "Costa de hielo", "Puerto Norte"]);
     assert.equal(await page.getByLabel("Ordenar por", { exact: true }).inputValue(), "release");
@@ -734,11 +737,17 @@ try {
     await dialog.getByText("Futura", { exact: true }).waitFor();
     await dialog.getByText("Se estrenó en cines el 22 de octubre de 2026 y aún no está en ninguna plataforma.").waitFor();
     await closeDetails();
+    // Reloading stays in the tab and the view it was in.
+    // Closing them takes a step back in the history: not in the middle of it.
+    await page.waitForFunction(() => !history.state?.overlay);
     await page.reload();
-    await chip("Futuras").click();
     await groups.first().waitFor();
+    assert.equal(await chip("Futuras").getAttribute("aria-pressed"), "true");
     await toView("Carteles");
     await cardOf("Puerto Norte").waitFor();
+    await page.reload();
+    await cardOf("Puerto Norte").waitFor();
+    assert.equal(await chip("Futuras").getAttribute("aria-pressed"), "true");
   });
   await check("«Abiertas» never has them, nor a switch to bring them", async () => {
     await chip("Abiertas").click();
