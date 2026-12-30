@@ -323,6 +323,19 @@ mod tests {
             "user": ftp.endpoint.user, "pass": ftp.endpoint.pass, "root": "/", "peticiones_url": url }));
         let id = db.save_ftp_account(account.expect("account")).expect("save");
         let waiting = || lock(&WAITING).contains_key(&id);
+        // Like the app, it looks again while a full pass (here, one of
+        // another test) has the turn.
+        let look_until_done = || async {
+            let mut any = false;
+            for _ in 0..500 {
+                any |= look(&db, None, None).await;
+                if !waiting() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            any
+        };
         db.upsert_peticiones_account(0, id, &url, "ana", "user", "t").expect("link");
         let old = "/Series/Lost/Lost.S01E01.1080p.mkv";
         let parsed = crate::parser::parse_media_path(old, "Lost.S01E01.1080p.mkv");
@@ -341,7 +354,7 @@ mod tests {
         ftp.with(|b| b.refuse_login = true);
         assert!(!look(&db, None, None).await);
         ftp.with(|b| b.refuse_login = false);
-        assert!(look(&db, None, None).await);
+        assert!(look_until_done().await);
         assert!(!waiting());
         let mut paths: Vec<String> = db.get_all_media().expect("media").into_iter().map(|m| m.ftp_path).collect();
         paths.sort();
@@ -351,7 +364,7 @@ mod tests {
 
         // This install's own uploads are told, added here and not looked at twice.
         uploaded(&db, id, "/Pelis/", "Otra.2020.mkv");
-        assert!(look(&db, None, None).await);
+        assert!(look_until_done().await);
         let mine = (key, "/Pelis/Otra.2020.mkv".to_string());
         for _ in 0..100 {
             if lock(&told).contains(&mine) {
