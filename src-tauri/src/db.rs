@@ -3254,6 +3254,27 @@ impl Db {
         Ok(rows)
     }
 
+    /// Every folder with something of the library in it, at any depth and
+    /// without the root itself.
+    pub fn library_dirs(&self, account_id: i64) -> Result<std::collections::HashSet<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT ftp_path FROM media_items WHERE account_id = ?1").map_err(|e| e.to_string())?;
+        let mut rows = stmt.query(params![account_id]).map_err(|e| e.to_string())?;
+        let mut dirs = std::collections::HashSet::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let path: String = row.get(0).map_err(|e| e.to_string())?;
+            let mut rest = path.as_str();
+            while let Some((dir, _)) = rest.rsplit_once('/') {
+                // The folders above a known one are known too.
+                if dir.is_empty() || !dirs.insert(dir.to_string()) {
+                    break;
+                }
+                rest = dir;
+            }
+        }
+        Ok(dirs)
+    }
+
     /// Remove rows whose file was not seen by the latest FTP crawl.
     ///
     /// `unlisted_dirs` are folders the crawl could not list (timeout, dropped

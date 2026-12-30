@@ -829,6 +829,25 @@ pub async fn list_files(
     Ok(FtpCrawl { files: result, failed_dirs: failed })
 }
 
+/// The media files right inside each of `dirs`, over one connection. A folder
+/// that can't be listed (not there, no permission) is skipped.
+pub async fn list_dirs(ep: &FtpEndpoint, dirs: &std::collections::BTreeSet<String>) -> Result<Vec<FtpFile>, String> {
+    for dir in dirs {
+        reject_control_chars("Ruta", dir)?;
+    }
+    let mut ftp = connect(ep).await?;
+    let mut files = Vec::new();
+    for dir in dirs {
+        match list_one_dir(&mut ftp, dir).await {
+            Ok((_, found)) => files.extend(found),
+            Err(e) if is_transient_ftp_error(&e) => return Err(e),
+            Err(_) => {}
+        }
+    }
+    say_goodbye(&mut ftp).await;
+    Ok(files)
+}
+
 /// CWD into `path` then LIST it, returning (subdirectories, media files).
 async fn list_one_dir(
     ftp: &mut FtpConn,
