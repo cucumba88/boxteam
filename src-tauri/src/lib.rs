@@ -6,6 +6,7 @@ mod discover;
 mod downloads;
 mod env_compat;
 mod ftp;
+mod ftp_changes;
 mod household;
 mod notices;
 mod push;
@@ -126,7 +127,7 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-fn visible_main_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+pub(crate) fn visible_main_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
     let window = app.get_webview_window("main")?;
     if window.is_visible().ok()? {
         Some(window)
@@ -141,7 +142,7 @@ fn visible_main_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
 /// already-loaded frontend never hears about it and keeps showing the old list
 /// until a restart. After a run that had no window to talk to, send this one
 /// cheap event to the (hidden) main window so it reloads the list from the DB.
-fn notify_library_refreshed(app: &tauri::AppHandle) {
+pub(crate) fn notify_library_refreshed(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         window.emit("library:refreshed", serde_json::json!({})).ok();
     }
@@ -434,6 +435,7 @@ pub fn run() {
             notices::start(app.handle().clone(), db.clone());
             push::start(db.clone(), queue.clone());
             stats::start(db.clone());
+            ftp_changes::start(app.handle().clone(), db.clone());
             plex::start(app.handle().clone(), db.clone(), queue.clone());
             let current_version = app.package_info().version.to_string();
 

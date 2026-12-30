@@ -533,6 +533,9 @@ export function useIndexing() {
         setProgress(null);
         setIsIndexing(false);
         addLog(`⚠ Error: ${p.message}`);
+      } else if (event === "library:refreshed") {
+        // Files another app has just uploaded were added on their own.
+        checkLibrary();
       } else if (event === "index:update") {
         queuePatch(p as Partial<MediaItem> & { id: number });
       } else if (event === "watch_providers:refresh_progress") {

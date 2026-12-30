@@ -2377,6 +2377,7 @@ pub async fn start_indexing_internal(
     window: Option<tauri::WebviewWindow>,
     queue: Option<crate::downloads::SharedQueue>,
 ) -> Result<(), String> {
+    let _turn = PASS.lock().await;
     let result = run_index_passes(db.clone(), window, queue).await;
     match &result {
         Ok(()) => {
@@ -2387,6 +2388,59 @@ pub async fn start_indexing_internal(
         Err(e) => eprintln!("[index] Index pass failed: {e}"),
     }
     result
+}
+
+/// Held by whatever is adding FTP files to the library: a full pass or
+/// [`index_announced`]. A full pass waits for its turn (seconds at most), so
+/// it never takes a file added halfway through its crawl for a deleted one.
+static PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Adds to the library the files other apps (or this one) say they have just
+/// uploaded, without walking the FTP: only their folders are listed, and only
+/// those files are added, since the rest of the folder may still be uploading.
+/// Nothing is removed; full passes do that.
+///
+/// `paths` are looked for in the account's own FTP, so a wrong one adds
+/// nothing. `None`: another pass is running, try later. Otherwise, how many
+/// files were new.
+pub(crate) async fn index_announced(
+    db: &crate::db::Db,
+    window: Option<tauri::WebviewWindow>,
+    queue: Option<crate::downloads::SharedQueue>,
+    account_id: i64,
+    paths: &[String],
+) -> Result<Option<usize>, String> {
+    let Ok(_turn) = PASS.try_lock() else { return Ok(None) };
+    let stamp = crate::ftp::ConfigStamp::now(account_id);
+    let config = db.load_config_for(account_id)?;
+    let known = db.library_dirs(account_id)?;
+    let wanted: std::collections::BTreeSet<String> =
+        paths.iter().flat_map(|p| crate::ftp_changes::here(p, &config.ftp_root, &known)).collect();
+    let dirs: std::collections::BTreeSet<String> =
+        wanted.iter().filter_map(|p| p.rsplit_once('/')).map(|(dir, _)| if dir.is_empty() { "/" } else { dir }.to_string()).collect();
+    if dirs.is_empty() {
+        return Ok(Some(0));
+    }
+    let mut files = crate::ftp::list_dirs(&crate::ftp::FtpEndpoint::from_config(&config), &dirs).await?;
+    // Listings give repeated spaces in a name as one.
+    let spaced = |p: &str| p.split_whitespace().collect::<Vec<_>>().join(" ");
+    let names: std::collections::HashSet<String> = wanted.iter().map(|p| spaced(p)).collect();
+    files.retain(|f| names.contains(&spaced(&f.path)));
+    if files.is_empty() {
+        return Ok(Some(0));
+    }
+    let ctx = PassContext { quiet: true, ..PassContext::new(db, None, &[]) };
+    let stored = store_files(&ctx, account_id, &config, stamp, files).await?;
+    println!("[index] {} announced file(s) looked at, {} new", wanted.len(), stored.new_items);
+    if stored.new_items > 0 {
+        crate::notices::followed(db);
+        if let Some(q) = queue {
+            trigger_watchlist_auto_downloads(db.clone(), q, window).await;
+        }
+        let db = db.clone();
+        tokio::spawn(async move { crate::peticiones::sync_library(&db).await });
+    }
+    Ok(Some(stored.new_items))
 }
 
 /// How many accounts are crawled at once. Each crawl opens up to 8
@@ -2408,6 +2462,24 @@ struct PassContext {
     tmdb_done: Arc<std::sync::atomic::AtomicUsize>,
     tmdb_total: Arc<std::sync::atomic::AtomicUsize>,
     lookups: LookupCache,
+    /// Nothing on screen says it is running.
+    quiet: bool,
+}
+
+impl PassContext {
+    fn new(db: &crate::db::Db, window: Option<tauri::WebviewWindow>, accounts: &[crate::accounts::FtpAccount]) -> Self {
+        Self {
+            db: db.clone(),
+            window,
+            crawls: tokio::sync::Semaphore::new(MAX_ACCOUNT_CRAWLS),
+            hosts: accounts.iter().map(|a| (host_key(&a.host), tokio::sync::Mutex::new(()))).collect(),
+            writing: tokio::sync::Mutex::new(()),
+            tmdb_done: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            tmdb_total: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            lookups: LookupCache::default(),
+            quiet: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -2440,16 +2512,7 @@ async fn run_index_passes(
     if let Some(ref w) = window { w.emit("index:start", serde_json::json!({})).ok(); }
     crate::ws_broadcast("index:start", serde_json::json!({}));
 
-    let ctx = Arc::new(PassContext {
-        db: db.clone(),
-        window: window.clone(),
-        crawls: tokio::sync::Semaphore::new(MAX_ACCOUNT_CRAWLS),
-        hosts: accounts.iter().map(|a| (host_key(&a.host), tokio::sync::Mutex::new(()))).collect(),
-        writing: tokio::sync::Mutex::new(()),
-        tmdb_done: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        tmdb_total: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        lookups: LookupCache::default(),
-    });
+    let ctx = Arc::new(PassContext::new(&db, window.clone(), &accounts));
     let mut passes = Vec::with_capacity(accounts.len());
     for account in accounts {
         let ctx = ctx.clone();
@@ -2521,7 +2584,7 @@ async fn run_index_passes(
 
 /// Crawls one account and brings its library rows up to date.
 async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals, String> {
-    let PassContext { db, window, tmdb_done, tmdb_total, lookups, .. } = ctx;
+    let PassContext { db, window, .. } = ctx;
     // Taken before the settings: a change saved after this point stops the crawl.
     let stamp = crate::ftp::ConfigStamp::now(account_id);
     let config = db.load_config_for(account_id)?;
@@ -2537,8 +2600,6 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
         emit_index_log(&window_log, msg);
     });
 
-    let folder_types: std::collections::HashMap<String, String> =
-        serde_json::from_str(&config.folder_types).unwrap_or_default();
     let root = config.ftp_root.clone();
 
     const MAX_RETRIES: u32 = 3;
@@ -2578,9 +2639,6 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
 
     let total = files.len();
     let current_paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
-    let mut metadata_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
-    let mut metadata_queued = 0usize;
-    let mut new_items = 0usize;
 
     if total == 0 {
         // An empty listing is far more often a wrong root than an emptied
@@ -2588,6 +2646,68 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
         on_log("⚠ FTP crawl returned 0 media files. Check the root path setting.".to_string());
         return Err("No se ha encontrado ningún vídeo en el FTP. Revisa la carpeta raíz en Ajustes.".to_string());
     }
+
+    let Stored { new_items, metadata_queued } = store_files(ctx, account_id, &config, stamp, files).await?;
+
+    if !failed_dirs.is_empty() {
+        on_log(format!(
+            "⚠ {} folder(s) could not be listed; their titles are kept until the next complete scan",
+            failed_dirs.len()
+        ));
+    }
+    // The listing came from settings that are no longer saved: removing what
+    // it lacks would wipe the new server's titles.
+    if !stamp.is_current() {
+        return Err(crate::ftp::FTP_CONFIG_CHANGED_ERROR.to_string());
+    }
+    let removed_stale = db.delete_media_missing_from_scan(account_id, &current_paths, &failed_dirs)?;
+    if removed_stale > 0 {
+        on_log(format!(
+            "🧹 Cleanup removed {} stale item{} no longer present on FTP",
+            removed_stale,
+            if removed_stale == 1 { "" } else { "s" }
+        ));
+    }
+
+    on_log(format!(
+        "✓ Indexing complete — {} files scanned, {} new, {} sent to TMDB, {} stale item{} removed",
+        total,
+        new_items,
+        metadata_queued,
+        removed_stale,
+        if removed_stale == 1 { "" } else { "s" }
+    ));
+
+    Ok(PassTotals { total, new_items, metadata_queued, removed: removed_stale })
+}
+
+struct Stored {
+    new_items: usize,
+    metadata_queued: usize,
+}
+
+/// Saves files found on an account's FTP, and looks up on TMDB the ones that
+/// need it.
+async fn store_files(
+    ctx: &PassContext,
+    account_id: i64,
+    config: &crate::db::AppConfig,
+    stamp: crate::ftp::ConfigStamp,
+    files: Vec<crate::ftp::FtpFile>,
+) -> Result<Stored, String> {
+    let PassContext { db, window, tmdb_done, tmdb_total, lookups, .. } = ctx;
+    let quiet = ctx.quiet;
+    let window_log = window.clone();
+    let on_log = Arc::new(move |msg: String| {
+        emit_index_log(&window_log, msg);
+    });
+    let folder_types: std::collections::HashMap<String, String> =
+        serde_json::from_str(&config.folder_types).unwrap_or_default();
+    let root = config.ftp_root.clone();
+    let total = files.len();
+    let mut metadata_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    let mut metadata_queued = 0usize;
+    let mut new_items = 0usize;
 
     // Titles another account already has matched need no TMDB request.
     let twins = db.metadata_twins(account_id).unwrap_or_default();
@@ -2611,7 +2731,7 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
         }
         // Web clients only need the counter (the desktop payload carries the
         // full items and would flood the WS channel).
-        if let Some(last) = batch.last() {
+        if let Some(last) = batch.last().filter(|_| !quiet) {
             crate::ws_broadcast(
                 "index:progress",
                 serde_json::json!({ "current": last["current"], "total": last["total"] }),
@@ -2803,7 +2923,9 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
                     if let Some(ref w) = window_clone {
                         w.emit("index:tmdb_progress", tmdb_payload.clone()).ok();
                     }
-                    crate::ws_broadcast("index:tmdb_progress", tmdb_payload);
+                    if !quiet {
+                        crate::ws_broadcast("index:tmdb_progress", tmdb_payload);
+                    }
                 }));
             }
         }
@@ -2827,36 +2949,7 @@ async fn run_index_pass(ctx: &PassContext, account_id: i64) -> Result<PassTotals
         }
     }
 
-    if !failed_dirs.is_empty() {
-        on_log(format!(
-            "⚠ {} folder(s) could not be listed; their titles are kept until the next complete scan",
-            failed_dirs.len()
-        ));
-    }
-    // The listing came from settings that are no longer saved: removing what
-    // it lacks would wipe the new server's titles.
-    if !stamp.is_current() {
-        return Err(crate::ftp::FTP_CONFIG_CHANGED_ERROR.to_string());
-    }
-    let removed_stale = db.delete_media_missing_from_scan(account_id, &current_paths, &failed_dirs)?;
-    if removed_stale > 0 {
-        on_log(format!(
-            "🧹 Cleanup removed {} stale item{} no longer present on FTP",
-            removed_stale,
-            if removed_stale == 1 { "" } else { "s" }
-        ));
-    }
-
-    on_log(format!(
-        "✓ Indexing complete — {} files scanned, {} new, {} sent to TMDB, {} stale item{} removed",
-        total,
-        new_items,
-        metadata_queued,
-        removed_stale,
-        if removed_stale == 1 { "" } else { "s" }
-    ));
-
-    Ok(PassTotals { total, new_items, metadata_queued, removed: removed_stale })
+    Ok(Stored { new_items, metadata_queued })
 }
 
 pub fn compute_local_path(
@@ -5419,6 +5512,7 @@ fn spawn_upload_job(
                 events("upload:update", serde_json::json!({
                     "id": id, "status": "done",
                 }));
+                crate::ftp_changes::uploaded(&db, account_id, &ftp_dest_path, &filename);
             }
             Err(e) if e == "Cancelled" => {
                 // Stopped on request: cancel, pause, or the whole queue paused.
