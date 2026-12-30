@@ -450,9 +450,6 @@ fn render(n: &UploadNotice, b: Budget) -> String {
     }
 
     let mut blocks: Vec<String> = vec![head.join("\n")];
-    if let Some(note) = &n.note {
-        blocks.push(note_line(note));
-    }
     if !tech.is_empty() {
         blocks.push(tech.join("\n"));
     }
@@ -460,6 +457,10 @@ fn render(n: &UploadNotice, b: Budget) -> String {
         blocks.push(o);
     }
     blocks.push(foot.join("\n"));
+    // Last: the end of the message is what people see first in the chat.
+    if let Some(note) = &n.note {
+        blocks.push(note_line(note));
+    }
     blocks.join("\n\n")
 }
 
@@ -554,9 +555,11 @@ pub fn build_new_content_line(n: &UploadNotice) -> String {
     )
 }
 
-/// The uploader's note, the same wherever it is shown.
+/// The uploader's note, the same wherever it is shown, always closing the
+/// message. Telegram has no text colours: a quote has a coloured bar and
+/// background, and inside it the note is bold.
 pub fn note_line(note: &str) -> String {
-    format!("📝 <b>Nota:</b> {}", html_escape(note))
+    format!("<blockquote><b>📝 {}</b></blockquote>", html_escape(note))
 }
 
 /// Caption of the season finale card, sent as a reply to the episode's card.
@@ -1093,12 +1096,12 @@ mod tests {
     }
 
     #[test]
-    fn note_goes_under_the_title_and_survives_a_tight_budget() {
+    fn note_closes_the_card_and_survives_a_tight_budget() {
         let mut n = movie();
         n.note = Some("En Peticiones <1 semana> & fuera\nSegunda línea".into());
         let c = build_upload_caption(&n, CAPTION_LIMIT);
-        let note = "\n\n📝 <b>Nota:</b> En Peticiones &lt;1 semana&gt; &amp; fuera\nSegunda línea\n\n🎞️";
-        assert!(c.contains(note), "{c}");
+        let note = "</code>\n\n<blockquote><b>📝 En Peticiones &lt;1 semana&gt; &amp; fuera\nSegunda línea</b></blockquote>";
+        assert!(c.ends_with(note), "{c}");
 
         n.note = Some("ñ".repeat(crate::uploads::NOTE_MAX_CHARS));
         n.tmdb.as_mut().unwrap().overview = Some("palabra ".repeat(400));
@@ -1115,10 +1118,10 @@ mod tests {
         n.year = Some("1996".into());
         assert_eq!(
             build_request_done(&n, &mark, Some("En Peticiones durante 1 semana"), false),
-            "🙋 <b>Fargo</b> (1996)\n\n📝 <b>Nota:</b> En Peticiones durante 1 semana"
+            "🙋 <b>Fargo</b> (1996)\n\n<blockquote><b>📝 En Peticiones durante 1 semana</b></blockquote>"
         );
         assert!(build_request_done(&n, &mark, Some("x"), true)
-            .ends_with("la pidió ana\n\n📝 <b>Nota:</b> x"));
+            .ends_with("la pidió ana\n\n<blockquote><b>📝 x</b></blockquote>"));
     }
 
     #[test]
