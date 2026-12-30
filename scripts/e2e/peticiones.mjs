@@ -480,7 +480,7 @@ try {
       const grid = el.parentElement.getBoundingClientRect();
       const pane = el.closest("[data-peticiones-pane]");
       // The page's own margin: 24px on a desktop, 14px on a phone.
-      return { first: card.width, width: grid.width, pane: pane.clientWidth, side: parseFloat(getComputedStyle(el.closest("[data-peticiones-group]").parentElement.parentElement).paddingLeft) };
+      return { first: card.width, width: grid.width, pane: pane.clientWidth, side: parseFloat(getComputedStyle(el.closest(".peticiones-grid").parentElement.parentElement).paddingLeft) };
     });
     assert.equal(side, mobile ? 14 : 24);
     assert.equal(Math.round(width), pane - 2 * side);
@@ -690,10 +690,12 @@ try {
     // The calendar comes first; the posters are one click away.
     await page.locator("[data-agenda-group]").first().waitFor();
     await toView("Carteles");
-    // By release in each part: not out yet (no date last), then the ones already out.
+    // By release: not out yet (no date last), then the ones already out.
     assert.deepEqual(await titles(), ["La odisea del faro", "Mar de fondo", "Niebla", "Costa de hielo", "Puerto Norte"]);
     assert.equal(await page.getByLabel("Ordenar por", { exact: true }).inputValue(), "release");
-    assert.deepEqual(await page.locator("[data-peticiones-group]").evaluateAll((l) => l.map((g) => g.getAttribute("aria-label"))), mobile ? ["Por estrenar", "Aún sin plataforma"] : [null]);
+    // One list, drawn as in «Resueltas».
+    assert.equal(await page.locator(".peticiones-grid").count(), 1);
+    assert.equal(await page.getByRole("heading", { name: /Por estrenar|Aún sin plataforma/ }).count(), 0);
     const text = async (title) => (await mark(title).innerText()).replace(/\s+/g, " ").trim();
     assert.equal(await text("La odisea del faro"), "En cines 12 mar 2099");
     // A platform is its logo; its name is in the card's.

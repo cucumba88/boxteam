@@ -225,28 +225,13 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
     const q = query.trim().toLocaleLowerCase();
     return (list: Peticion[]) => (q ? list.filter((r) => r.title.toLocaleLowerCase().includes(q) || r.created_by.toLocaleLowerCase().includes(q)) : list);
   }, [query]);
-  /** The list in parts: the future ones never mix with what can be uploaded now. */
-  const groups = useMemo(() => {
-    const parts: { id: string; title?: string; items: Peticion[] }[] = [];
-    if (tab === "future") {
-      const list = found(futureByRelease ? byRelease(future) : future);
-      const upcoming = list.filter((r) => !isReleased(r));
-      const released = list.filter((r) => isReleased(r));
-      if (isMobile) {
-        parts.push(
-          { id: "upcoming", title: es ? "Por estrenar" : "Not released yet", items: upcoming },
-          { id: "released", title: es ? "Aún sin plataforma" : "Not on any platform yet", items: released },
-        );
-      } else {
-        // One after another, as in the other tabs: two short blocks left half
-        // of a wide screen empty. Each card says which it is.
-        parts.push({ id: "future", items: [...upcoming, ...released] });
-      }
-    } else {
-      parts.push({ id: "main", items: found(inTab) });
-    }
-    return parts.filter((p) => p.items.length > 0);
-  }, [inTab, future, tab, futureByRelease, found, es, isMobile]);
+  /** One list in every tab, in its order. By release: what is still to come
+   *  first, then what came out and no platform has; each card says which. */
+  const shown = useMemo(() => {
+    if (tab !== "future" || !futureByRelease) return found(inTab);
+    const list = found(byRelease(inTab));
+    return [...list.filter((r) => !isReleased(r)), ...list.filter((r) => isReleased(r))];
+  }, [inTab, tab, futureByRelease, found]);
   const providers = useDiscoverProviders();
   const hasFuture = useMemo(() => tabRequests(pet.requests, "future").length > 0, [pet.requests]);
   // The last one came out, or its FTP went: that tab is gone.
@@ -376,17 +361,6 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
       onOpen={() => openDetails(r)}
     />
   );
-  const grid = (id: string, items: Peticion[], title?: string) => (
-    <section key={id} data-peticiones-group={id} aria-label={title} style={{ display: "grid", gap: 14, minWidth: 0 }}>
-      {title && (
-        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "var(--color-text)" }}>
-          {title} <span style={{ color: "var(--color-text-muted)", fontWeight: 600, fontSize: 13 }}>{items.length}</span>
-        </h2>
-      )}
-      {/* Same columns and gap as VirtualMediaGrid. */}
-      <div className="peticiones-grid">{items.map(card)}</div>
-    </section>
-  );
   const askButton = (
     <Button size="sm" variant="primary" icon={Plus} onClick={() => setAsking(true)}>
       {es ? "Pedir" : "Request"}
@@ -428,7 +402,7 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
   /** «Abiertas» is empty, but not the tab next to it. */
   const onlyFuture = tab === "open" && !mine && future.length > 0;
   const nothing = !pet.loading && !pet.error && inTab.length === 0;
-  const noMatch = !pet.loading && inTab.length > 0 && groups.length === 0;
+  const noMatch = !pet.loading && inTab.length > 0 && shown.length === 0;
 
   return (
     <PullToRefresh language={language} onRefresh={() => pet.refresh()}>
@@ -630,9 +604,10 @@ export default function PeticionesTab({ language, onOpenSettings, openKey = null
                 }
               />
             ) : calendar ? (
-              <PeticionesAgenda requests={groups.flatMap((g) => g.items)} es={es} providers={providers} ftpOf={ftpOf} onOpen={openDetails} />
+              <PeticionesAgenda requests={shown} es={es} providers={providers} ftpOf={ftpOf} onOpen={openDetails} />
             ) : (
-              groups.map((g) => grid(g.id, g.items, g.title))
+              /* Same columns and gap as VirtualMediaGrid. */
+              <div className="peticiones-grid">{shown.map(card)}</div>
             )}
           </div>
         )}
