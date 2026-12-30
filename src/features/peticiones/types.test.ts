@@ -174,6 +174,10 @@ describe("peticiones helpers", () => {
     expect(say("2026-12-29")).toBe("Se estrena hoy");
     expect(say("2026-12-28")).toBe("Se estrenó ayer");
     expect(say("2026-12-15")).toBe("Se estrenó hace 14 días");
+    const cinema = (release_date: string) => releaseCountdown({ release_date, premiere: ["cinema"] }, true, now);
+    expect(cinema("2027-04-28")).toBe("Se estrena en cines en 120 días");
+    expect(cinema("2026-12-30")).toBe("Se estrena en cines mañana");
+    expect(releaseCountdown({ release_date: "2027-01-13", premiere: ["Netflix"] }, true, now)).toBe("Se estrena en 15 días");
     expect(say(null)).toBe("Aún sin anunciar");
   });
 

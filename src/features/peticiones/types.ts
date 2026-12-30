@@ -175,16 +175,18 @@ export function monthsTo(month: string, now = new Date()): number {
   return (y - now.getFullYear()) * 12 + (m - 1 - now.getMonth());
 }
 
-/** How long is left, or since then, next to a date that is already in sight. */
-export function releaseCountdown(r: Pick<Peticion, "release_date">, es: boolean, now = new Date()): string {
+/** How long is left next to a date that is already in sight. Cinemas are
+ *  said: the days alone read as «then I can watch it at home». */
+export function releaseCountdown(r: Pick<Peticion, "release_date" | "premiere">, es: boolean, now = new Date()): string {
   const at = releaseDay(r.release_date);
   if (!at) return es ? "Aún sin anunciar" : "Not announced yet";
   const days = daysTo(at, now);
-  if (days === 0) return es ? "Se estrena hoy" : "Out today";
-  if (days === -1) return es ? "Se estrenó ayer" : "Out since yesterday";
-  if (days < 0) return es ? `Se estrenó hace ${-days} días` : `Out for ${-days} days`;
-  if (days === 1) return es ? "Se estrena mañana" : "Out tomorrow";
-  return es ? `Se estrena en ${days} días` : `Out in ${days} days`;
+  const place = premiereOf(r)?.cinema ? (es ? " en cines" : " in cinemas") : "";
+  if (days === 0) return es ? `Se estrena${place} hoy` : `Out${place} today`;
+  if (days === -1) return es ? `Se estrenó${place} ayer` : `Out${place} since yesterday`;
+  if (days < 0) return es ? `Se estrenó${place} hace ${-days} días` : `Out${place} for ${-days} days`;
+  if (days === 1) return es ? `Se estrena${place} mañana` : `Out${place} tomorrow`;
+  return es ? `Se estrena${place} en ${days} días` : `Out${place} in ${days} days`;
 }
 
 /** Future requests by month of release ("2027-01"), then "undated" and

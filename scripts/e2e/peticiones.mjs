@@ -722,7 +722,7 @@ try {
     const next = page.locator('[data-agenda-group="2099-03"] button', { hasText: "La odisea del faro" });
     await next.getByText("Próximo estreno").waitFor();
     await next.getByText("12 de marzo de 2099").first().waitFor();
-    await next.getByText("En cines", { exact: true }).waitFor();
+    assert.match((await next.locator(".agenda-count").innerText()).replace(/\s+/g, " "), /^\d+ días para el estreno en cines$/);
     const onNetflix = page.locator('[data-agenda-group="2099-05"] button', { hasText: "Mar de fondo · T03" });
     await onNetflix.getByText("En Netflix").waitFor();
     assert.equal(await onNetflix.locator(".agenda-where img").getAttribute("alt"), "Netflix");

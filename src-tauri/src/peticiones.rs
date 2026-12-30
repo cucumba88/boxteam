@@ -87,6 +87,10 @@ pub struct Peticion {
     /// Platforms that have it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<String>,
+    /// Where a future one comes out: "cinema", or the platforms (servers
+    /// before 0.2.3 don't send it).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub premiere: Vec<String>,
     /// Who voted, with their notes. The server only sends it to staff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voters: Option<Vec<PeticionVoter>>,
@@ -1088,6 +1092,20 @@ mod tests {
     fn row(path: &str, tmdb: Option<i64>, imdb: Option<&str>, kind: Option<&str>, s: Option<i64>, e: Option<i64>, e2: Option<i64>) -> TaggedRow {
         let filename = path.rsplit('/').next().unwrap_or(path).to_string();
         (path.to_string(), filename, tmdb, imdb.map(String::from), kind.map(String::from), s, e, e2, None)
+    }
+
+    /// The screen only gets what this struct names: a field it lacks is lost.
+    #[test]
+    fn what_the_server_says_of_a_release_reaches_the_screen() {
+        let sent = json!({
+            "id": 1, "media_type": "movie", "tmdb_id": 2, "season": null, "title": "x", "year": 2027, "poster_path": null,
+            "status": "accepted", "reject_reason": null, "created_by": "ana", "created_at": 1, "updated_at": 1, "votes": 1, "voted_by_me": false,
+            "release_date": "2027-04-30", "release_state": "future", "platforms": ["Filmin"], "premiere": ["cinema"],
+        });
+        let shown = serde_json::to_value(serde_json::from_value::<Peticion>(sent.clone()).expect("a request")).expect("json");
+        for (key, value) in sent.as_object().expect("an object") {
+            assert_eq!(shown.get(key), Some(value), "{key}");
+        }
     }
 
     #[test]
