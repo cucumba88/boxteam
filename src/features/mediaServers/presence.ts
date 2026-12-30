@@ -92,3 +92,38 @@ export function partitionByPresence(
   const order: MediaServerName[] = ["Plex", "Emby"];
   return { present, missing, servers: order.filter((s) => servers.has(s)) };
 }
+
+export type BadgeQuery = ReturnType<typeof toBadgeQuery>;
+
+/** Requests in flight at once, and most titles in each. The server looks at
+ *  the titles of a request one after another, so it is as fast as asking for
+ *  each on its own, with a fraction of the requests. */
+const BADGE_WORKERS = 6;
+const BADGE_BATCH = 12;
+
+/** Asks for the badges of `items` in a few requests. `onResults` gets each
+ *  answer as it arrives; a request that fails leaves its titles out. Stops
+ *  once `wanted` says no. */
+export async function askForBadges(
+  items: BadgeQuery[],
+  ask: (batch: BadgeQuery[]) => Promise<MediaBadgeResult[]>,
+  onResults: (results: MediaBadgeResult[]) => void,
+  wanted: () => boolean,
+): Promise<void> {
+  const size = Math.min(BADGE_BATCH, Math.max(1, Math.ceil(items.length / BADGE_WORKERS)));
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < items.length && wanted()) {
+      const batch = items.slice(cursor, cursor + size);
+      cursor += size;
+      try {
+        const results = await ask(batch);
+        // Anything but a list would break the screen when it is painted.
+        if (wanted() && Array.isArray(results)) onResults(results);
+      } catch {
+        // The other titles still get theirs.
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: BADGE_WORKERS }, worker));
+}

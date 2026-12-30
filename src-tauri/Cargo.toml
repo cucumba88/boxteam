@@ -32,7 +32,9 @@ ring = "0.17"
 base64 = "0.22"
 jiff = { version = "1", default-features = false, features = ["std"] }
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
-reqwest = { version = "0.12", features = ["json", "rustls-tls", "gzip", "brotli", "deflate", "multipart"] }
+# rustls only: the defaults add OpenSSL and then use it instead. Both root sets,
+# so a Plex or Emby with a certificate authority installed on the system works.
+reqwest = { version = "0.12", default-features = false, features = ["charset", "http2", "system-proxy", "json", "rustls-tls", "rustls-tls-native-roots", "gzip", "brotli", "deflate", "multipart"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
@@ -46,7 +48,7 @@ tower-http = { version = "0.6", features = ["cors", "fs", "compression-gzip", "c
 bcrypt = "0.15"
 uuid = { version = "1", features = ["v4", "serde"] }
 rand = "0.8"
-lettre = { version = "0.11", features = ["tokio1-native-tls"] }
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "pool", "hostname", "builder", "tokio1-rustls", "ring", "rustls-native-certs"] }
 async-trait = "0.1"
 socket2 = "0.5"
 tauri-plugin-updater = "2"
