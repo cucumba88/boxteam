@@ -259,8 +259,9 @@ export function releaseLine(
           : [day, String(at.getFullYear()), day];
   const where = premiereOf(r);
   if (where && !where.cinema) return line([when, year], short, where.platforms, [premiereWhere(r, es), when, year].filter(Boolean).join(" "));
-  const lead = where ? premiereWhere(r, es) : es ? "Estreno" : "Out";
-  return line([`${lead} ${when}`, year], short);
+  if (!where) return line([`${es ? "Estreno" : "Out"} ${when}`, year], short);
+  // Cinemas are said on a small poster too: a bare date reads as «that day I can watch it at home».
+  return line([`${premiereWhere(r, es)} ${when}`, year], `${es ? "Cines" : "Cinemas"} · ${days > 1 ? short : when}`);
 }
 
 const STATUS_WORDS: Record<PeticionStatus, [string, string]> = {
