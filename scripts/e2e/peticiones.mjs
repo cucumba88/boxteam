@@ -722,7 +722,7 @@ try {
     const next = page.locator('[data-agenda-group="2099-03"] button', { hasText: "La odisea del faro" });
     await next.getByText("Próximo estreno").waitFor();
     await next.getByText("12 de marzo de 2099").first().waitFor();
-    await next.getByText("En cines", { exact: true }).waitFor();
+    assert.match((await next.locator(".agenda-count").innerText()).replace(/\s+/g, " "), /^\d+ días para el estreno en cines$/);
     const onNetflix = page.locator('[data-agenda-group="2099-05"] button', { hasText: "Mar de fondo · T03" });
     await onNetflix.getByText("En Netflix").waitFor();
     assert.equal(await onNetflix.locator(".agenda-where img").getAttribute("alt"), "Netflix");
@@ -877,7 +877,7 @@ try {
       }
       if (w === 320) {
         // Small: the date short by its calendar, and accepted as its check.
-        assert.equal((await mark("La odisea del faro").innerText()).trim(), "12 mar");
+        assert.equal((await mark("La odisea del faro").innerText()).trim(), "Cines · 12 mar");
         assert.equal((await mark("Puerto Norte").innerText()).trim(), "Sin plataforma");
         assert.equal(await cardOf("Puerto Norte").locator(".peticion-state svg").isVisible(), true);
         assert.equal(await cardOf("Puerto Norte").locator(".peticion-state").getAttribute("title"), "Aceptada");
@@ -923,6 +923,26 @@ try {
       await chip("Futuras").click();
       await style.evaluate((el) => el.remove());
     }
+  });
+  await check("the longest «Cines» lines fit in the smallest cards, accepted ones too", async () => {
+    const before = requests;
+    const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    const soon = { "La odisea del faro": 28, "Mar de fondo": 1, "Niebla": 0 };
+    requests = requests.map((r) => (r.title in soon ? { ...r, status: "accepted", premiere: ["cinema"], release_date: inDays(soon[r.title]) } : r));
+    await page.getByRole("button", { name: "Actualizar" }).click();
+    await mark("Niebla").getByText("hoy").first().waitFor({ state: "attached" });
+    for (const w of [158, 145, 144, 128, 112]) {
+      const style = await page.addStyleTag({ content: `.peticiones-grid { grid-template-columns: repeat(auto-fill, ${w}px) !important; }` });
+      await page.waitForTimeout(250);
+      assert.deepEqual(await cardFaults(), [], `${w}px`);
+      const said = await Promise.all(Object.keys(soon).map(async (t) => (await mark(t).innerText()).trim()));
+      assert.deepEqual(said, ["Cines · 28 días", "Cines · mañana", "Cines · hoy"], `${w}px`);
+      await shot(`23-cines-${w}`);
+      await style.evaluate((el) => el.remove());
+    }
+    requests = before;
+    await page.getByRole("button", { name: "Actualizar" }).click();
+    await mark("La odisea del faro").getByText("12 mar").first().waitFor({ state: "attached" });
   });
   await check("once the last one is out, back to «Abiertas»", async () => {
     await chip("Futuras").click();

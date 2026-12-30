@@ -429,6 +429,7 @@ fn as_request(a: &Ask, by: &str) -> Peticion {
         release_date: None,
         release_state: None,
         platforms: vec![],
+        premiere: vec![],
         voters: None,
         waiting,
         asked_for: vec![],

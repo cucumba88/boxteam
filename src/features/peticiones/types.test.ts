@@ -95,8 +95,9 @@ describe("peticiones helpers", () => {
   it("says where a future one comes out when the server knows", () => {
     const now = new Date(2026, 11, 29, 21);
     const line = (release_date: string | null, premiere?: string[], es = true) => releaseLine({ release_date, premiere }, es, now);
-    expect(line("2027-04-28", ["cinema"])).toMatchObject({ words: ["En cines 28 abr", "2027"], short: "28 abr", logos: [], said: "En cines 28 abr 2027" });
-    expect(line("2027-01-13", ["cinema"]).words[0]).toBe("En cines en 15 días");
+    expect(line("2027-04-28", ["cinema"])).toMatchObject({ words: ["En cines 28 abr", "2027"], short: "Cines · 28 abr", logos: [], said: "En cines 28 abr 2027" });
+    expect(line("2027-01-13", ["cinema"])).toMatchObject({ words: ["En cines en 15 días", undefined], short: "Cines · 15 días" });
+    expect(line("2026-12-30", ["cinema"]).short).toBe("Cines · mañana");
     expect(line("2027-01-13", ["cinema"], false).words[0]).toBe("In cinemas in 15 days");
     // A platform is drawn as its logo: its name is only in what is said.
     expect(line("2027-01-13", ["Netflix"])).toMatchObject({ words: ["en 15 días", undefined], short: "15 días", logos: ["Netflix"], said: "En Netflix en 15 días" });
@@ -173,6 +174,10 @@ describe("peticiones helpers", () => {
     expect(say("2026-12-29")).toBe("Se estrena hoy");
     expect(say("2026-12-28")).toBe("Se estrenó ayer");
     expect(say("2026-12-15")).toBe("Se estrenó hace 14 días");
+    const cinema = (release_date: string) => releaseCountdown({ release_date, premiere: ["cinema"] }, true, now);
+    expect(cinema("2027-04-28")).toBe("Se estrena en cines en 120 días");
+    expect(cinema("2026-12-30")).toBe("Se estrena en cines mañana");
+    expect(releaseCountdown({ release_date: "2027-01-13", premiere: ["Netflix"] }, true, now)).toBe("Se estrena en 15 días");
     expect(say(null)).toBe("Aún sin anunciar");
   });
 

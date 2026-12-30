@@ -155,7 +155,8 @@ export default function PeticionesAgenda({ requests, es, providers, ftpOf, onOpe
                                 <span className="agenda-eyebrow">{es ? "Próximo estreno" : "Next release"}</span>
                                 <strong>{name(r)}</strong>
                                 <span className="agenda-hero-date">{longDate(day)}</span>
-                                {where(r)}
+                                {/* Cinemas go with the days, below. */}
+                                {!premiereOf(r)?.cinema && where(r)}
                                 <span className="agenda-tags">
                                   <State r={r} es={es} />
                                   <span>{votes(r)}</span>
@@ -167,6 +168,13 @@ export default function PeticionesAgenda({ requests, es, providers, ftpOf, onOpe
                                 <span>
                                   {days === 1 ? (es ? "día para" : "day to") : es ? "días para" : "days to"} <br />
                                   {es ? "el estreno" : "release"}
+                                  {premiereOf(r)?.cinema && (
+                                    <>
+                                      {" "}
+                                      <br />
+                                      {es ? "en cines" : "in cinemas"}
+                                    </>
+                                  )}
                                 </span>
                               </span>
                             </span>
@@ -178,9 +186,10 @@ export default function PeticionesAgenda({ requests, es, providers, ftpOf, onOpe
                                 <span className="agenda-meta">
                                   <span>
                                     <span className="agenda-narrow">{releaseCountdown(r, es)}</span>
-                                    <span className="agenda-wide">{longDate(day)}</span> · {votes(r)}
+                                    <span className="agenda-wide">{longDate(day)}</span> <span style={{ whiteSpace: "nowrap" }}>· {votes(r)}</span>
                                   </span>
-                                  {where(r)}
+                                  {/* Narrow, the line of the days already says «en cines». */}
+                                  {premiereOf(r)?.cinema ? <span className="agenda-wide">{where(r)}</span> : where(r)}
                                 </span>
                                 <span className="agenda-tags">
                                   <State r={r} es={es} />
