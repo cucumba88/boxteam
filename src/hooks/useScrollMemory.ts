@@ -11,27 +11,32 @@ import { pageId } from "../lib/backClose";
  * nothing and the list starts at the top.
  */
 const KEPT = "boxteam.scroll";
+const KEPT_CHOICES = "boxteam.choices";
 
-/** Phones reload an app they had put aside: the places outlive that. */
-function keptPlaces(): [string, { view: string; top: number }][] {
+/** Reloading, or a phone that had put the app aside, leaves both the places
+ *  and what each list was showing: one means nothing without the other. */
+function kept<T>(name: string): [string, T][] {
   try {
-    return JSON.parse(sessionStorage.getItem(KEPT) ?? "[]");
+    const list = JSON.parse(sessionStorage.getItem(name) ?? "[]");
+    return Array.isArray(list) ? list : [];
   } catch {
     return [];
   }
 }
 
-const places = new Map<string, { view: string; top: number }>(keptPlaces());
+const places = new Map<string, { view: string; top: number }>(kept(KEPT));
+const choices = new Map<string, unknown>(kept(KEPT_CHOICES));
 
-function keepPlaces() {
+function keep() {
   try {
     sessionStorage.setItem(KEPT, JSON.stringify([...places].slice(-100)));
+    sessionStorage.setItem(KEPT_CHOICES, JSON.stringify([...choices].slice(-100)));
   } catch {
     // No storage: they last as long as the page.
   }
 }
-window.addEventListener("pagehide", keepPlaces);
-document.addEventListener("visibilitychange", () => document.hidden && keepPlaces());
+window.addEventListener("pagehide", keep);
+document.addEventListener("visibilitychange", () => document.hidden && keep());
 
 /** How long a list that is still loading may take to grow back, in ms. */
 const PATIENCE = 4000;
@@ -60,10 +65,8 @@ export function forgetScroll(section: string) {
   for (const choice of choices.keys()) if (choice.startsWith(`${key}#`)) choices.delete(choice);
 }
 
-const choices = new Map<string, unknown>();
-
 /** `useState` for the filters of a section: coming back finds the same list,
- *  without which its position would mean nothing. */
+ *  without which its position would mean nothing. Only what JSON can carry. */
 export function useKeptState<T>(section: string, name: string, initial: () => T): [T, (value: T) => void] {
   const [key] = useState(() => `${keyOf(section)}#${name}`);
   const [value, setValue] = useState<T>(() => (choices.has(key) ? (choices.get(key) as T) : initial()));
