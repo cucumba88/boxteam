@@ -5,7 +5,7 @@
 //! turn comes is asked about right then. Everything else (a title's cast, who
 //! is in the library, what there is of someone) is answered from here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -171,7 +171,39 @@ fn to_credits(raw: RawTitle, is_tv: bool) -> Credits {
     }
 }
 
+/// Without a single letter from a to z: "Ольга Куриленко", "정우성".
+fn other_alphabet(text: &str) -> bool {
+    !text.chars().any(|ch| ch.is_ascii_alphabetic())
+}
+
+fn people_of(credits: &Credits) -> impl Iterator<Item = &Credit> {
+    credits.directors.iter().chain(&credits.cast)
+}
+
+/// Those written in another alphabet, with their name in English: nobody
+/// would find them otherwise. The rest stay in Spanish.
+fn with_readable_names(mut credits: Credits, english: &Credits) -> Credits {
+    let known: HashMap<i64, &Credit> = people_of(english).map(|p| (p.id, p)).collect();
+    for p in credits.directors.iter_mut().chain(&mut credits.cast) {
+        let Some(en) = known.get(&p.id) else { continue };
+        if other_alphabet(&p.name) {
+            p.name = en.name.clone();
+        }
+    }
+    credits
+}
+
 async fn ask_tmdb(api_key: &str, key: &str) -> Result<Credits, String> {
+    let credits = ask_tmdb_in("es-ES", api_key, key).await?;
+    if !people_of(&credits).any(|p| other_alphabet(&p.name)) {
+        return Ok(credits);
+    }
+    // TMDB falls back to the original name when it has none in Spanish.
+    let english = ask_tmdb_in("en-US", api_key, key).await?;
+    Ok(with_readable_names(credits, &english))
+}
+
+async fn ask_tmdb_in(language: &str, api_key: &str, key: &str) -> Result<Credits, String> {
     let (kind, id) = key.split_once(':').ok_or("clave")?;
     let is_tv = kind == "tv";
     let credits = if is_tv {
@@ -180,7 +212,7 @@ async fn ask_tmdb(api_key: &str, key: &str) -> Result<Credits, String> {
         "credits"
     };
     let url = format!(
-        "https://api.themoviedb.org/3/{kind}/{id}?language=es-ES&append_to_response={credits}&api_key={api_key}"
+        "https://api.themoviedb.org/3/{kind}/{id}?language={language}&append_to_response={credits}&api_key={api_key}"
     );
     match crate::tmdb::fetch_json_with_retry::<RawTitle>(&url, "credits").await {
         Ok(raw) => Ok(to_credits(raw, is_tv)),
@@ -253,6 +285,17 @@ fn stored(c: &Connection, key: &str) -> rusqlite::Result<Option<Credits>> {
         }
     }
     Ok(Some(out))
+}
+
+/// 0.38.0 stored some names in another alphabet: their titles are asked again
+/// on the next pass, and keep what they have until then.
+pub fn ask_again_other_alphabets(c: &Connection) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE title_people_checked SET checked_at = 0 WHERE title_key IN (
+            SELECT t.title_key FROM title_people t JOIN people p ON p.id = t.person_id
+            WHERE p.name NOT GLOB '*[A-Za-z]*')",
+        [],
+    )
 }
 
 /// Library titles never asked about, then the ones asked long ago.
@@ -551,6 +594,49 @@ mod tests {
         let got = to_credits(raw, true);
         assert_eq!(got.directors, vec![credit(5, "Creator", None)]);
         assert_eq!(got.cast, vec![credit(1, "Lead", Some("Walter"))]);
+    }
+
+    #[test]
+    fn names_in_another_alphabet_come_in_english() {
+        let spanish = Credits {
+            directors: vec![credit(1, "정우성", None)],
+            cast: vec![
+                credit(2, "Ольга Куриленко", Some("Vera")),
+                credit(3, "Penélope Cruz", Some("Ana")),
+                credit(4, "張震", None),
+            ],
+        };
+        let english = Credits {
+            directors: vec![credit(1, "Jung Woo-sung", None)],
+            cast: vec![
+                credit(2, "Olga Kurylenko", Some("Vera (voice)")),
+                credit(3, "Penelope Cruz", Some("Anna")),
+            ],
+        };
+        let got = with_readable_names(spanish, &english);
+        assert_eq!(got.directors, [credit(1, "Jung Woo-sung", None)]);
+        assert_eq!(
+            got.cast,
+            [
+                credit(2, "Olga Kurylenko", Some("Vera")),
+                credit(3, "Penélope Cruz", Some("Ana")),
+                credit(4, "張震", None),
+            ]
+        );
+    }
+
+    #[test]
+    fn titles_with_names_in_another_alphabet_are_asked_again() {
+        let mut c = library();
+        let olga = cast(&[credit(1, "Ольга Куриленко", None)]);
+        store(&mut c, "movie:1", &olga, 1000).unwrap();
+        for key in ["movie:2", "movie:3", "tv:1"] {
+            store(&mut c, key, &cast(&[credit(2, "Ana", None)]), 1000).unwrap();
+        }
+        assert_eq!(ask_again_other_alphabets(&c).unwrap(), 1);
+        let now = FRESH_FOR + 500;
+        assert_eq!(pending(&c, now).unwrap(), ["movie:1"]);
+        assert_eq!(stored(&c, "movie:1").unwrap(), Some(olga));
     }
 
     #[test]
