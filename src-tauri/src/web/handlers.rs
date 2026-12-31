@@ -1855,6 +1855,39 @@ pub async fn trailer_handler(
     Ok(Json(trailer))
 }
 
+/// GET /people/credits?media_type=movie|tv&tmdb_id=<id>
+pub async fn title_credits_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<TitleCreditsQuery>,
+) -> ApiResult<Json<crate::people::Credits>> {
+    let media = crate::trailers::parse_media(&q.media_type)
+        .ok_or_else(|| ApiError::bad_request("Tipo de contenido desconocido."))?;
+    crate::people::credits(&state.db, media, q.tmdb_id).await.map(Json).map_err(ApiError::from)
+}
+
+/// GET /people?query=<name>&section=<library section>
+pub async fn search_people_handler(
+    AuthUser(_u): AuthUser,
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<PeopleQuery>,
+) -> ApiResult<Json<Vec<crate::people::Person>>> {
+    let section = match q.section.as_deref().filter(|s| !s.is_empty()) {
+        Some(raw) => Some(crate::people::parse_section(raw).ok_or_else(|| ApiError::bad_request("Sección desconocida."))?),
+        None => None,
+    };
+    crate::people::search(&state.db, &q.query, section).map(Json).map_err(ApiError::from)
+}
+
+/// GET /people/{id}
+pub async fn person_handler(
+    AuthUser(_u): AuthUser,
+    Path(id): Path<i64>,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Option<crate::people::Person>>> {
+    crate::people::person(&state.db, id).map(Json).map_err(ApiError::from)
+}
+
 // ── WebSocket event stream ────────────────────────────────────────────────────
 
 /// Upgrades a connection to a WebSocket that subscribes to all server-push

@@ -13,6 +13,8 @@ interface Props {
   onClose: () => void;
   filters: Filters;
   items: MediaItem[];
+  /** Library section on screen, null for all of it. */
+  section: string | null;
   language: AppLanguage;
   onChange: (next: Filters) => void;
 }
@@ -26,6 +28,7 @@ export default function FilterSheet({
   onClose,
   filters,
   items,
+  section,
   language,
   onChange,
 }: Props) {
@@ -131,6 +134,7 @@ export default function FilterSheet({
           <FilterBar
             filters={filters}
             items={items}
+            section={section}
             language={language}
             onChange={onChange}
             hideHeader

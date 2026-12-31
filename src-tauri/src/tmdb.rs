@@ -88,7 +88,7 @@ fn ascii_fold(s: &str) -> String {
 
 /// Normalise a string for word-level comparison:
 /// lowercase → fold accents → replace non-alphanumeric with space → collapse spaces.
-fn normalise(s: &str) -> String {
+pub(crate) fn normalise(s: &str) -> String {
     let folded = ascii_fold(&s.to_lowercase());
     let stripped: String = folded
         .chars()

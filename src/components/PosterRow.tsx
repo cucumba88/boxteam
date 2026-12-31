@@ -157,8 +157,8 @@ export default function PosterRow({ title, hint, cover, loading = false, error, 
           </div>
           {!isMobile && !loading && (
             <>
-              <ScrollArrow dir={-1} visible={hovered && !edges.start} onClick={() => page(-1)} es={es} />
-              <ScrollArrow dir={1} visible={hovered && !edges.end} onClick={() => page(1)} es={es} />
+              <ScrollArrow dir={-1} visible={hovered && !edges.start} onClick={() => page(-1)} label={es ? "Títulos anteriores" : "Previous titles"} />
+              <ScrollArrow dir={1} visible={hovered && !edges.end} onClick={() => page(1)} label={es ? "Más títulos" : "More titles"} />
             </>
           )}
         </div>
@@ -170,11 +170,12 @@ export default function PosterRow({ title, hint, cover, loading = false, error, 
 interface ScrollArrowProps {
   dir: 1 | -1;
   visible: boolean;
-  es: boolean;
+  label: string;
+  top?: number | string;
   onClick: () => void;
 }
 
-function ScrollArrow({ dir, visible, es, onClick }: ScrollArrowProps) {
+export function ScrollArrow({ dir, visible, label, top = "calc(50% - 40px)", onClick }: ScrollArrowProps) {
   const [hovered, setHovered] = useState(false);
   const Icon = dir === 1 ? ChevronRight : ChevronLeft;
   return (
@@ -183,11 +184,11 @@ function ScrollArrow({ dir, visible, es, onClick }: ScrollArrowProps) {
       onClick={onClick}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      aria-label={dir === 1 ? (es ? "Más títulos" : "More titles") : es ? "Títulos anteriores" : "Previous titles"}
+      aria-label={label}
       tabIndex={visible ? 0 : -1}
       style={{
         position: "absolute",
-        top: "calc(50% - 40px)",
+        top,
         [dir === 1 ? "right" : "left"]: 8,
         width: 40,
         height: 40,

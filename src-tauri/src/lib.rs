@@ -16,6 +16,7 @@ mod parser;
 #[cfg(test)]
 mod perf_bench;
 mod peticiones;
+mod people;
 mod personal;
 mod plex;
 mod finale_card;
@@ -137,6 +138,12 @@ pub(crate) fn visible_main_window(app: &tauri::AppHandle) -> Option<tauri::Webvi
     }
 }
 
+async fn learn_people(db: db::Db) {
+    if let Err(e) = people::learn_library(db).await {
+        eprintln!("[people] {e}");
+    }
+}
+
 /// Background jobs only stream their per-item events (`index:progress`,
 /// `index:update`, `index:complete`…) to a *visible* main window. When the app
 /// sits in the tray or is minimised, the library rows change in SQLite but the
@@ -230,6 +237,9 @@ pub fn run() {
             commands::get_discover,
             commands::get_discover_providers,
             recommend::get_recommendations,
+            people::get_title_credits,
+            people::search_people,
+            people::get_person,
             commands::get_trailer,
             commands::get_trailer_player_url,
             commands::get_quality_profiles,
@@ -544,6 +554,9 @@ pub fn run() {
                         if silent { notify_library_refreshed(&handle_clone); }
                     });
                 }
+                // Cast and direction of the titles that don't have them yet: the
+                // whole library the first time, then only what is new.
+                tauri::async_runtime::spawn(learn_people(db.clone()));
                 let last_indexed_at = db.load_last_indexed_at().ok().flatten();
                 let should_run_now = last_indexed_at
                     .as_deref()
@@ -561,6 +574,7 @@ pub fn run() {
                         drop(guard);
                         commands::refresh_all_metadata_internal(db.clone(), window, commands::MetadataRefreshMode::Auto).await.ok();
                         if silent { notify_library_refreshed(&handle); }
+                        tauri::async_runtime::spawn(learn_people(db.clone()));
                     }
                 } else if let Some(value) = last_indexed_at
                     .as_deref()
@@ -614,6 +628,7 @@ pub fn run() {
                     drop(guard);
                     commands::refresh_all_metadata_internal(db.clone(), window.clone(), commands::MetadataRefreshMode::Auto).await.ok();
                     if silent { notify_library_refreshed(&handle); }
+                    tauri::async_runtime::spawn(learn_people(db.clone()));
                     // Top up missing IMDb / TVDB ratings on every cycle.
                     // The internal guard prevents this from stacking if a
                     // previous tick is still running.

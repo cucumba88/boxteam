@@ -48,6 +48,11 @@ import {
   formatReleaseType,
   formatResolution,
 } from "../lib/format";
+import CastStrip from "../features/people/CastStrip";
+import DirectorLine from "../features/people/DirectorLine";
+import { titleKind } from "../features/people/titleKey";
+import type { PersonRef } from "../features/people/types";
+import { useTitleCredits } from "../features/people/usePeople";
 import TrailerButton from "../features/trailers/TrailerButton";
 import WatchlistButton from "../features/watchlist/WatchlistButton";
 import type { AddWatchlistParams } from "../features/watchlist/types";
@@ -86,6 +91,8 @@ interface Props {
   onRemoveFromWatchlist?: (tmdbId: number) => Promise<void>;
   /** Section name shown in the breadcrumb ("Movies", "Documentaries", etc). */
   sectionLabel?: string;
+  /** Everything the library has of someone in the cast or the direction. */
+  onOpenPerson: (person: PersonRef) => void;
 }
 
 /**
@@ -115,6 +122,7 @@ export default function DetailPage({
   onAddToWatchlist,
   onRemoveFromWatchlist,
   sectionLabel,
+  onOpenPerson,
 }: Props) {
   const [showFix, setShowFix] = useState(false);
   const [openingUrl, setOpeningUrl] = useState<string | null>(null);
@@ -125,6 +133,8 @@ export default function DetailPage({
 
   const title = getLocalizedTitle(item, language);
   const overview = useOverview(item, language);
+  const { credits, loading: creditsLoading } = useTitleCredits(item);
+  const cast = credits?.cast ?? [];
   const posterPath = getLocalizedPosterPath(item, language);
   const ratingOrder = useRatingOrder();
   const primaryRating = resolveRating(item, ratingOrder);
@@ -739,6 +749,13 @@ export default function DetailPage({
             </div>
           )}
 
+          <DirectorLine
+            directors={credits?.directors ?? []}
+            isSeries={titleKind(item) === "tv"}
+            language={language}
+            onOpenPerson={onOpenPerson}
+          />
+
           {/* Primary action bar */}
           <div
             style={{
@@ -878,6 +895,16 @@ export default function DetailPage({
               </p>
             </Section>
           ) : null}
+
+          {(creditsLoading || cast.length > 0) && (
+            <Section title={t(language, "people.cast")}>
+              <CastStrip
+                cast={creditsLoading ? null : cast}
+                language={language}
+                onOpenPerson={onOpenPerson}
+              />
+            </Section>
+          )}
 
           {/* Versions (movies with multiple file qualities) */}
           {relatedVersions.length > 0 && (

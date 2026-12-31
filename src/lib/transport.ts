@@ -174,6 +174,9 @@ export const WEB_ROUTES: Record<
     "GET",
     `/discover?kind=${encodeURIComponent(String(a.kind))}&media_type=${encodeURIComponent(String(a.mediaType))}${a.provider != null ? `&provider=${encodeURIComponent(String(a.provider))}` : ""}`,
   ],
+  get_title_credits: (a) => ["GET", `/people/credits?media_type=${encodeURIComponent(String(a.mediaType))}&tmdb_id=${Number(a.tmdbId)}`],
+  search_people: (a) => ["GET", `/people?query=${encodeURIComponent(String(a.query))}&section=${encodeURIComponent(String(a.section ?? ""))}`],
+  get_person: (a) => ["GET", `/people/${Number(a.id)}`],
   get_trailer: (a) => [
     "GET",
     `/trailer?media_type=${encodeURIComponent(String(a.mediaType))}&tmdb_id=${encodeURIComponent(String(a.tmdbId))}&language=${encodeURIComponent(String(a.language))}`,

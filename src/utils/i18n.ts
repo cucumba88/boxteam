@@ -441,8 +441,8 @@ const messages = {
   "filter.clear": { es: "Limpiar", en: "Clear" },
   "filter.clearSearch": { es: "Borrar búsqueda", en: "Clear search" },
   "filter.searchPlaceholder": {
-    es: "Título, archivo, grupo, ID de IMDb o TMDB…",
-    en: "Title, filename, group, IMDb or TMDB id…",
+    es: "Título, actor, director, archivo, grupo, ID de IMDb o TMDB…",
+    en: "Title, actor, director, filename, group, IMDb or TMDB id…",
   },
   "filter.sort.releaseDesc": {
     es: "Lanzamiento más reciente",
@@ -473,6 +473,16 @@ const messages = {
   "filter.allGenres": { es: "Todos los géneros", en: "All genres" },
   "filter.platform": { es: "Plataforma", en: "Platform" },
   "filter.allPlatforms": { es: "Todas las plataformas", en: "All platforms" },
+  "people.filter": { es: "Reparto y dirección", en: "Cast and direction" },
+  "people.searchPlaceholder": { es: "Buscar actor, actriz o director", en: "Search actor or director" },
+  "people.nobody": { es: "No hay nadie con ese nombre en esta sección.", en: "Nobody by that name in this section." },
+  "people.cast": { es: "Reparto", en: "Cast" },
+  "people.directors": { es: "Dirección", en: "Directed by" },
+  "people.creators": { es: "Creación", en: "Created by" },
+  "people.seeTitles": { es: "Ver lo que hay de {name}", en: "See what there is from {name}" },
+  "people.clear": { es: "Quitar el filtro de {name}", en: "Remove the {name} filter" },
+  "people.more": { es: "Más reparto", en: "More cast" },
+  "people.previous": { es: "Reparto anterior", en: "Previous cast" },
   "detail.availableOn": { es: "Disponible en", en: "Available on" },
 
   "detail.details": { es: "Detalles", en: "Details" },

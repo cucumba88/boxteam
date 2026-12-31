@@ -398,6 +398,19 @@ pub struct TrailerQuery {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct TitleCreditsQuery {
+    pub media_type: String,
+    pub tmdb_id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeopleQuery {
+    #[serde(default)]
+    pub query: String,
+    pub section: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct StatsNamedRequest {
     pub named: bool,
 }

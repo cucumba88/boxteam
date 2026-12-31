@@ -7,6 +7,8 @@ import { t } from "../utils/i18n";
 import { GENRE_LIST } from "../utils/genres";
 import { PROVIDER_BY_ID } from "../utils/providers";
 import PlatformLogo from "./PlatformLogo";
+import PersonPhoto from "../features/people/PersonPhoto";
+import type { PersonRef } from "../features/people/types";
 import { type Filters } from "../utils/filterUtils";
 import { formatReleaseType } from "../lib/format";
 import { selectChevron } from "../lib/formStyles";
@@ -30,6 +32,8 @@ interface Props {
   /** Goes next to the order: grouped or files. */
   view?: React.ReactNode;
   filters: Filters;
+  /** Who `filters.person` is, once known. */
+  person: PersonRef | null;
   items: MediaItem[];
   language: AppLanguage;
   onChange: (next: Filters) => void;
@@ -46,6 +50,7 @@ interface Props {
  */
 export default function FilterChipRow({
   filters,
+  person,
   items,
   language,
   onChange,
@@ -110,9 +115,17 @@ export default function FilterChipRow({
         clear: () => onChange({ ...filters, platform: "" }),
       });
     }
+    if (filters.person && person) {
+      chips.push({
+        key: `person:${filters.person}`,
+        label: person.name,
+        icon: <PersonPhoto photo={person.photo} size={18} />,
+        clear: () => onChange({ ...filters, person: "" }),
+      });
+    }
     return chips;
     // items is intentionally excluded; chips don't depend on the catalog.
-  }, [filters, language, onChange]);
+  }, [filters, person, language, onChange]);
 
   // The search box has its own clear (×) button, so it doesn't count as a
   // filter here — otherwise a plain search showed "Filtros 1" + "Limpiar".
@@ -142,6 +155,7 @@ export default function FilterChipRow({
       codec: "",
       genre: "",
       platform: "",
+      person: "",
     });
 
   // De-emphasise unused stats (e.g. when items is empty we still render so the

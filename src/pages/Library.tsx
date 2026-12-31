@@ -77,6 +77,12 @@ import { useDownloads, type DownloadItem } from "../hooks/useDownloads";
 import FilterBar, { type Filters } from "../components/FilterBar";
 import FilterChipRow from "../components/FilterChipRow";
 import FilterSheet from "../components/FilterSheet";
+import PersonBar from "../features/people/PersonBar";
+import { titleKey } from "../features/people/titleKey";
+import type { PersonRef } from "../features/people/types";
+import { rememberPerson, usePeopleSearch, usePersonFilter } from "../features/people/usePeople";
+import PeopleFound from "../features/people/PeopleFound";
+import { MIN_PEOPLE_QUERY, searchByPeople } from "../features/people/searchByPeople";
 import {
   normalizeReleaseType,
   normalizeResolution,
@@ -195,6 +201,8 @@ function tabFromPathname(prefs: UserPrefs): TabId {
   // Exact match first (covers "/"). Then fall back to the first path segment
   // so nested URLs like "/watchlist/12345" still map to the watchlist tab.
   // For "/" with no slug match we honour the user's default-tab preference.
+  // A search or a filter there is always of «Todo»: other default tabs have none.
+  if (path === "/" && filtersToSearchParams(filtersFromSearchParams(""), "")) return "all";
   if (SLUG_TO_TAB[path]) {
     return path === "/" ? prefs.defaultTab : SLUG_TO_TAB[path];
   }
@@ -225,6 +233,7 @@ const defaultFilters = (tab: TabId, prefs: UserPrefs): Filters => ({
   codec: "",
   genre: "",
   platform: "",
+  person: "",
   sort: isSortableTab(tab) ? prefs.defaultSort[tab] : "added-desc",
 });
 
@@ -239,6 +248,7 @@ function filtersFromSearchParams(fallbackSort: string): Filters {
     codec: p.get("codec") ?? "",
     genre: p.get("genre") ?? "",
     platform: p.get("platform") ?? "",
+    person: /^\d+$/.test(p.get("person") ?? "") ? (p.get("person") ?? "") : "",
     sort: p.get("sort") ?? fallbackSort,
   };
 }
@@ -251,6 +261,7 @@ function filtersToSearchParams(filters: Filters, defaultSort: string): string {
   if (filters.codec) p.set("codec", filters.codec);
   if (filters.genre) p.set("genre", filters.genre);
   if (filters.platform) p.set("platform", filters.platform);
+  if (filters.person) p.set("person", filters.person);
   if (filters.sort && filters.sort !== defaultSort) p.set("sort", filters.sort);
   const qs = p.toString();
   return qs ? "?" + qs : "";
@@ -609,7 +620,9 @@ export default function Library({
     filters.codec,
     filters.genre,
     filters.platform,
+    filters.person,
   ].filter(Boolean).length;
+  const { person: filterPerson, titles: personTitles } = usePersonFilter(filters.person);
   const [showSettings, setShowSettings] = useState<boolean>(
     () => !isTauri() && typeof window !== "undefined" && window.location.pathname === "/ajustes",
   );
@@ -1149,6 +1162,13 @@ export default function Library({
     handleCardSelect(found);
   };
 
+  /** From a title's page to everything there is of someone. */
+  const openPerson = (person: PersonRef) => {
+    rememberPerson(person);
+    switchTab("all");
+    setFilters({ ...defaultFilters("all", prefs), person: String(person.id) });
+  };
+
   /** Request the Peticiones tab has to open (from the bell). */
   const [peticionToOpen, setPeticionToOpen] = useState<string | null>(null);
   /** The bell's notice about the totals leads to its switch. */
@@ -1456,14 +1476,19 @@ export default function Library({
     return map;
   }, [items, hasSearch]);
 
-  const filtered = useMemo(() => {
+  // Cast and direction are searched where they are kept, not here.
+  const { people: peopleFound, pending: peoplePending } = usePeopleSearch(
+    filters.search,
+    null,
+    isLibraryTab(activeTab) && filters.search.trim().length >= MIN_PEOPLE_QUERY && parseExternalId(filters.search) == null,
+  );
+
+  const { items: filtered, byText: foundByText } = useMemo(() => {
     const q = foldForSearch(filters.search);
     // A pasted IMDb/TMDB id (or link) finds the titles that carry it; a bare
     // number also still matches as text ("1917", "300").
     const externalId = parseExternalId(filters.search);
-    const matchingItems = filterableItems
-      .filter((item) => {
-        const matchesSearch =
+    const matchesText = (item: MediaItem) =>
           !q ||
           (externalId != null && matchesExternalId(externalId, item)) ||
           ((externalId == null ||
@@ -1480,6 +1505,8 @@ export default function Library({
               ].join("\n"),
             )
           ).includes(q));
+    const matchingItems = filterableItems
+      .filter((item) => {
         const matchesGenre =
           !filters.genre ||
           (parsedGenreMap.get(item.id) ?? []).includes(Number(filters.genre));
@@ -1488,8 +1515,10 @@ export default function Library({
           (parsedPlatformMap.get(item.id) ?? []).includes(
             Number(filters.platform),
           );
+        const key = filters.person ? titleKey(item) : null;
+        const matchesPerson =
+          !filters.person || (key != null && personTitles?.has(key) === true);
         return (
-          matchesSearch &&
           (!filters.releaseType ||
             normalizeReleaseType(item.release_type) === filters.releaseType) &&
           (!filters.resolution ||
@@ -1497,7 +1526,8 @@ export default function Library({
           matchesHdrFilter(item.hdr, filters.hdr) &&
           (!filters.codec || normalizeCodec(item.codec) === filters.codec) &&
           matchesGenre &&
-          matchesPlatform
+          matchesPlatform &&
+          matchesPerson
         );
       });
 
@@ -1547,9 +1577,14 @@ export default function Library({
       }
     });
     const sortedItems = keyed.map(({ item }) => item);
-
-    return useGroupedMovies ? deduplicateByTitle(sortedItems, defaultAccount) : sortedItems;
-  }, [filterableItems, filters, language, parsedGenreMap, parsedPlatformMap, searchHaystacks, useGroupedMovies, ratingOrder, defaultAccount]);
+    const found = q ? searchByPeople(sortedItems, matchesText, peopleFound) : { items: sortedItems, byText: sortedItems.length };
+    if (!useGroupedMovies) return found;
+    const byText = deduplicateByTitle(found.items.slice(0, found.byText), defaultAccount);
+    return {
+      items: [...byText, ...deduplicateByTitle(found.items.slice(found.byText), defaultAccount)],
+      byText: byText.length,
+    };
+  }, [filterableItems, filters, language, peopleFound, parsedGenreMap, parsedPlatformMap, personTitles, searchHaystacks, useGroupedMovies, ratingOrder, defaultAccount]);
 
   // Empty-state copy: distinguish "your search/filters matched nothing" from
   // "this tab has no content at all" (only the latter points at folder types).
@@ -1559,7 +1594,8 @@ export default function Library({
     filters.hdr !== "" ||
     filters.codec !== "" ||
     filters.genre !== "" ||
-    filters.platform !== "";
+    filters.platform !== "" ||
+    filters.person !== "";
   const viewModes: ViewMode[] | null =
     isTvType(activeTab)
       ? [
@@ -1592,13 +1628,15 @@ export default function Library({
           }))
         : null;
 
-  const viewResetKey = `${activeTab}:${filters.search}:${filters.releaseType}:${filters.resolution}:${filters.hdr}:${filters.codec}:${filters.genre}:${filters.platform}:${filters.sort}:${tvView}:${movieView}:${allView}:${accountFilter}`;
+  const viewResetKey = `${activeTab}:${filters.search}:${filters.releaseType}:${filters.resolution}:${filters.hdr}:${filters.codec}:${filters.genre}:${filters.platform}:${filters.person}:${filters.sort}:${tvView}:${movieView}:${allView}:${accountFilter}`;
 
   const isAlphaSort =
     filters.sort === "title-asc" || filters.sort === "title-desc";
   const showAlphaRail =
     isAlphaSort &&
     filtered.length > 0 &&
+    // Two alphabets one after the other: the rail would lead to the wrong one.
+    (foundByText === 0 || foundByText === filtered.length) &&
     activeTab !== "downloads" &&
     activeTab !== "uploads" &&
     activeTab !== "watchlist" &&
@@ -2350,6 +2388,9 @@ export default function Library({
         }))}
     />
   );
+  const peopleFoundRow = peopleFound && (
+    <PeopleFound people={peopleFound} items={items} language={language} onOpen={openPerson} />
+  );
   const accountFilterRow = (
     <AccountFilter
       accounts={accounts}
@@ -2813,6 +2854,7 @@ export default function Library({
         onClose={() => setFilterSheetOpen(false)}
         filters={filters}
         items={filterableItems}
+        section={activeTab === "all" ? null : activeTab}
         language={language}
         onChange={setFilters}
       />
@@ -3050,6 +3092,7 @@ export default function Library({
               <FilterBar
                 filters={filters}
                 items={filterableItems}
+                section={activeTab === "all" ? null : activeTab}
                 language={language}
                 searchInputRef={searchInputRef}
                 onChange={setFilters}
@@ -3142,6 +3185,7 @@ export default function Library({
               });
             }}
             sectionLabel={sectionTitle[activeTab]}
+            onOpenPerson={openPerson}
           />
         )}
 
@@ -3175,6 +3219,7 @@ export default function Library({
             onAddToWatchlist={addToWatchlistFromItem}
             onRemoveFromWatchlist={removeFromWatchlistByTmdb}
             sectionLabel={sectionTitle[activeTab]}
+            onOpenPerson={openPerson}
           />
         )}
 
@@ -3191,6 +3236,7 @@ export default function Library({
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <FilterChipRow
                     filters={filters}
+                    person={filterPerson}
                     items={filterableItems}
                     language={language}
                     onChange={setFilters}
@@ -3215,12 +3261,21 @@ export default function Library({
               </div>
             )}
             {onLibraryPage && accounts.length > 1 && accountFilterRow}
+            {onLibraryPage && peopleFoundRow}
           </div>
         )}
         {isMobile && onLibraryPage && (
           <div className="mobile-library-bar">
             {pageTabs}
             {accounts.length > 1 && accountFilterRow}
+            {filterPerson && (
+              <PersonBar
+                person={filterPerson}
+                language={language}
+                onClear={() => setFilters({ ...filters, person: "" })}
+              />
+            )}
+            {peopleFoundRow}
             {!selecting && (initialLoading || tabItems.length > 0) && (
               <div className="mobile-library-tools">
                 <PhoneSort language={language} value={filters.sort} onChange={(sort) => setFilters({ ...filters, sort })} />
@@ -3399,7 +3454,7 @@ export default function Library({
                     <LoadFailed language={language} detail={loadError} onRetry={reloadLibrary} />
                   </div>
                 )}
-                {!loadError && filtered.length === 0 && !progress && !initialLoading && (
+                {!loadError && filtered.length === 0 && !progress && !initialLoading && !(filters.person && !personTitles) && !peoplePending && (
                   <div style={{ position: "absolute", inset: 0, overflowY: "auto" }}>
                     <LibraryEmpty
                       language={language}

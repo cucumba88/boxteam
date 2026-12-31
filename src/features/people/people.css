@@ -1,0 +1,192 @@
+.person-photo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+  color: var(--color-text-muted);
+}
+.person-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ── Cast ───────────────────────────────────────────────────────────────── */
+.cast {
+  position: relative;
+}
+.cast-scroller {
+  display: flex;
+  gap: 10px;
+  padding-block: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.cast-scroller::-webkit-scrollbar {
+  display: none;
+}
+.cast-person {
+  display: flex;
+  flex: 0 0 104px;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  background: none;
+  font-family: inherit;
+  text-align: center;
+  scroll-snap-align: start;
+}
+button.cast-person {
+  cursor: pointer;
+  /* Inside: the scroller cuts what sticks out. */
+  outline-offset: -2px;
+}
+.cast-person .person-photo {
+  border: 2px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+  transition: border-color 0.15s ease;
+}
+.cast-name,
+.cast-character {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.3;
+}
+.cast-name {
+  margin-top: 8px;
+  color: var(--color-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  transition: color 0.15s ease;
+}
+.cast-character {
+  margin-top: 2px;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+}
+@media (hover: hover) {
+  button.cast-person:hover .person-photo {
+    border-color: var(--color-primary);
+  }
+  button.cast-person:hover .cast-name {
+    color: var(--color-primary);
+  }
+}
+@media (max-width: 767px) {
+  .cast-person {
+    flex-basis: 88px;
+  }
+  /* To the edge of the screen: it shows there is more. */
+  .cast-scroller {
+    margin-inline: -18px;
+    padding-inline: 18px;
+    scroll-padding-inline: 18px;
+  }
+}
+
+/* ── Direction ──────────────────────────────────────────────────────────── */
+.director-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 13.5px;
+}
+.director-line > span {
+  color: var(--color-text-muted);
+}
+.director-line > button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+@media (hover: hover) {
+  .director-line > button:hover {
+    color: var(--color-primary);
+  }
+}
+
+/* ── Filter ─────────────────────────────────────────────────────────────── */
+.people-search-clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.person-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 700;
+}
+.person-bar > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.person-bar > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+/* ── Search ─────────────────────────────────────────────────────────────── */
+.people-found {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.people-found::-webkit-scrollbar {
+  display: none;
+}
+.people-found > button {
+  flex-shrink: 0;
+  outline-offset: -2px;
+}
+@media (max-width: 767px) {
+  .people-found > button {
+    min-height: 36px;
+  }
+}
