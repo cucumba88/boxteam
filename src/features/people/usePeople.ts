@@ -77,21 +77,30 @@ export function usePersonFilter(id: string): PersonFilter {
 }
 
 /** People of a library section by name; without one, those with the most
- *  titles. Null until the first answer. */
-export function usePeopleSearch(query: string, section: string | null): Person[] | null {
-  const [people, setPeople] = useState<Person[] | null>(null);
+ *  titles. While a new answer comes, the last one stays. */
+export function usePeopleSearch(
+  query: string,
+  section: string | null,
+  enabled = true,
+): { people: Person[] | null; pending: boolean } {
+  const [answer, setAnswer] = useState<{ key: string; people: Person[] } | null>(null);
   const text = query.trim();
+  const key = `${section}\n${text}`;
   useEffect(() => {
+    if (!enabled) {
+      setAnswer(null);
+      return;
+    }
     let stale = false;
     const timer = window.setTimeout(
       () => {
         call<Person[]>("search_people", { query: text, section })
-          .then((found) => {
-            if (!stale) setPeople(found);
+          .then((people) => {
+            if (!stale) setAnswer({ key, people });
           })
           .catch((e) => {
             console.error("[people] search failed", e);
-            if (!stale) setPeople([]);
+            if (!stale) setAnswer({ key, people: [] });
           });
       },
       text ? 150 : 0,
@@ -100,6 +109,6 @@ export function usePeopleSearch(query: string, section: string | null): Person[]
       stale = true;
       window.clearTimeout(timer);
     };
-  }, [text, section]);
-  return people;
+  }, [key, text, section, enabled]);
+  return { people: enabled ? (answer?.people ?? null) : null, pending: enabled && answer?.key !== key };
 }

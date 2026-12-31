@@ -170,3 +170,23 @@ button.cast-person {
   color: var(--color-text-muted);
   cursor: pointer;
 }
+
+/* ── Search ─────────────────────────────────────────────────────────────── */
+.people-found {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.people-found::-webkit-scrollbar {
+  display: none;
+}
+.people-found > button {
+  flex-shrink: 0;
+  outline-offset: -2px;
+}
+@media (max-width: 767px) {
+  .people-found > button {
+    min-height: 36px;
+  }
+}

@@ -441,8 +441,8 @@ const messages = {
   "filter.clear": { es: "Limpiar", en: "Clear" },
   "filter.clearSearch": { es: "Borrar búsqueda", en: "Clear search" },
   "filter.searchPlaceholder": {
-    es: "Título, archivo, grupo, ID de IMDb o TMDB…",
-    en: "Title, filename, group, IMDb or TMDB id…",
+    es: "Título, actor, director, archivo, grupo, ID de IMDb o TMDB…",
+    en: "Title, actor, director, filename, group, IMDb or TMDB id…",
   },
   "filter.sort.releaseDesc": {
     es: "Lanzamiento más reciente",

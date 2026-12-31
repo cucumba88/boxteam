@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS title_people (
     PRIMARY KEY (title_key, role, ord)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_title_people_person ON title_people (person_id);
+-- All that TITLE_KEY_SQL needs, so the library's titles are read from here.
+CREATE INDEX IF NOT EXISTS idx_media_title_key ON media_items (tmdb_id, tmdb_type, media_type);
 CREATE TABLE IF NOT EXISTS title_people_checked (
     title_key  TEXT PRIMARY KEY,
     checked_at INTEGER NOT NULL,
@@ -48,7 +50,8 @@ const GIVE_UP_AFTER: usize = 8;
 const DAY: i64 = 24 * 60 * 60;
 const FRESH_FOR: i64 = 90 * DAY;
 const EMPTY_FRESH_FOR: i64 = 7 * DAY;
-const MAX_RESULTS: i64 = 24;
+const MAX_NAMED: i64 = 50;
+const MAX_POPULAR: i64 = 24;
 
 /// `media_items` → the title it belongs to ("movie:603"). The same rule as
 /// `titleKey` in src/features/people/titleKey.ts.
@@ -80,6 +83,9 @@ pub struct Person {
     pub photo: Option<String>,
     /// "movie:603", "tv:1399"…
     pub titles: Vec<String>,
+    /// What was searched is a whole name of theirs or more ("cruz", "tom cr"),
+    /// not just how one starts ("cru").
+    pub whole: bool,
 }
 
 /// The library's sections; anything else is refused.
@@ -273,32 +279,64 @@ fn in_library(c: &Connection, tmdb_id: i64, key: &str) -> rusqlite::Result<bool>
     )
 }
 
-/// People with something in the library (in one section, or anywhere), those
-/// with the most titles first. `query` matches the start of any of their names.
-fn find(
-    c: &Connection,
-    id: Option<i64>,
-    query: &str,
-    section: Option<&str>,
-) -> rusqlite::Result<Vec<Person>> {
-    let folded = crate::tmdb::normalise(query);
+/// Who to look for.
+enum Who<'a> {
+    Id(i64),
+    /// The start of any of their names, already folded.
+    Named(&'a str),
+    /// Those with the most titles.
+    Popular,
+}
+
+/// The ones with the most credits in a section. Someone who directs and acts
+/// in the same title counts twice here: `find` counts the titles.
+fn popular(c: &Connection, section: Option<&str>) -> rusqlite::Result<Vec<i64>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT p.id, p.name, p.photo, GROUP_CONCAT(DISTINCT t.title_key), COUNT(DISTINCT t.title_key) AS n
-         FROM title_people t JOIN people p ON p.id = t.person_id
-         WHERE t.title_key IN (
-                SELECT {TITLE_KEY_SQL} FROM media_items
-                WHERE tmdb_id > 0 AND (?1 IS NULL OR media_type = ?1))
-           AND (?2 IS NULL OR p.id = ?2)
-           AND (?3 = '' OR ' ' || p.folded LIKE '% ' || ?3 || '%')
-         GROUP BY p.id ORDER BY n DESC, MIN(t.ord), p.name LIMIT ?4"
+        "WITH lib AS MATERIALIZED (
+            SELECT DISTINCT {TITLE_KEY_SQL} AS key FROM media_items
+            WHERE tmdb_id > 0 AND (?1 IS NULL OR media_type = ?1))
+         SELECT t.person_id FROM lib CROSS JOIN title_people t ON t.title_key = lib.key
+         GROUP BY t.person_id ORDER BY COUNT(*) DESC, MIN(t.ord) LIMIT ?2"
     ))?;
-    let rows = stmt.query_map(params![section, id, folded, MAX_RESULTS], |r| {
+    let rows = stmt.query_map(params![section, MAX_POPULAR * 3], |r| r.get(0))?;
+    rows.collect()
+}
+
+/// People with something in the library (in one section, or anywhere): those
+/// with that whole name first, and then by titles.
+fn find(c: &Connection, who: Who, section: Option<&str>) -> rusqlite::Result<Vec<Person>> {
+    let (chosen, name, limit) = match who {
+        Who::Id(id) => (format!("p.id = {id}"), "", 1),
+        Who::Named(name) => (
+            "' ' || p.folded LIKE '% ' || ?2 || '%'".to_string(),
+            name,
+            MAX_NAMED,
+        ),
+        Who::Popular => {
+            let ids: Vec<String> = popular(c, section)?.iter().map(i64::to_string).collect();
+            (format!("p.id IN ({})", ids.join(",")), "", MAX_POPULAR)
+        }
+    };
+    // From the person to their titles, and each one looked up in the library:
+    // going through the whole library took 0.15 s with 60,000 files.
+    let mut stmt = c.prepare(&format!(
+        "SELECT p.id, p.name, p.photo, GROUP_CONCAT(DISTINCT t.title_key), COUNT(DISTINCT t.title_key) AS n,
+                ?2 <> '' AND (instr(?2, ' ') > 0 OR ' ' || p.folded || ' ' LIKE '% ' || ?2 || ' %') AS whole
+         FROM people p CROSS JOIN title_people t ON t.person_id = p.id
+         WHERE {chosen} AND EXISTS (
+            SELECT 1 FROM media_items
+            WHERE tmdb_id = CAST(substr(t.title_key, instr(t.title_key, ':') + 1) AS INTEGER)
+              AND {TITLE_KEY_SQL} = t.title_key AND (?1 IS NULL OR media_type = ?1))
+         GROUP BY p.id ORDER BY whole DESC, n DESC, MIN(t.ord), p.name LIMIT ?3"
+    ))?;
+    let rows = stmt.query_map(params![section, name, limit], |r| {
         let titles: String = r.get(3)?;
         Ok(Person {
             id: r.get(0)?,
             name: r.get(1)?,
             photo: r.get(2)?,
             titles: titles.split(',').map(str::to_string).collect(),
+            whole: r.get(5)?,
         })
     })?;
     rows.collect()
@@ -335,15 +373,18 @@ pub async fn credits(db: &Db, media: &'static str, tmdb_id: i64) -> Result<Credi
 }
 
 pub fn search(db: &Db, query: &str, section: Option<&str>) -> Result<Vec<Person>, String> {
-    // Only signs: that is nobody's name, not «everybody».
-    if !query.trim().is_empty() && crate::tmdb::normalise(query).is_empty() {
-        return Ok(Vec::new());
-    }
-    find(&*db.conn()?, None, query, section).map_err(|e| e.to_string())
+    let name = crate::tmdb::normalise(query);
+    let who = match name.as_str() {
+        "" if query.trim().is_empty() => Who::Popular,
+        // Only signs: that is nobody's name.
+        "" => return Ok(Vec::new()),
+        name => Who::Named(name),
+    };
+    find(&*db.conn()?, who, section).map_err(|e| e.to_string())
 }
 
 pub fn person(db: &Db, id: i64) -> Result<Option<Person>, String> {
-    find(&*db.conn()?, Some(id), "", None)
+    find(&*db.conn()?, Who::Id(id), None)
         .map(|found| found.into_iter().next())
         .map_err(|e| e.to_string())
 }
@@ -584,7 +625,13 @@ mod tests {
         .unwrap();
 
         let names = |q: &str, section: Option<&str>| {
-            find(&c, None, q, section)
+            let q = crate::tmdb::normalise(q);
+            let who = if q.is_empty() {
+                Who::Popular
+            } else {
+                Who::Named(&q)
+            };
+            find(&c, who, section)
                 .unwrap()
                 .into_iter()
                 .map(|p| (p.name, p.titles.len()))
@@ -609,8 +656,18 @@ mod tests {
             [("Penélope Cruz".to_string(), 1)]
         );
         assert!(names("", Some("tv")).is_empty());
-        assert_eq!(find(&c, Some(2), "", None).unwrap()[0].titles, ["movie:1"]);
-        assert!(find(&c, Some(3), "", None).unwrap().is_empty());
+        let whole = |q: &str| {
+            let found = find(&c, Who::Named(q), None).unwrap();
+            found
+                .into_iter()
+                .map(|p| (p.id, p.whole))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(whole("cruise"), [(2, true)]);
+        assert_eq!(whole("cru"), [(1, false), (2, false)]);
+        assert_eq!(whole("tom cr"), [(2, true)]);
+        assert_eq!(find(&c, Who::Id(2), None).unwrap()[0].titles, ["movie:1"]);
+        assert!(find(&c, Who::Id(3), None).unwrap().is_empty());
     }
 
     #[test]

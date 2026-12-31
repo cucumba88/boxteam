@@ -19,7 +19,7 @@ describe("titleKey", () => {
 });
 
 describe("countAmong", () => {
-  const person = (id: number, titles: string[]): Person => ({ id, name: `P${id}`, photo: null, titles });
+  const person = (id: number, titles: string[]): Person => ({ id, name: `P${id}`, photo: null, titles, whole: true });
   const film = (tmdb_id: number) => ({ tmdb_id, tmdb_type: "movie", media_type: "movie" as const });
 
   it("counts titles, not files, and only what is on screen", () => {

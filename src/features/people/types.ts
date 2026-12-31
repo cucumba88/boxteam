@@ -20,6 +20,8 @@ export interface Person {
   photo: string | null;
   /** Keys of `titleKey` ("movie:603"). */
   titles: string[];
+  /** The search is a whole name of theirs ("cruz"), not just its start ("cru"). */
+  whole: boolean;
 }
 
 /** What a click on someone carries: enough to name them at once. */

@@ -324,7 +324,7 @@ export default function FilterBar({
   const showGenreSection = genreOptions.length > 1 || !!filters.genre;
 
   const [personQuery, setPersonQuery] = useState("");
-  const people = usePeopleSearch(personQuery, section);
+  const { people } = usePeopleSearch(personQuery, section);
   // Nobody at all: TMDB has not been asked yet, or there is no key.
   const showPeopleSection =
     (people?.length ?? 0) > 0 || personQuery !== "" || !!filters.person;
