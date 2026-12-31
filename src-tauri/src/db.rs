@@ -4284,6 +4284,23 @@ impl Db {
         rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
     }
 
+    /// What Plex, Emby and other programs may know an indexed file's title by:
+    /// title, English title, year and IMDb id.
+    pub fn title_identity(
+        &self,
+        account_id: i64,
+        ftp_path: &str,
+    ) -> Result<(Option<String>, Option<String>, Option<i64>, Option<String>), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT COALESCE(tmdb_title, title), tmdb_title_en, COALESCE(CAST(tmdb_year AS INTEGER), year), imdb_id
+             FROM media_items WHERE account_id = ?1 AND ftp_path = ?2",
+            params![account_id, ftp_path],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .map_err(|e| e.to_string())
+    }
+
     /// Records that a watchlist file has been auto-grabbed, keyed on its
     /// root-independent relative path. `INSERT OR IGNORE` so repeated calls are
     /// harmless. See [`is_watchlist_grabbed`].

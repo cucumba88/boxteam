@@ -742,6 +742,8 @@ pub(crate) struct EmbyItem {
     index_number: Option<u32>,
     #[serde(rename = "IndexNumberEnd", default)]
     index_number_end: Option<u32>,
+    #[serde(rename = "LocationType", default)]
+    location_type: Option<String>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -820,6 +822,10 @@ fn emby_item_matches(item: &EmbyItem, query: &MediaBadgeQuery) -> EmbyMatch {
 fn emby_episode_set(items: &[EmbyItem]) -> std::collections::HashSet<(u32, u32)> {
     let mut set = std::collections::HashSet::new();
     for item in items {
+        // Listed because it aired, with no file behind it.
+        if item.location_type.as_deref() == Some("Virtual") {
+            continue;
+        }
         let (Some(season), Some(start)) = (item.parent_index_number, item.index_number) else {
             continue;
         };
@@ -4358,6 +4364,88 @@ pub async fn get_trailer_player_url(key: String, language: String) -> Result<Str
     crate::trailer_player::url(&key, &language).await
 }
 
+enum CopyElsewhere {
+    No,
+    /// Another program is still fetching it.
+    Arriving(String),
+    Yes(String),
+}
+
+/// Whether the library already has this film or episode without BoxTeam having
+/// fetched it: on disk under another name, or in Plex or Emby. A server that
+/// doesn't answer doesn't stop the download, as when downloading by hand.
+async fn copy_elsewhere(
+    db: &crate::db::Db,
+    config: &crate::db::AppConfig,
+    item: &crate::db::WatchlistAutoItem,
+    local: &std::path::Path,
+    own: std::collections::HashSet<std::path::PathBuf>,
+) -> CopyElsewhere {
+    let is_tv = plain_media_type(item.media_type.as_deref().unwrap_or_default()) == "tv" || item.season.is_some();
+    let episode = item.season.zip(item.episode);
+    if is_tv && episode.is_none() {
+        // An unreadable episode number would match the whole series.
+        return CopyElsewhere::No;
+    }
+    let (title, title_en, year, imdb_id) = match db.title_identity(item.account_id, &item.ftp_path) {
+        Ok(identity) => identity,
+        Err(e) => {
+            eprintln!("[watchlist] auto-download: title of '{}': {e}", item.filename);
+            return CopyElsewhere::No;
+        }
+    };
+
+    // <root>/[letter/]Title (year)/file, or <root>/Title/Season NN/file.
+    let above = if is_tv || config.alphabetical_subfolders { 3 } else { 2 };
+    let roots: Vec<std::path::PathBuf> = local.ancestors().nth(above).map(Into::into).into_iter().collect();
+    let base = std::path::PathBuf::from(&config.download_folder);
+    let wanted = crate::other_copies::Wanted {
+        titles: [title.clone(), title_en.clone()].into_iter().flatten().collect(),
+        year,
+        imdb_id: imdb_id.clone(),
+        tmdb_id: Some(item.tmdb_id),
+        episode,
+    };
+    let on_disk = tokio::task::spawn_blocking(move || crate::other_copies::find(&roots, &base, &wanted, &own)).await;
+    let arriving = match on_disk {
+        Ok(Some(crate::other_copies::Found::Complete(p))) => return CopyElsewhere::Yes(p.display().to_string()),
+        Ok(Some(crate::other_copies::Found::Arriving(p))) => Some(p.display().to_string()),
+        Ok(None) => None,
+        Err(e) => {
+            eprintln!("[watchlist] auto-download: looking for copies of '{}': {e}", item.filename);
+            None
+        }
+    };
+
+    let query = MediaBadgeQuery {
+        id: 0,
+        ftp_path: item.ftp_path.clone(),
+        filename: item.filename.clone(),
+        size_bytes: None,
+        title,
+        title_en,
+        year,
+        imdb_id,
+        tmdb_id: Some(item.tmdb_id),
+        media_type: item.media_type.clone(),
+    };
+    // Asked directly: the badges' answer can be minutes old. Both read the
+    // episode from the file name; without one they would match the series.
+    if !is_tv || desired_episode_target(&query).is_some() {
+        match exists_in_plex(config, &query).await {
+            Ok(true) => return CopyElsewhere::Yes("Plex".into()),
+            Ok(false) => {}
+            Err(e) => eprintln!("[watchlist] auto-download: Plex lookup of '{}': {e}", item.filename),
+        }
+        match exists_in_emby(config, &query).await {
+            Ok(true) => return CopyElsewhere::Yes("Emby".into()),
+            Ok(false) => {}
+            Err(e) => eprintln!("[watchlist] auto-download: Emby lookup of '{}': {e}", item.filename),
+        }
+    }
+    arriving.map_or(CopyElsewhere::No, CopyElsewhere::Arriving)
+}
+
 /// After indexing completes, enqueue FTP files that match a watchlist entry
 /// with `auto_download = 1` and are not already queued or being downloaded.
 pub async fn trigger_watchlist_auto_downloads(
@@ -4527,6 +4615,31 @@ pub async fn trigger_watchlist_auto_downloads(
         let config = &configs[pick.index];
         let rel = &rels[pick.index];
         let local_str = paths[pick.index].clone();
+        // Something new for BoxTeam may not be new for the library: another
+        // program can have it already. (An improvement replaces BoxTeam's own
+        // copy, so there is nothing to look for.)
+        if pick.replaces.is_empty() {
+            let own = {
+                let q = queue.lock().unwrap();
+                q.items.iter().map(|i| i.local_path.clone()).chain(paths.iter().cloned())
+                    .flat_map(|p| [crate::downloads::partial_path(&p).into(), p.into()])
+                    .collect()
+            };
+            match copy_elsewhere(&db, config, item, std::path::Path::new(&local_str), own).await {
+                CopyElsewhere::No => {}
+                CopyElsewhere::Arriving(what) => {
+                    println!("[watchlist] auto-download: '{}' left for later, on its way elsewhere: {what}", item.filename);
+                    continue;
+                }
+                CopyElsewhere::Yes(what) => {
+                    println!("[watchlist] auto-download: '{}' skipped, already in the library: {what}", item.filename);
+                    // Settled, like a grab: it isn't looked up on every pass,
+                    // nor downloaded once it has been watched and deleted.
+                    db.record_watchlist_grab(rel, &item.ftp_path, item.tmdb_id, &item.filename).ok();
+                    continue;
+                }
+            }
+        }
         if !pick.replaces.is_empty() {
             println!("[watchlist] auto-download: '{}' improves on {:?}", item.filename, pick.replaces);
         }
@@ -7965,6 +8078,9 @@ mod download_job_tests {
                 rusqlite::params![path, name, res, film().len() as i64],
             ).expect("index");
         }
+        fn name_title(&self, title: &str) {
+            self.db.conn().unwrap().execute("UPDATE media_items SET tmdb_title = ?1", [title]).expect("title");
+        }
         async fn pass(&self) {
             trigger_watchlist_auto_downloads(self.db.clone(), self.queue.clone(), None).await;
             self.until("queue idle", || self.queue.lock().unwrap().items.iter()
@@ -8034,6 +8150,75 @@ mod download_job_tests {
             "UPDATE media_items SET ftp_path = '/TV/missing/' || filename WHERE filename = ?1", [UHD]).expect("break");
         trigger_watchlist_auto_downloads(r.db.clone(), r.queue.clone(), None).await;
         r.until("failure", || r.queue.lock().unwrap().items.iter().any(|i| i.status == DownloadStatus::Error)).await;
+        assert_eq!(r.on_disk(), [HD]);
+    }
+
+    impl Rig {
+        fn another_program_puts(&self, path: &str) -> std::path::PathBuf {
+            let p = self.dir.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"theirs").unwrap();
+            p
+        }
+    }
+
+    #[tokio::test]
+    async fn an_episode_another_program_has_is_not_downloaded() {
+        let r = rig("follow-theirs", Behaviour::default(), 2).await;
+        r.follow(true);
+        let theirs = r.another_program_puts("TV Shows/Show (2024) {imdb-tt1}/Season 1/Show.S01E01.720p.mkv");
+        r.arrives(HD, "1080P");
+        r.name_title("Show");
+        r.pass().await;
+        assert!(r.listed().is_empty());
+        // Watched and deleted: it stays that way, better versions included.
+        std::fs::remove_file(theirs).unwrap();
+        r.arrives(UHD, "2160P");
+        r.name_title("Show");
+        r.pass().await;
+        assert!(r.listed().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_episode_on_its_way_elsewhere_waits_and_is_downloaded_if_it_never_comes() {
+        let r = rig("follow-arriving", Behaviour::default(), 2).await;
+        r.follow(true);
+        let part = r.another_program_puts("downloads/incomplete/Show.S01E01.1080p.WEB-DL.mkv.part");
+        r.arrives(HD, "1080P");
+        r.name_title("Show");
+        r.pass().await;
+        assert!(r.listed().is_empty());
+        std::fs::remove_file(part).unwrap();
+        r.pass().await;
+        assert_eq!(r.on_disk(), [HD]);
+    }
+
+    #[tokio::test]
+    async fn an_episode_already_in_plex_is_not_downloaded() {
+        use axum::{routing::get, Json, Router};
+        let plex = Router::new()
+            .route("/library/all", get(|| async { Json(serde_json::json!({ "MediaContainer": { "Metadata": [
+                { "ratingKey": "9", "title": "Otro nombre", "year": 2024, "Guid": [{ "id": "tmdb://7" }] }
+            ] } })) }))
+            .route("/library/metadata/{key}/allLeaves", get(|| async { Json(serde_json::json!({ "MediaContainer": { "Metadata": [
+                { "ratingKey": "10", "parentIndex": 1, "index": 1 }
+            ] } })) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, plex).await.ok(); });
+        let r = rig("follow-plex", Behaviour::default(), 2).await;
+        r.follow(true);
+        r.db.set_config_for_tests("plex_url", &base);
+        r.db.set_config_for_tests("plex_token", "t");
+        r.arrives(HD, "1080P");
+        r.name_title("Show");
+        r.pass().await;
+        assert!(r.listed().is_empty());
+        // A server that doesn't answer stops nothing.
+        server.abort();
+        let _ = server.await;
+        r.db.conn().unwrap().execute("DELETE FROM watchlist_grabbed", []).unwrap();
+        r.pass().await;
         assert_eq!(r.on_disk(), [HD]);
     }
 
