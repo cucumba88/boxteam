@@ -11,6 +11,7 @@ mod household;
 mod notices;
 mod push;
 mod omdb;
+mod other_copies;
 mod parser;
 #[cfg(test)]
 mod perf_bench;
