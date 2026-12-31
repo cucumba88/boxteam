@@ -40,6 +40,11 @@ import { GENRE_MAP } from "../utils/genres";
 import { folderPath, formatBytes, formatQuality, formatReleaseType, formatResolution } from "../lib/format";
 import Button from "./ui/Button";
 import IconButton from "./ui/IconButton";
+import CastStrip from "../features/people/CastStrip";
+import DirectorLine from "../features/people/DirectorLine";
+import { titleKind } from "../features/people/titleKey";
+import type { PersonRef } from "../features/people/types";
+import { useTitleCredits } from "../features/people/usePeople";
 import TrailerButton from "../features/trailers/TrailerButton";
 import WatchlistButton from "../features/watchlist/WatchlistButton";
 import type { AddWatchlistParams } from "../features/watchlist/types";
@@ -260,6 +265,8 @@ interface Props {
   downloadedBadgeMap: BadgeMap;
   /** Section label shown in the breadcrumb (e.g. "Series", "Documentaries"). */
   sectionLabel?: string;
+  /** Everything the library has of someone in the cast or the direction. */
+  onOpenPerson: (person: PersonRef) => void;
 }
 
 /**
@@ -290,11 +297,14 @@ export default function TVShowPage({
   isDownloadPending,
   downloadedBadgeMap,
   sectionLabel,
+  onOpenPerson,
 }: Props) {
   const [openingUrl, setOpeningUrl] = useState<string | null>(null);
   const isMobile = useIsMobile();
   const showTitle = getLocalizedTitle(show, language);
   const overview = useOverview(show, language);
+  const { credits, loading: creditsLoading } = useTitleCredits(show);
+  const cast = credits?.cast ?? [];
   const posterPath = getLocalizedPosterPath(show, language);
   const poster = posterPath ? `${TMDB_POSTER_W342}${posterPath}` : null;
   const ratingOrder = useRatingOrder();
@@ -783,6 +793,13 @@ export default function TVShowPage({
             </div>
           )}
 
+          <DirectorLine
+            directors={credits?.directors ?? []}
+            isSeries={titleKind(show) === "tv"}
+            language={language}
+            onOpenPerson={onOpenPerson}
+          />
+
           <div
             style={{
               display: "flex",
@@ -857,6 +874,16 @@ export default function TVShowPage({
             >
               {overview}
             </p>
+          </Section>
+        )}
+
+        {(creditsLoading || cast.length > 0) && (
+          <Section title={t(language, "people.cast")}>
+            <CastStrip
+              cast={creditsLoading ? null : cast}
+              language={language}
+              onOpenPerson={onOpenPerson}
+            />
           </Section>
         )}
 

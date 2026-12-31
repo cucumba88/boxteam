@@ -4,7 +4,10 @@ import type { MediaItem } from "../hooks/useIndexing";
 import { formSelectCompact } from "../lib/formStyles";
 import { formatReleaseType } from "../lib/format";
 import AppIcon from "./AppIcon";
+import FilterPill from "./FilterPill";
 import PlatformLogo from "./PlatformLogo";
+import PeopleFilter from "../features/people/PeopleFilter";
+import { usePeopleSearch } from "../features/people/usePeople";
 import type { AppLanguage } from "../utils/mediaLanguage";
 import { t } from "../utils/i18n";
 import { GENRE_LIST } from "../utils/genres";
@@ -187,75 +190,10 @@ function Section({
   );
 }
 
-// Compact pill-style chip, wraps horizontally with siblings
-function Pill({
-  label,
-  count,
-  active,
-  onClick,
-  icon,
-}: {
-  label: string;
-  count?: number;
-  active: boolean;
-  onClick: () => void;
-  /** Optional leading slot (e.g. a small platform SVG). Inherits chip text color. */
-  icon?: React.ReactNode;
-}) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <button
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 5,
-        padding: "5px 10px",
-        borderRadius: "var(--radius-full)",
-        border: active
-          ? "1px solid color-mix(in srgb, var(--color-primary) 55%, transparent)"
-          : `1px solid color-mix(in srgb, var(--color-border) ${hovered ? "100%" : "75%"}, transparent)`,
-        background: active
-          ? "color-mix(in srgb, var(--color-primary) 18%, transparent)"
-          : hovered
-            ? "color-mix(in srgb, var(--color-surface-2) 100%, transparent)"
-            : "color-mix(in srgb, var(--color-surface-2) 65%, transparent)",
-        color: active
-          ? "var(--color-primary)"
-          : hovered
-            ? "var(--color-text)"
-            : "var(--color-text-muted)",
-        fontSize: 12,
-        fontWeight: active ? 700 : 500,
-        cursor: "pointer",
-        transition:
-          "background 0.12s ease, border-color 0.12s ease, color 0.12s ease",
-        whiteSpace: "nowrap",
-      }}
-    >
-      {icon}
-      <span>{label}</span>
-      {count != null && (
-        <span
-          style={{
-            fontSize: 10,
-            fontWeight: 700,
-            color: active ? "var(--color-primary)" : "var(--color-text-muted)",
-            opacity: 0.8,
-          }}
-        >
-          {count}
-        </span>
-      )}
-    </button>
-  );
-}
-
 export default function FilterBar({
   filters,
   items,
+  section,
   language,
   searchInputRef,
   onChange,
@@ -265,6 +203,8 @@ export default function FilterBar({
 }: {
   filters: Filters;
   items: MediaItem[];
+  /** Library section on screen, null for all of it. */
+  section: string | null;
   language: AppLanguage;
   searchInputRef?: React.RefObject<HTMLInputElement | null>;
   onChange: (f: Filters) => void;
@@ -344,6 +284,7 @@ export default function FilterBar({
     filters.codec,
     filters.genre,
     filters.platform,
+    filters.person,
   ].filter(Boolean).length;
 
   const releaseTypeFilterOptions = releaseTypeOptions.filter(
@@ -381,6 +322,12 @@ export default function FilterBar({
       ),
     );
   const showGenreSection = genreOptions.length > 1 || !!filters.genre;
+
+  const [personQuery, setPersonQuery] = useState("");
+  const people = usePeopleSearch(personQuery, section);
+  // Nobody at all: TMDB has not been asked yet, or there is no key.
+  const showPeopleSection =
+    (people?.length ?? 0) > 0 || personQuery !== "" || !!filters.person;
 
   const set = (patch: Partial<Filters>) => onChange({ ...filters, ...patch });
 
@@ -445,6 +392,7 @@ export default function FilterBar({
               codec: "",
               genre: "",
               platform: "",
+              person: "",
             })
           }
           disabled={activeFilterCount === 0}
@@ -560,7 +508,7 @@ export default function FilterBar({
         >
           <div className="filter-pills">
             {releaseTypeFilterOptions.map((option) => (
-              <Pill
+              <FilterPill
                 key={option}
                 label={formatReleaseType(option)}
                 count={releaseTypeCounts.get(option) ?? 0}
@@ -584,7 +532,7 @@ export default function FilterBar({
         >
           <div className="filter-pills">
             {resolutionFilterOptions.map((option) => (
-              <Pill
+              <FilterPill
                 key={option.value}
                 label={option.label}
                 count={resolutionCounts.get(option.value) ?? 0}
@@ -606,7 +554,7 @@ export default function FilterBar({
         <Section label={t(language, "filter.hdr")} hasActive={!!filters.hdr}>
           <div className="filter-pills">
             {hdrFilterOptions.map((option) => (
-              <Pill
+              <FilterPill
                 key={option.value}
                 label={
                   "labelKey" in option
@@ -632,7 +580,7 @@ export default function FilterBar({
         >
           <div className="filter-pills">
             {codecFilterOptions.map((option) => (
-              <Pill
+              <FilterPill
                 key={option.value}
                 label={option.label}
                 count={codecCounts.get(option.value) ?? 0}
@@ -656,7 +604,7 @@ export default function FilterBar({
         >
           <div className="filter-pills">
             {genreOptions.map((g) => (
-              <Pill
+              <FilterPill
                 key={g.id}
                 label={t(language, g.i18nKey as never)}
                 count={genreCounts.get(g.id) ?? 0}
@@ -672,6 +620,24 @@ export default function FilterBar({
         </Section>
       )}
 
+      {/* Cast and direction */}
+      {showPeopleSection && (
+        <Section
+          label={t(language, "people.filter")}
+          hasActive={!!filters.person}
+        >
+          <PeopleFilter
+            value={filters.person}
+            onChange={(person) => set({ person })}
+            query={personQuery}
+            onQueryChange={setPersonQuery}
+            people={people}
+            items={items}
+            language={language}
+          />
+        </Section>
+      )}
+
       {/* Platform (streaming service) */}
       {showPlatformSection && (
         <Section
@@ -680,7 +646,7 @@ export default function FilterBar({
         >
           <div className="filter-pills">
             {platformOptions.map((p) => (
-              <Pill
+              <FilterPill
                 key={p.id}
                 icon={<PlatformLogo providerId={p.id} size={16} />}
                 label={p.name}

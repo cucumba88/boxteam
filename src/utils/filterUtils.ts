@@ -8,6 +8,8 @@ export interface Filters {
   genre: string;
   /** TMDB watch-provider id as string (e.g. "8" for Netflix). */
   platform: string;
+  /** TMDB id of someone in the cast or the direction, as string. */
+  person: string;
   sort: string;
 }
 
