@@ -1286,6 +1286,9 @@ impl Db {
         crate::stats::migrate(conn)?;
         conn.execute_batch(crate::recommend::TABLES_SQL)?;
         conn.execute_batch(crate::people::TABLES_SQL)?;
+        if let Err(e) = Self::repair_names_in_other_alphabets(conn) {
+            eprintln!("[people] names in other alphabets not repaired: {e}");
+        }
         Self::migrate_peticiones_to_accounts(conn)?;
 
         // One-time backfill: seed grab-history from already-completed downloads
@@ -1296,6 +1299,16 @@ impl Db {
         }
 
         Ok(())
+    }
+
+    /// Runs once: see `people::ask_again_other_alphabets`.
+    fn repair_names_in_other_alphabets(conn: &Connection) -> Result<(), String> {
+        let migration_id = "people_names_other_alphabets_v1";
+        if Self::migration_applied(conn, migration_id)? {
+            return Ok(());
+        }
+        crate::people::ask_again_other_alphabets(conn).map_err(|e| e.to_string())?;
+        Self::mark_migration_applied(conn, migration_id)
     }
 
     /// Seeds `watchlist_grabbed` from the persisted `downloads_state` completed
