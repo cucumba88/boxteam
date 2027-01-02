@@ -1,3 +1,5 @@
+import { countriesText, joinNames, type Place } from "../../utils/countries";
+
 /** hd = 1080p, uhd = 2160p. */
 export type PeticionQuality = "hd" | "uhd";
 
@@ -53,9 +55,12 @@ export interface Peticion {
    *  rent = only to rent or buy, none = an old title no platform has. */
   release_state?: "future" | "stream" | "rent" | "none" | null;
   platforms?: string[];
+  /** The same with their countries; older servers don't send it. */
+  platforms_at?: Place[];
   /** Where a future one comes out: ["cinema"], or platforms spelled as in
    *  `platforms`. Empty, or absent on older servers: not known. */
   premiere?: string[];
+  premiere_at?: Place[];
   /** Only the owner and admins get it. */
   voters?: PeticionVoter[];
   /** Asked through an admin's account and still without their yes: only this
@@ -177,7 +182,7 @@ export function monthsTo(month: string, now = new Date()): number {
 
 /** How long is left next to a date that is already in sight. Cinemas are
  *  said: the days alone read as «then I can watch it at home». */
-export function releaseCountdown(r: Pick<Peticion, "release_date" | "premiere">, es: boolean, now = new Date()): string {
+export function releaseCountdown(r: Pick<Peticion, "release_date" | "premiere" | "premiere_at">, es: boolean, now = new Date()): string {
   const at = releaseDay(r.release_date);
   if (!at) return es ? "Aún sin anunciar" : "Not announced yet";
   const days = daysTo(at, now);
@@ -210,26 +215,41 @@ export function agendaOf<T extends Pick<Peticion, "release_date">>(requests: T[]
 
 /** The server's spelling of a platform (TMDB's) → the name people use, which
  *  is also the one the bundled logos go by. */
-const PLATFORM_NAMES: Record<string, string> = { "disney plus": "Disney+", "amazon prime video": "Prime Video" };
+const PLATFORM_NAMES: Record<string, string> = {
+  "disney plus": "Disney+",
+  "amazon prime video": "Prime Video",
+  "paramount plus": "Paramount+",
+  "peacock premium": "Peacock",
+};
 
 export function platformName(name: string): string {
   return PLATFORM_NAMES[name.trim().toLowerCase()] ?? name.trim();
 }
 
-function listOf(all: string[], es: boolean): string {
-  const names = all.map(platformName);
-  return names.length > 1 ? `${names.slice(0, -1).join(", ")} ${es ? "y" : "and"} ${names[names.length - 1]}` : names[0];
+/** Platforms with their countries, or their bare names from an older server. */
+export function placesOf(names: string[] | undefined, at: Place[] | undefined): Place[] {
+  return at?.length ? at : (names ?? []).map((name) => ({ name, countries: [], total: 0 }));
+}
+
+/** "Netflix (España y 33 países más) y Hulu (Estados Unidos)"; the country
+ *  once when it is the same for all: "Netflix y Filmin (España)". */
+function listOf(all: Place[], es: boolean): string {
+  const where = all.map((p) => countriesText(p, es));
+  const names = all.map((p) => platformName(p.name));
+  const shared = where.every((w) => w === where[0]);
+  const list = joinNames(shared ? names : names.map((n, i) => (where[i] ? `${n} (${where[i]})` : n)), es);
+  return shared && where[0] ? `${list} (${where[0]})` : list;
 }
 
 /** Where a future one comes out: cinemas, the platforms, or null when nobody said. */
-export function premiereOf(r: Pick<Peticion, "premiere">): { cinema: boolean; platforms: string[] } | null {
-  const at = r.premiere ?? [];
+export function premiereOf(r: Pick<Peticion, "premiere" | "premiere_at">): { cinema: boolean; platforms: Place[] } | null {
+  const at = placesOf(r.premiere, r.premiere_at);
   if (at.length === 0) return null;
-  return at.includes("cinema") ? { cinema: true, platforms: [] } : { cinema: false, platforms: at };
+  return at.some((p) => p.name === "cinema") ? { cinema: true, platforms: [] } : { cinema: false, platforms: at };
 }
 
 /** The same in words: "En cines", "En Netflix y Max". */
-export function premiereWhere(r: Pick<Peticion, "premiere">, es: boolean): string | null {
+export function premiereWhere(r: Pick<Peticion, "premiere" | "premiere_at">, es: boolean): string | null {
   const at = premiereOf(r);
   if (!at) return null;
   if (at.cinema) return es ? "En cines" : "In cinemas";
@@ -241,12 +261,12 @@ export function premiereWhere(r: Pick<Peticion, "premiere">, es: boolean): strin
  *  `logos`: platforms to draw before it, in place of their names. `said`: all
  *  of it in words. Once out it is still on no platform, and says only that. */
 export function releaseLine(
-  r: Pick<Peticion, "release_date" | "premiere">,
+  r: Pick<Peticion, "release_date" | "premiere" | "premiere_at">,
   es: boolean,
   now = new Date(),
-): { words: [string, string?]; short: string; logos: string[]; said: string } {
+): { words: [string, string?]; short: string; logos: Place[]; said: string } {
   const at = releaseDay(r.release_date);
-  const line = (words: [string, string?], short: string, logos: string[] = [], said = words.join(" ")) => ({ words, short, logos, said });
+  const line = (words: [string, string?], short: string, logos: Place[] = [], said = words.join(" ")) => ({ words, short, logos, said });
   if (!at) return line([es ? "Sin fecha de estreno" : "No release date"], es ? "Sin fecha" : "No date");
   const days = daysTo(at, now);
   if (days < 0) return es ? line(["Aún sin plataforma"], "Sin plataforma") : line(["Not on any platform", "yet"], "No platform");
@@ -281,7 +301,7 @@ export function statusWord(r: Pick<Peticion, "status" | "waiting">, es: boolean)
 
 /** All a card says, for who doesn't see it: its poster drops what doesn't fit. */
 export function cardSummary(
-  r: Pick<Peticion, "status" | "waiting" | "votes" | "votes_hd" | "votes_uhd" | "release_state" | "release_date" | "platforms" | "premiere">,
+  r: Pick<Peticion, "status" | "waiting" | "votes" | "votes_hd" | "votes_uhd" | "release_state" | "release_date" | "platforms" | "platforms_at" | "premiere" | "premiere_at">,
   es: boolean,
   autodl: boolean,
   now = new Date(),
@@ -314,7 +334,7 @@ export function byRelease<T extends Pick<Peticion, "release_date">>(requests: T[
  *  out is not being on a platform: it never lets that be understood.
  *  null = nothing to say. */
 export function releaseText(
-  r: Pick<Peticion, "status" | "release_state" | "release_date" | "platforms" | "premiere">,
+  r: Pick<Peticion, "status" | "release_state" | "release_date" | "platforms" | "platforms_at" | "premiere" | "premiere_at">,
   es: boolean,
   now = new Date(),
 ): string | null {
@@ -342,9 +362,9 @@ export function releaseText(
       : `Comes out on ${day}. Nobody knows yet when it will reach a platform.`;
   }
   if (r.release_state === "none") return es ? "Ahora mismo no está en ninguna plataforma." : "Not on any platform right now.";
-  const names = r.platforms ?? [];
-  if (names.length === 0) return null;
-  const list = listOf(names, es);
+  const places = placesOf(r.platforms, r.platforms_at);
+  if (places.length === 0) return null;
+  const list = listOf(places, es);
   if (r.release_state === "rent") return es ? `Para alquilar o comprar en ${list}.` : `To rent or buy on ${list}.`;
   return es ? `En ${list}.` : `On ${list}.`;
 }

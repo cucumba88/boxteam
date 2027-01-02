@@ -665,6 +665,7 @@ try {
   });
 
   // ── Titles no platform has yet ──
+  const place = (name, countries, total = countries.length) => ({ name, countries, total });
   const future = (id, type, title, year, season, status, by, release_date, premiere) =>
     req(id, type, title, year, season, status, by, 3, 1, false, { release_state: "future", release_date, ...(premiere && { premiere }) });
   requests.push(
@@ -672,26 +673,28 @@ try {
     future(15, "tv", "Mar de fondo", 2099, 3, "accepted", "javi", "2099-05-02", ["Netflix"]),
     // An older server says nothing about where.
     future(16, "movie", "Niebla", 2099, null, "accepted", "javi", "2099-07-01"),
+    { ...future(17, "movie", "Cabo Frío", 2099, null, "pending", "marta", "2099-08-09", ["Hulu"]), premiere_at: [place("Hulu", ["US"])] },
     future(7, "tv", "Puerto Norte", 2026, 2, "accepted", "javi", "2026-10-22", ["cinema"]),
     future(12, "movie", "Costa de hielo", 2028, null, "accepted", "laura", null, []),
-    req(8, "movie", "El último tren", 2026, null, "pending", "laura", 6, 1, false, { release_state: "stream", release_date: "2026-10-02", platforms: ["Netflix", "Filmin"] }),
+    req(8, "movie", "El último tren", 2026, null, "pending", "laura", 6, 1, false, { release_state: "stream", release_date: "2026-10-02", platforms: ["Netflix", "Filmin"], platforms_at: [place("Netflix", ["ES", "US", "GB"], 34), place("Filmin", ["ES"])] }),
+    req(18, "movie", "Línea de costa", 2026, null, "pending", "laura", 6, 1, false, { release_state: "stream", release_date: "2026-11-20", platforms: ["Hulu", "Crave"], platforms_at: [place("Hulu", ["US"]), place("Crave", ["CA"])] }),
     req(9, "movie", "Ciudad de sal", 2026, null, "pending", "laura", 5, 1, false, { release_state: "rent", release_date: "2026-11-02", platforms: ["Rakuten TV", "Apple TV"] }),
     req(10, "movie", "Tierra quemada", 2025, null, "pending", "javi", 4, 1, false, { release_state: "stream", release_date: "2025-11-02", platforms: ["Tele Barrio"] }),
     req(11, "movie", "Humo blanco", 1998, null, "pending", "javi", 4, 1, false, { release_state: "none", release_date: "1998-11-02", platforms: [] }),
     req(14, "movie", "Solo la pido yo", 2020, null, "pending", "pablo", 1, 1, true),
   );
-  for (const r of requests.slice(-10)) known.add(r.title);
+  for (const r of requests.slice(-12)) known.add(r.title);
   await page.goto(`http://localhost:${port}/peticiones`);
   await cardOf("El último tren").waitFor();
   const mark = (title) => cardOf(title).locator("[data-peticion-future]");
   await check("«Futuras» shows only what is not out yet, when and where it comes out, and its state", async () => {
-    assert.equal((await chip("Futuras").innerText()).replace(/\D/g, ""), "5");
+    assert.equal((await chip("Futuras").innerText()).replace(/\D/g, ""), "6");
     await chip("Futuras").click();
     // The calendar comes first; the posters are one click away.
     await page.locator("[data-agenda-group]").first().waitFor();
     await toView("Carteles");
     // By release: not out yet (no date last), then the ones already out.
-    assert.deepEqual(await titles(), ["La odisea del faro", "Mar de fondo", "Niebla", "Costa de hielo", "Puerto Norte"]);
+    assert.deepEqual(await titles(), ["La odisea del faro", "Mar de fondo", "Niebla", "Cabo Frío", "Costa de hielo", "Puerto Norte"]);
     assert.equal(await page.getByLabel("Ordenar por", { exact: true }).inputValue(), "release");
     // One list, drawn as in «Resueltas».
     assert.equal(await page.locator(".peticiones-grid").count(), 1);
@@ -703,6 +706,9 @@ try {
     assert.deepEqual(await mark("Mar de fondo").locator("img").evaluateAll((l) => l.map((i) => i.alt)), ["Netflix"]);
     assert.match(await nameOf("Mar de fondo"), /^Ver la petición de Mar de fondo · T03\. En Netflix 2 may 2099 · Aceptada · 1 voto$/);
     assert.equal(await text("Niebla"), "Estreno 1 jul 2099");
+    // In another country, its code goes by the logo.
+    assert.equal(await text("Cabo Frío"), "Hu US 9 ago 2099");
+    assert.match(await nameOf("Cabo Frío"), /En Hulu \(Estados Unidos\) 9 ago 2099/);
     assert.equal(await text("Costa de hielo"), "Sin fecha de estreno");
     // Out is not on a platform: it only says what is still missing.
     assert.equal(await text("Puerto Norte"), "Aún sin plataforma");
@@ -718,7 +724,7 @@ try {
   await check("«Futuras» as a calendar: by month, undated and out at the end, with where each comes out", async () => {
     await toView("Calendario");
     const groups = page.locator("[data-agenda-group]");
-    assert.deepEqual(await groups.evaluateAll((l) => l.map((g) => g.getAttribute("aria-label"))), ["Marzo 2099", "Mayo 2099", "Julio 2099", "Sin fecha de estreno", "Aún sin plataforma"]);
+    assert.deepEqual(await groups.evaluateAll((l) => l.map((g) => g.getAttribute("aria-label"))), ["Marzo 2099", "Mayo 2099", "Julio 2099", "Agosto 2099", "Sin fecha de estreno", "Aún sin plataforma"]);
     assert.equal(await page.getByLabel("Ordenar por", { exact: true }).count(), 0);
     assert.deepEqual(await overflow(), [0, 0]);
     await page.waitForTimeout(400);
@@ -732,9 +738,10 @@ try {
     await onNetflix.getByText("En Netflix").waitFor();
     assert.equal(await onNetflix.locator(".agenda-where img").getAttribute("alt"), "Netflix");
     assert.equal(await page.locator('[data-agenda-group="2099-07"] .agenda-where').count(), 0);
+    await page.locator('[data-agenda-group="2099-08"]').getByText("En Hulu (Estados Unidos)").waitFor();
     await page.locator('[data-agenda-group="released"]').getByText("Ya se estrenaron, pero todavía no están en ninguna plataforma.").waitFor();
     const out = page.locator('[data-agenda-group="released"] button', { hasText: "Puerto Norte · T02" });
-    await out.getByText("Se estrenó en cines el 22 oct · aún sin plataforma").waitFor();
+    await out.getByText(/^Se estrenó en cines el 22 oct( 2026)? · aún sin plataforma$/).waitFor();
     await out.click();
     await dialog.getByText("Futura", { exact: true }).waitFor();
     await dialog.getByText("Se estrenó en cines el 22 de octubre de 2026 y aún no está en ninguna plataforma.").waitFor();
@@ -766,6 +773,10 @@ try {
     await chip("Abiertas").click();
     const at = (title) => cardOf(title).locator("[data-peticion-platforms]");
     assert.deepEqual(await at("El último tren").locator("img").evaluateAll((l) => l.map((i) => i.alt)), ["Netflix", "Filmin"]);
+    assert.equal((await at("El último tren").innerText()).trim(), "ES");
+    assert.match(await nameOf("El último tren"), /En Netflix \(España y 33 países más\) y Filmin \(España\)$/);
+    assert.match(await nameOf("Línea de costa"), /En Hulu \(Estados Unidos\) y Crave \(Canadá\)$/);
+    assert.equal(await at("Línea de costa").locator("[data-peticion-country=US]").count(), 1);
     assert.equal((await at("Ciudad de sal").locator("span").innerText()).trim(), "Alquiler");
     assert.equal(await at("Ciudad de sal").locator("img").count(), 2);
     assert.equal((await at("Tierra quemada").innerText()).trim(), "Tele Barrio");
@@ -796,7 +807,7 @@ try {
     }
     await chip("Abiertas").click();
     await openDetails("El último tren");
-    await dialog.getByText("En Netflix y Filmin.").waitFor();
+    await dialog.getByText("En Netflix (España y 33 países más) y Filmin (España).").waitFor();
     await page.waitForTimeout(300);
     await shot("13-ficha-plataformas");
     await closeDetails();

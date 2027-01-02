@@ -3,6 +3,8 @@ import { Bookmark, Check, Inbox, Info, Star } from "lucide-react";
 import Button from "../../components/ui/Button";
 import { quickActionOf, type QuickAction } from "./DiscoverCard";
 import { releaseChip, yearOf } from "./discoverState";
+import { countriesShort } from "../../utils/countries";
+import { PROVIDER_BY_ID } from "../../utils/providers";
 import PlatformBadge, { visibleProviders } from "./PlatformBadge";
 import {
   DISCOVER_PLATFORMS,
@@ -50,8 +52,9 @@ export default function DiscoverHero({
   if (!item || !status) return null;
 
   const year = yearOf(item.release_date);
-  const platform = visibleProviders(item.providers, providers, DISCOVER_PLATFORMS)[0];
-  const platformName = platform ? providers.get(platform)?.provider_name : undefined;
+  const platform = visibleProviders(item, providers, DISCOVER_PLATFORMS)[0];
+  const platformName = platform ? (providers.get(platform)?.provider_name ?? PROVIDER_BY_ID.get(platform)?.name) : undefined;
+  const country = platform ? item.countries?.[platform] : undefined;
   const chip = releaseChip(item, today, es);
   const action = quickActionOf(status, "recent", canRequest);
   const primary = {
@@ -123,7 +126,7 @@ export default function DiscoverHero({
             {platform && (
               <span style={{ ...pill, background: "rgba(0,0,0,0.55)", border: "1px solid rgba(255,255,255,0.18)" }}>
                 <PlatformBadge providerId={platform} providers={providers} size={20} />
-                {platformName}
+                {[platformName, country && countriesShort(country, es)].filter(Boolean).join(" · ")}
               </span>
             )}
             {chip && (

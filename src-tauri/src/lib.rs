@@ -35,6 +35,7 @@ mod tvdb;
 mod uploads;
 #[cfg(test)]
 mod test_ftp;
+mod watch;
 mod watchlist_quality;
 mod web;
 

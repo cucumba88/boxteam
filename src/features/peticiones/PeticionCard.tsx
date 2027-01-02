@@ -19,7 +19,8 @@ import { canAutodl } from "./autodl";
 import PlatformBadge from "../discover/PlatformBadge";
 import type { DiscoverProvider } from "../discover/types";
 import { PROVIDER_LIST } from "../../utils/providers";
-import { cardSummary, isFuture, isLastVote, isOpen, platformIds, qualityBadges, releaseLine, releaseText, statusWord, type Peticion, type PeticionStatus } from "./types";
+import { countryCodes, type Place } from "../../utils/countries";
+import { cardSummary, isFuture, isLastVote, isOpen, placesOf, platformIds, qualityBadges, releaseLine, releaseText, statusWord, type Peticion, type PeticionStatus } from "./types";
 
 export const TMDB_IMG = "https://image.tmdb.org/t/p/w342";
 
@@ -103,14 +104,30 @@ export function FuturePill({ es }: { es: boolean }) {
   );
 }
 
-/** Platforms by name as their logos; the ones nobody knows are left out. */
-export function PlatformLogos({ names, providers, size, max }: { names: string[]; providers: Map<number, DiscoverProvider>; size: number; max: number }) {
-  const ids = platformIds(names, [...[...providers.values()].map((p) => ({ id: p.provider_id, name: p.provider_name })), ...PROVIDER_LIST]);
+/** The platforms with a logo, each once; the ones nobody knows are left out. */
+function withLogo(places: Place[], providers: Map<number, DiscoverProvider>): (Place & { id: number })[] {
+  const known = [...[...providers.values()].map((p) => ({ id: p.provider_id, name: p.provider_name })), ...PROVIDER_LIST];
+  const found = places.flatMap((p) => platformIds([p.name], known).map((id) => ({ ...p, id })));
+  return found.filter((p, i) => found.findIndex((other) => other.id === p.id) === i);
+}
+
+/** Platforms by name as their logos, each with its country's code unless the
+ *  next one shares it. `codes` off: where the words next to them say it. */
+export function PlatformLogos({ places, providers, size, max, codes = true }: { places: Place[]; providers: Map<number, DiscoverProvider>; size: number; max: number; codes?: boolean }) {
+  const shown = withLogo(places, providers).slice(0, max);
+  const code = countryCodes(shown);
   return (
     <>
-      {ids.slice(0, max).map((id) => (
-        <PlatformBadge key={id} providerId={id} providers={providers} size={size} />
-      ))}
+      {shown.map(({ id }, i) => {
+        const logo = <PlatformBadge key={id} providerId={id} providers={providers} size={size} />;
+        if (!codes || !code[i]) return logo;
+        return (
+          <span key={id} data-peticion-country={code[i]} style={{ display: "inline-flex", alignItems: "center", gap: 3, flex: "none" }}>
+            {logo}
+            {code[i]}
+          </span>
+        );
+      })}
     </>
   );
 }
@@ -121,14 +138,15 @@ const MAX_LOGOS = 3;
 /** Where an open request can be watched now. Each logo is its own piece of the
  *  line and «Alquiler» goes before them: when not all fit, the word stays. */
 function Platforms({ r, es, providers }: { r: Peticion; es: boolean; providers: Map<number, DiscoverProvider> }) {
-  const names = r.platforms ?? [];
-  if (!isOpen(r.status) || isFuture(r) || names.length === 0) return null;
-  const known = platformIds(names, [...[...providers.values()].map((p) => ({ id: p.provider_id, name: p.provider_name })), ...PROVIDER_LIST]).length > 0;
-  const text = [r.release_state === "rent" && (es ? "Alquiler" : "Rent"), !known && names[0]].filter(Boolean).join(" · ");
+  const places = placesOf(r.platforms, r.platforms_at);
+  if (!isOpen(r.status) || isFuture(r) || places.length === 0) return null;
+  const known = withLogo(places, providers).length > 0;
+  const unknown = !known && [places[0].name, places[0].countries[0]].filter(Boolean).join(" ");
+  const text = [r.release_state === "rent" && (es ? "Alquiler" : "Rent"), unknown].filter(Boolean).join(" · ");
   return (
     <span data-peticion-platforms title={releaseText(r, es) ?? undefined} className="peticion-platforms">
       {text && <span>{text}</span>}
-      <PlatformLogos names={names} providers={providers} size={18} max={MAX_LOGOS} />
+      <PlatformLogos places={places} providers={providers} size={18} max={MAX_LOGOS} />
     </span>
   );
 }
@@ -216,7 +234,7 @@ export default function PeticionCard({ r, providers, rank, es, ftp, busy, autodl
             {release && (
               <span className="peticion-release" data-peticion-future title={releaseText(r, es) ?? undefined}>
                 {/* Where it comes out, when it is a platform; else the calendar. */}
-                {release.logos.length > 0 ? <PlatformLogos names={release.logos} providers={providers} size={16} max={2} /> : <CalendarClock size={13} strokeWidth={2.4} />}
+                {release.logos.length > 0 ? <PlatformLogos places={release.logos} providers={providers} size={16} max={2} /> : <CalendarClock size={13} strokeWidth={2.4} />}
                 <span className="peticion-fit peticion-wide">
                   <span>{release.words[0]}</span>
                   {release.words[1] && <span>{release.words[1]}</span>}

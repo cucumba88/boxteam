@@ -51,16 +51,17 @@ await new Promise((r) => server.listen(port, r));
 // 37 (Showtime) has no TMDB logo: it must keep the simple-icons glyph.
 const WITH_LOGO = [119, 149, 1899];
 const NO_LOGO = 37;
-const film = (id, title, providers) => ({
+const film = (id, title, providers, countries = null) => ({
   id, title, year: 2025, tmdb_id: 900000 + id, tmdb_type: "movie", media_type: "movie",
   tmdb_title: title, indexed_at: "2026-01-01", resolution: "2160p", codec: "x265",
   ftp_path: `/media/Movies/${title}.2025.2160p.mkv`, filename: `${title}.2025.2160p.mkv`, size_bytes: 12e9,
-  tmdb_genres: [28, 878, 12], tmdb_watch_providers: providers,
+  tmdb_genres: [28, 878, 12], tmdb_watch_providers: providers, tmdb_watch_countries: countries,
 });
 const media = [
   film(1, "El Faro del Sur", [...WITH_LOGO, NO_LOGO]),
   film(2, "La Marea Roja", [8, 337]),
   film(3, "Los Ecos", [350, 63]),
+  film(4, "Cabo Frío", [15], { 15: { countries: ["US"], total: 1 } }),
 ];
 const STATIC = {
   "/api/server-info": { bootstrap_required: false, has_config: true },
@@ -100,7 +101,7 @@ const check = async (name, fn) => {
     console.log(`FAIL ${name}\n     ${e.message.split("\n")[0]}`);
   }
 };
-const chip = (name) => page.locator(`span[title="${name}"]`).first();
+const chip = (name) => page.locator(`span[title^="${name} ("]`).first();
 
 try {
   await page.goto(`http://localhost:${port}/peliculas/${media[0].tmdb_id}`);
@@ -122,6 +123,17 @@ try {
   await check("detail: a platform without a TMDB logo keeps its icon", async () => {
     assert.equal(await chip("Showtime").locator("img").count(), 0);
     assert.equal(await chip("Showtime").locator("svg").count(), 1);
+  });
+
+  await check("detail: each platform says its country", async () => {
+    // Looked up when only Spain counted.
+    assert.equal((await chip("Max").innerText()).trim(), "Max · España");
+    await page.goto(`http://localhost:${port}/peliculas/${media[3].tmdb_id}`);
+    await chip("Hulu").waitFor();
+    assert.match(await chip("Hulu").innerText(), /Hulu · Estados Unidos$/);
+    if (shots) await page.screenshot({ path: join(shots, "04-detail-other-country.png") });
+    await page.goto(`http://localhost:${port}/peliculas/${media[0].tmdb_id}`);
+    await chip("Max").waitFor();
   });
 
   await check("logos come from the app bundle, not the network", async () => {

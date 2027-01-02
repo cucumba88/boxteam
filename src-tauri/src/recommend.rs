@@ -129,7 +129,7 @@ fn poster_path(raw: Option<String>) -> Option<String> {
 fn library(c: &Connection) -> rusqlite::Result<HashMap<String, LibraryItem>> {
     let mut stmt = c.prepare(
         "SELECT tmdb_type, tmdb_id, MAX(tmdb_title), MAX(tmdb_release_date), MAX(tmdb_poster), MAX(tmdb_rating),
-                MAX(tmdb_overview), MAX(tmdb_genres), MAX(tmdb_watch_providers)
+                MAX(tmdb_overview), MAX(tmdb_genres), MAX(tmdb_watch_providers), MAX(tmdb_watch_countries)
          FROM media_items WHERE tmdb_id > 0 AND tmdb_type IN ('movie', 'tv') AND tmdb_title IS NOT NULL
          GROUP BY tmdb_type, tmdb_id",
     )?;
@@ -151,6 +151,7 @@ fn library(c: &Connection) -> rusqlite::Result<HashMap<String, LibraryItem>> {
                 overview: r.get(6)?,
                 popularity: 0.0,
                 providers: ids(r.get(8)?),
+                countries: r.get::<_, Option<String>>(9)?.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default(),
                 season: None,
                 episode: None,
                 new_series: false,

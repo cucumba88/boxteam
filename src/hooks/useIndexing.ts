@@ -2,6 +2,7 @@ import { accountOf } from "../features/accounts/accountItems";
 import { ACCOUNT_REMOVED_EVENT } from "../features/accounts/accountsStore";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import type { Countries } from "../utils/countries";
 import type { LogEntry } from "../components/ActivityLog";
 import { call, connectWs, isTauri } from "../lib/transport";
 import { getMedia, invalidateMedia } from "../lib/mediaCache";
@@ -53,6 +54,8 @@ export interface MediaItem {
   tmdb_overview_en?: string;
   tmdb_genres?: number[] | string;
   tmdb_watch_providers?: number[] | string;
+  /** Countries of each platform, by its id. Without them, they are Spain's. */
+  tmdb_watch_countries?: Record<string, Countries> | null;
   indexed_at?: string;
   metadata_at?: string;
   imdb_rating?: number;
