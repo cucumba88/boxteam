@@ -28,8 +28,7 @@ import {
 } from "../utils/mediaLanguage";
 import { t } from "../utils/i18n";
 import { GENRE_MAP } from "../utils/genres";
-import { PROVIDER_BY_ID, parseProviders } from "../utils/providers";
-import PlatformLogo from "./PlatformLogo";
+import { useItemPlatforms } from "../features/library/itemPlatforms";
 import { folderPath, formatBytes } from "../lib/format";
 import {
   allAvailableRatings,
@@ -137,9 +136,7 @@ export default function DetailPanel({
       .filter(Boolean)
       .map((key) => t(language, key as never));
   })();
-  const watchProviders = parseProviders(item.tmdb_watch_providers).filter((id) =>
-    PROVIDER_BY_ID.has(id),
-  );
+  const { platforms, logo: platformLogo } = useItemPlatforms(item, language === "es");
   const searchTitle =
     item.tmdb_title_en ?? item.tmdb_title ?? item.title ?? title;
   const searchQuery = [
@@ -380,21 +377,19 @@ export default function DetailPanel({
                   {g}
                 </span>
               ))}
-              {watchProviders.map((id) => {
-                const provider = PROVIDER_BY_ID.get(id);
-                if (!provider) return null;
+              {platforms.map(({ id, label, title }) => {
                 return (
                   <span
                     key={`provider-${id}`}
-                    title={`${t(language, "detail.availableOn")} ${provider.name}`}
+                    title={`${t(language, "detail.availableOn")} ${title}`}
                     style={{
                       ...metaPill,
                       gap: 5,
                       color: "var(--color-text)",
                     }}
                   >
-                    <PlatformLogo providerId={id} size={15} />
-                    <span>{provider.name}</span>
+                    {platformLogo(id, 15)}
+                    <span>{label}</span>
                   </span>
                 );
               })}

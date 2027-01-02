@@ -75,7 +75,8 @@ function single(kind, media, provider) {
       vote_average: kind === "upcoming" ? null : 5 + ((id * 7) % 45) / 10,
       overview: `Sinopsis de prueba de «${TITLE(id)}». Una historia inventada para comprobar Descubrir sin datos reales.`,
       popularity: 100 - i,
-      providers,
+      // The fifth is only in another country.
+      ...(i === 4 && !provider ? { providers: [15], countries: { 15: { countries: ["US"], total: 1 } } } : { providers, countries: Object.fromEntries(providers.map((p) => [p, { countries: ["ES", "US", "GB"], total: 20 }])) }),
       season: episode?.[0] ?? null,
       episode: episode?.[1] ?? null,
       new_series: episode?.[0] === 1 && episode?.[1] === 1,

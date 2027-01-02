@@ -1,6 +1,6 @@
 import PlatformLogo, { bundledLogoUrl } from "../../components/PlatformLogo";
 import { PROVIDER_BY_ID } from "../../utils/providers";
-import { TMDB_LOGO, type DiscoverProvider } from "./types";
+import { TMDB_LOGO, type DiscoverItem, type DiscoverProvider } from "./types";
 
 interface PlatformBadgeProps {
   providerId: number;
@@ -57,7 +57,11 @@ export default function PlatformBadge({ providerId, providers, size }: PlatformB
 }
 
 /** A title's platforms that the page knows (the chips), each once, in
- *  chip order. Others (rentals, niche services) aren't shown on posters. */
-export function visibleProviders(ids: number[] | undefined, _providers: Map<number, DiscoverProvider>, order: number[]): number[] {
-  return order.filter((id) => ids?.includes(id));
+ *  chip order. Others (niche services) aren't shown on posters, except for a
+ *  title that only other countries have: it would look like nobody has it. */
+export function visibleProviders(item: Pick<DiscoverItem, "providers" | "countries">, providers: Map<number, DiscoverProvider>, order: number[]): number[] {
+  const ids = item.providers ?? [];
+  const known = order.filter((id) => ids.includes(id));
+  if (known.length > 0) return known;
+  return ids.filter((id) => providers.has(id) && item.countries?.[id] && item.countries[id].countries[0] !== "ES");
 }

@@ -40,8 +40,7 @@ import {
 import RatingSourceLogo from "./RatingSourceLogo";
 import { t } from "../utils/i18n";
 import { GENRE_MAP } from "../utils/genres";
-import { PROVIDER_BY_ID, parseProviders } from "../utils/providers";
-import PlatformLogo from "./PlatformLogo";
+import { useItemPlatforms } from "../features/library/itemPlatforms";
 import {
   folderPath,
   formatBytes,
@@ -171,13 +170,7 @@ export default function DetailPage({
       .map((key) => t(language, key as never));
   }, [item.tmdb_genres, language]);
 
-  const watchProviders = useMemo(
-    () =>
-      parseProviders(item.tmdb_watch_providers).filter((id) =>
-        PROVIDER_BY_ID.has(id),
-      ),
-    [item.tmdb_watch_providers],
-  );
+  const { platforms, logo: platformLogo } = useItemPlatforms(item, language === "es");
 
   const langs =
     item.languages
@@ -699,7 +692,7 @@ export default function DetailPage({
           )}
 
           {/* Streaming platforms */}
-          {watchProviders.length > 0 && (
+          {platforms.length > 0 && (
             <div
               style={{
                 display: "flex",
@@ -719,13 +712,11 @@ export default function DetailPage({
               >
                 {t(language, "detail.availableOn")}
               </span>
-              {watchProviders.map((id) => {
-                const provider = PROVIDER_BY_ID.get(id);
-                if (!provider) return null;
+              {platforms.map(({ id, label, title }) => {
                 return (
                   <span
                     key={`provider-${id}`}
-                    title={provider.name}
+                    title={title}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
@@ -741,8 +732,8 @@ export default function DetailPage({
                       fontWeight: 600,
                     }}
                   >
-                    <PlatformLogo providerId={id} size={18} />
-                    <span>{provider.name}</span>
+                    {platformLogo(id, 18)}
+                    <span>{label}</span>
                   </span>
                 );
               })}

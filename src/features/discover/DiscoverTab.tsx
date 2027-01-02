@@ -64,7 +64,7 @@ interface DiscoverTabProps {
   onOpenPeticionesSettings: () => void;
 }
 
-/** "Descubrir": what's just come out, what's trending in Spain, what's
+/** "Descubrir": what's just come out, what's trending, what's
  *  coming and the best rated, for every platform or one, marked with what
  *  the user already has and with a one-tap action on each poster. */
 export default function DiscoverTab({
@@ -194,7 +194,7 @@ export default function DiscoverTab({
     },
     {
       kind: "trending",
-      title: platform == null ? (es ? "Tendencias en España" : "Trending in Spain") : es ? "Lo más popular" : "Most popular",
+      title: platform == null ? (es ? "Tendencias" : "Trending") : es ? "Lo más popular" : "Most popular",
       hint: es ? "Lo más visto ahora" : "Most watched now",
     },
     {
@@ -365,8 +365,8 @@ export default function DiscoverTab({
 
       <p style={{ margin: 0, padding: `0 ${pad}px`, fontSize: 11.5, color: "var(--color-text-muted)" }}>
         {es
-          ? "Datos de TMDB. La disponibilidad por plataforma es la de España."
-          : "Data from TMDB. Platform availability is for Spain."}
+          ? "Datos de TMDB. Plataformas de España y, si allí no está, de otros países."
+          : "Data from TMDB. Platforms in Spain or, when it isn't there, in other countries."}
       </p>
 
       {dialogs}

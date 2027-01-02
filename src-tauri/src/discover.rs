@@ -2,7 +2,8 @@
 //! rated), for films, series or both, optionally on one streaming platform,
 //! trimmed to what a poster row needs.
 //!
-//! Each title is enriched with the platforms it streams on in Spain and, for
+//! Each title is enriched with the platforms it streams on (in Spain, or in
+//! other countries when Spain has none) and, for
 //! series, the episode the row is about (last aired / next to air). Rows are
 //! renewed after `CACHE_TTL` and enrichments after `EXTRA_TTL`: the page asks for
 //! several rows at once and the web GUI may serve several people, but TMDB
@@ -10,11 +11,12 @@
 
 use chrono::{Duration as ChronoDuration, NaiveDate};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::tmdb::WATCH_REGION;
+use crate::watch::{platforms, CountryMap, Platforms, RawWatch};
 
 const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 /// How long an old row is still served while a new one is fetched.
@@ -51,18 +53,32 @@ struct Platform {
 
 const PLATFORMS: &[Platform] = &[
     Platform { ids: &[8, 1796], networks: &[213], notes: &["netflix"] },
-    Platform { ids: &[119, 2100], networks: &[1024], notes: &["prime video", "amazon"] },
+    Platform { ids: &[119, 2100, 9], networks: &[1024], notes: &["prime video", "amazon"] },
     Platform { ids: &[1899, 384], networks: &[49, 3186], notes: &["hbo", "max"] },
     Platform { ids: &[337], networks: &[2739], notes: &["disney"] },
     Platform { ids: &[350], networks: &[2552], notes: &["apple"] },
     Platform { ids: &[149, 2241], networks: &[], notes: &["movistar"] },
     Platform { ids: &[1773], networks: &[], notes: &["skyshowtime"] },
     Platform { ids: &[63], networks: &[], notes: &["filmin"] },
+    // Not in Spain.
+    Platform { ids: &[15], networks: &[453], notes: &["hulu"] },
+    Platform { ids: &[386, 387], networks: &[3353], notes: &["peacock"] },
+    Platform { ids: &[531, 2303, 2616], networks: &[4330], notes: &["paramount"] },
 ];
 
 fn platform(id: i64) -> Option<&'static Platform> {
     PLATFORMS.iter().find(|p| p.ids.contains(&id))
 }
+
+/// The id the app uses for a platform: ad tiers and rebrands ("Netflix
+/// Standard with Ads", "HBO Max") count as the platform itself.
+pub fn main_id(id: i64) -> i64 {
+    platform(id).map_or(id, |p| p.ids[0])
+}
+
+/// TMDB lists what streams in one country at a time: these are the ones asked
+/// about, Spain first. Together they have nearly all that comes out.
+const LIST_REGIONS: &[&str] = &[WATCH_REGION, "US", "GB", "FR", "DE", "JP"];
 
 fn or_list(ids: impl IntoIterator<Item = i64>) -> String {
     ids.into_iter().map(|id| id.to_string()).collect::<Vec<_>>().join("%7C")
@@ -172,8 +188,11 @@ pub struct DiscoverItem {
     pub vote_average: Option<f64>,
     pub overview: Option<String>,
     pub popularity: f64,
-    /// Subscription platforms in Spain (TMDB provider ids).
+    /// Subscription platforms (TMDB provider ids), see `watch.rs`.
     pub providers: Vec<i64>,
+    /// The countries of each of them.
+    #[serde(skip_serializing_if = "CountryMap::is_empty")]
+    pub countries: CountryMap,
     /// Series: the episode the row is about (last aired / next to air).
     pub season: Option<i64>,
     pub episode: Option<i64>,
@@ -229,6 +248,7 @@ fn to_item(raw: RawItem, media: Single) -> Option<DiscoverItem> {
         overview: non_empty(raw.overview),
         popularity: raw.popularity.unwrap_or(0.0),
         providers: Vec::new(),
+        countries: CountryMap::new(),
         season: None,
         episode: None,
         new_series: false,
@@ -240,14 +260,14 @@ fn day(d: NaiveDate) -> String {
     d.format("%Y-%m-%d").to_string()
 }
 
-/// The TMDB path and query (without the api key) for one row.
-pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today: NaiveDate) -> String {
+/// The TMDB path and query (without the api key) for one row, in one country.
+pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today: NaiveDate, region: &str) -> String {
     let m = media.path();
     let common = format!("language={LANGUAGE}&include_adult=false");
     // "Todas" is every platform of the page: the rows show what streams
-    // (or will) on them in Spain, not cinema or worldwide charts.
+    // (or will) on them, not cinema charts.
     let prov = format!(
-        "&watch_region={WATCH_REGION}&with_watch_providers={}&with_watch_monetization_types=flatrate",
+        "&watch_region={region}&with_watch_providers={}&with_watch_monetization_types=flatrate",
         match provider {
             Some(id) => provider_param(id),
             None => or_list(PLATFORMS.iter().flat_map(|p| p.ids.iter().copied())),
@@ -257,9 +277,9 @@ pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today
     let ago = |days: i64| day(today - ChronoDuration::days(days));
     let ahead = |days: i64| day(today + ChronoDuration::days(days));
     match (kind, media) {
-        // Digital releases in Spain: what reaches the platforms.
+        // Digital releases: what reaches the platforms.
         (DiscoverKind::Recent, Single::Movie) => format!(
-            "/discover/movie?{common}&region={WATCH_REGION}&with_release_type={}\
+            "/discover/movie?{common}&region={region}&with_release_type={}\
              &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{prov}",
             "4%7C6",
             ago(RECENT_MOVIE_DAYS),
@@ -279,7 +299,7 @@ pub fn list_path(kind: DiscoverKind, media: Single, provider: Option<i64>, today
         // lists its platform once it's out, so on Todas there's no platform
         // filter; on a chip, the films already announced for it.
         (DiscoverKind::Upcoming, Single::Movie) => format!(
-            "/discover/movie?{common}&region={WATCH_REGION}&with_release_type={}\
+            "/discover/movie?{common}&region={region}&with_release_type={}\
              &release_date.gte={}&release_date.lte={}&sort_by=popularity.desc{}",
             if provider.is_some() { "4%7C6" } else { "2%7C3%7C4%7C6" },
             ahead(1),
@@ -318,45 +338,17 @@ struct Episode {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Extra {
-    providers: Vec<i64>,
+    platforms: Platforms,
     last_episode: Option<Episode>,
     next_episode: Option<Episode>,
 }
 
-#[derive(Debug, Deserialize, Default)]
-struct RawProviderRef {
-    provider_id: i64,
-}
-#[derive(Debug, Deserialize, Default)]
-struct RawRegion {
-    #[serde(default)]
-    flatrate: Vec<RawProviderRef>,
-}
-#[derive(Debug, Deserialize, Default)]
-struct RawWatch {
-    #[serde(default)]
-    results: HashMap<String, RawRegion>,
-}
 #[derive(Debug, Deserialize)]
 struct RawTvExtra {
     last_episode_to_air: Option<Episode>,
     next_episode_to_air: Option<Episode>,
     #[serde(rename = "watch/providers", default)]
     watch: RawWatch,
-}
-
-/// A title's subscription platforms in `WATCH_REGION`, each once: ad tiers
-/// and rebrands ("Netflix Standard with Ads", "HBO Max") count as the
-/// platform itself.
-fn region_providers(watch: &RawWatch) -> Vec<i64> {
-    let mut out: Vec<i64> = Vec::new();
-    for p in watch.results.get(WATCH_REGION).map(|r| r.flatrate.as_slice()).unwrap_or_default() {
-        let id = platform(p.provider_id).map_or(p.provider_id, |pl| pl.ids[0]);
-        if !out.contains(&id) {
-            out.push(id);
-        }
-    }
-    out
 }
 
 type ExtraMap = HashMap<(Single, i64), (Instant, Extra)>;
@@ -374,7 +366,7 @@ async fn fetch_extra(api_key: &str, media: Single, id: i64) -> Option<Extra> {
         Single::Movie => {
             let url = format!("https://api.themoviedb.org/3/movie/{id}/watch/providers?api_key={api_key}");
             let watch: RawWatch = crate::tmdb::fetch_json_with_retry(&url, "discover providers").await.ok()?;
-            Extra { providers: region_providers(&watch), ..Extra::default() }
+            Extra { platforms: platforms(&watch, main_id), ..Extra::default() }
         }
         Single::Tv => {
             let url = format!(
@@ -382,7 +374,7 @@ async fn fetch_extra(api_key: &str, media: Single, id: i64) -> Option<Extra> {
             );
             let raw: RawTvExtra = crate::tmdb::fetch_json_with_retry(&url, "discover show").await.ok()?;
             Extra {
-                providers: region_providers(&raw.watch),
+                platforms: platforms(&raw.watch, main_id),
                 last_episode: raw.last_episode_to_air,
                 next_episode: raw.next_episode_to_air,
             }
@@ -402,7 +394,8 @@ async fn fetch_extra(api_key: &str, media: Single, id: i64) -> Option<Extra> {
 
 /// Applies a title's extras for the row it is shown in.
 fn apply_extra(item: &mut DiscoverItem, extra: Extra, kind: DiscoverKind, today: NaiveDate) {
-    item.providers = extra.providers;
+    item.providers = extra.platforms.ids;
+    item.countries = extra.platforms.countries;
     if item.media_type != "tv" {
         return;
     }
@@ -497,6 +490,32 @@ fn still_fits(kind: DiscoverKind, items: &mut Vec<DiscoverItem>, today: NaiveDat
     }
 }
 
+/// The countries a row is asked for. Films to come go by Spain's dates, unless
+/// it is about one platform; series to come are found by network, which has no
+/// country.
+fn list_regions(kind: DiscoverKind, media: Single, provider: Option<i64>) -> &'static [&'static str] {
+    let one = match (kind, media) {
+        (DiscoverKind::Upcoming, Single::Movie) => provider.is_none(),
+        (DiscoverKind::Upcoming, Single::Tv) => network_param(provider).is_some(),
+        _ => false,
+    };
+    if one { &LIST_REGIONS[..1] } else { LIST_REGIONS }
+}
+
+/// One list from each country's, in the row's own order. A title in several
+/// stays as the first country has it, Spain before any other.
+fn join_regions(lists: Vec<Vec<DiscoverItem>>, kind: DiscoverKind) -> Vec<DiscoverItem> {
+    let several = lists.len() > 1;
+    let mut seen = HashSet::new();
+    let mut items: Vec<DiscoverItem> = lists.into_iter().flatten().filter(|i| seen.insert(i.id)).collect();
+    if several {
+        let rank = |i: &DiscoverItem| if kind == DiscoverKind::TopRated { i.vote_average.unwrap_or(0.0) } else { i.popularity };
+        items.sort_by(|a, b| rank(b).total_cmp(&rank(a)));
+    }
+    items.truncate(ROW_LEN);
+    items
+}
+
 /// TMDB's list as it comes, before asking about each title.
 async fn fetch_single(
     api_key: &str,
@@ -505,20 +524,26 @@ async fn fetch_single(
     provider: Option<i64>,
     today: NaiveDate,
 ) -> Result<Vec<DiscoverItem>, String> {
-    let path = list_path(kind, media, provider, today);
-    let url = format!("https://api.themoviedb.org/3{path}&api_key={api_key}");
-    let page: RawPage = crate::tmdb::fetch_json_with_retry(&url, "discover list")
-        .await
-        .map_err(|e| {
-            eprintln!("[discover] {}", e.replace(api_key, "***"));
-            "No se ha podido cargar esta lista de TMDB.".to_string()
-        })?;
-    let mut items: Vec<DiscoverItem> = page
-        .results
-        .into_iter()
-        .filter_map(|raw| to_item(raw, media))
-        .take(ROW_LEN)
-        .collect();
+    let mut set = tokio::task::JoinSet::new();
+    for (i, region) in list_regions(kind, media, provider).iter().enumerate() {
+        let path = list_path(kind, media, provider, today, region);
+        let (url, key) = (format!("https://api.themoviedb.org/3{path}&api_key={api_key}"), api_key.to_string());
+        set.spawn(async move {
+            let page = crate::tmdb::fetch_json_with_retry::<RawPage>(&url, "discover list").await;
+            (i, page.map_err(|e| eprintln!("[discover] {}", e.replace(&key, "***"))))
+        });
+    }
+    let mut lists: BTreeMap<usize, Vec<DiscoverItem>> = BTreeMap::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok((i, Ok(page))) = joined {
+            lists.insert(i, page.results.into_iter().filter_map(|raw| to_item(raw, media)).collect());
+        }
+    }
+    // Without Spain's there is no row; the other countries only add.
+    if !lists.contains_key(&0) {
+        return Err("No se ha podido cargar esta lista de TMDB.".to_string());
+    }
+    let mut items = join_regions(lists.into_values().collect(), kind);
     if kind == DiscoverKind::Upcoming && media == Single::Movie {
         if let Some(pl) = provider.and_then(platform) {
             let announced = announced_films(api_key, pl, today).await;
@@ -554,14 +579,13 @@ struct RawReleaseDates {
     results: Vec<RawCountryReleases>,
 }
 
-/// The day a film premieres digitally in `WATCH_REGION` on the platform, if
+/// The first day a film premieres digitally on the platform in any country, if
 /// its release note names it ("Netflix"), from `today` on.
 fn platform_premiere(dates: &RawReleaseDates, pl: &Platform, today: NaiveDate) -> Option<String> {
     let today_s = day(today);
     dates
         .results
         .iter()
-        .filter(|c| c.iso_3166_1 == WATCH_REGION)
         .flat_map(|c| c.release_dates.iter())
         .filter(|d| matches!(d.kind, Some(4) | Some(6)))
         .filter(|d| {
@@ -603,8 +627,11 @@ async fn release_dates(api_key: &str, id: i64) -> Option<RawReleaseDates> {
     }
     let url = format!("https://api.themoviedb.org/3/movie/{id}/release_dates?api_key={api_key}");
     let mut raw: RawReleaseDates = crate::tmdb::fetch_json_with_retry(&url, "discover release dates").await.ok()?;
-    // Only Spain matters: keep the cache small.
-    raw.results.retain(|c| c.iso_3166_1 == WATCH_REGION);
+    // Only digital releases that say where matter: keep the cache small.
+    for c in &mut raw.results {
+        c.release_dates.retain(|d| matches!(d.kind, Some(4) | Some(6)) && d.note.as_deref().is_some_and(|n| !n.trim().is_empty()));
+    }
+    raw.results.retain(|c| !c.release_dates.is_empty());
     if let Ok(mut cache) = RELEASE_NOTES.lock() {
         if cache.len() >= EXTRA_MAX_ENTRIES {
             cache.clear();
@@ -628,23 +655,25 @@ async fn release_dates(api_key: &str, id: i64) -> Option<RawReleaseDates> {
     Some(raw)
 }
 
-/// Upcoming digital premieres in Spain whose release note names the
-/// platform: two pages of TMDB's upcoming digital releases, each checked.
+/// Upcoming digital premieres whose release note names the platform: TMDB's
+/// first pages of digital releases to come in Spain and the US, each checked.
 async fn announced_films(api_key: &str, pl: &'static Platform, today: NaiveDate) -> Vec<DiscoverItem> {
     let mut candidates: Vec<DiscoverItem> = Vec::new();
-    let page_of = |page: u8| {
+    let page_of = |region: &'static str, page: u8| {
         let url = format!(
-            "https://api.themoviedb.org/3/discover/movie?language={LANGUAGE}&include_adult=false&region={WATCH_REGION}\
+            "https://api.themoviedb.org/3/discover/movie?language={LANGUAGE}&include_adult=false&region={region}\
              &with_release_type=4%7C6&release_date.gte={}&release_date.lte={}&sort_by=popularity.desc&page={page}&api_key={api_key}",
             day(today + ChronoDuration::days(1)),
             day(today + ChronoDuration::days(UPCOMING_MOVIE_DAYS)),
         );
         async move { crate::tmdb::fetch_json_with_retry::<RawPage>(&url, "discover upcoming digital").await }
     };
-    let (first, second) = tokio::join!(page_of(1), page_of(2));
-    for raw in [first, second].into_iter().flatten() {
+    let (first, second, us) = tokio::join!(page_of(WATCH_REGION, 1), page_of(WATCH_REGION, 2), page_of("US", 1));
+    for raw in [first, second, us].into_iter().flatten() {
         candidates.extend(raw.results.into_iter().filter_map(|r| to_item(r, Single::Movie)));
     }
+    let mut seen = HashSet::new();
+    candidates.retain(|f| seen.insert(f.id));
     let mut set = tokio::task::JoinSet::new();
     for (idx, film) in candidates.iter().enumerate() {
         let key = api_key.to_string();
@@ -764,7 +793,7 @@ pub async fn fetch_list(
 
 // ── Platforms ──────────────────────────────────────────────────────────────
 
-/// A streaming platform as TMDB lists it for `WATCH_REGION`, with its logo.
+/// A streaming platform as TMDB lists it, with its logo.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DiscoverProvider {
     pub provider_id: i64,
@@ -783,7 +812,7 @@ static PROVIDERS: LazyLock<Mutex<Option<(Instant, Vec<DiscoverProvider>)>>> =
 /// Platform names and logos hardly ever change.
 const PROVIDERS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Movie and TV streaming platforms of `WATCH_REGION`, merged by id, for
+/// Movie and TV streaming platforms of every country, merged by id, for
 /// the platform chips and card logos (TMDB's own logos). Errors never carry
 /// the api key.
 pub async fn fetch_providers(api_key: &str) -> Result<Vec<DiscoverProvider>, String> {
@@ -799,7 +828,7 @@ pub async fn fetch_providers(api_key: &str) -> Result<Vec<DiscoverProvider>, Str
     }
     let page_of = |media: &'static str| {
         let url = format!(
-            "https://api.themoviedb.org/3/watch/providers/{media}?language={LANGUAGE}&watch_region={WATCH_REGION}&api_key={api_key}"
+            "https://api.themoviedb.org/3/watch/providers/{media}?language={LANGUAGE}&api_key={api_key}"
         );
         async move {
             crate::tmdb::fetch_json_with_retry::<RawProviders>(&url, "watch provider list").await.map_err(|e| {
@@ -869,33 +898,33 @@ mod tests {
 
     #[test]
     fn every_row_is_limited_to_the_page_platforms() {
-        let all = list_path(DiscoverKind::Trending, Single::Tv, None, today());
+        let all = list_path(DiscoverKind::Trending, Single::Tv, None, today(), WATCH_REGION);
         assert!(all.starts_with("/discover/tv?"));
-        assert!(all.contains("with_watch_providers=8%7C1796%7C119%7C2100%7C1899%7C384%7C337%7C350%7C149%7C2241%7C1773%7C63&"));
-        let netflix = list_path(DiscoverKind::Trending, Single::Movie, Some(8), today());
+        assert!(all.contains("with_watch_providers=8%7C1796%7C119%7C2100%7C9%7C1899%7C384%7C337%7C350%7C149%7C2241%7C1773%7C63%7C15%7C386%7C387%7C531%7C2303%7C2616&"));
+        let netflix = list_path(DiscoverKind::Trending, Single::Movie, Some(8), today(), WATCH_REGION);
         assert!(netflix.starts_with("/discover/movie?"));
         assert!(netflix.contains("watch_region=ES&with_watch_providers=8%7C1796&with_watch_monetization_types=flatrate"));
-        let top = list_path(DiscoverKind::TopRated, Single::Tv, Some(337), today());
+        let top = list_path(DiscoverKind::TopRated, Single::Tv, Some(337), today(), WATCH_REGION);
         assert!(top.contains("sort_by=vote_average.desc&vote_count.gte=300"));
-        assert!(list_path(DiscoverKind::TopRated, Single::Movie, None, today()).contains("vote_count.gte=1000"));
+        assert!(list_path(DiscoverKind::TopRated, Single::Movie, None, today(), WATCH_REGION).contains("vote_count.gte=1000"));
     }
 
     #[test]
     fn recent_and_upcoming_date_windows() {
-        let recent = list_path(DiscoverKind::Recent, Single::Movie, None, today());
+        let recent = list_path(DiscoverKind::Recent, Single::Movie, None, today(), WATCH_REGION);
         assert!(recent.contains("release_date.gte=2026-10-27&release_date.lte=2026-12-11"));
         assert!(recent.contains("with_release_type=4%7C6"), "digital releases: on a platform, not in cinemas");
-        let on_platform = list_path(DiscoverKind::Recent, Single::Movie, Some(8), today());
+        let on_platform = list_path(DiscoverKind::Recent, Single::Movie, Some(8), today(), WATCH_REGION);
         assert!(on_platform.contains("with_release_type=4%7C6"));
-        let tv = list_path(DiscoverKind::Recent, Single::Tv, None, today());
+        let tv = list_path(DiscoverKind::Recent, Single::Tv, None, today(), WATCH_REGION);
         assert!(tv.contains("air_date.gte=2026-11-20&air_date.lte=2026-12-11"));
-        let soon = list_path(DiscoverKind::Upcoming, Single::Movie, None, today());
+        let soon = list_path(DiscoverKind::Upcoming, Single::Movie, None, today(), WATCH_REGION);
         assert!(soon.contains("release_date.gte=2026-12-12&release_date.lte=2027-03-11"));
         assert!(soon.contains("with_release_type=2%7C3%7C4%7C6"), "cinema and digital premieres");
         assert!(!soon.contains("with_watch_providers"), "unreleased films list no platform yet");
-        let soon_netflix = list_path(DiscoverKind::Upcoming, Single::Movie, Some(8), today());
+        let soon_netflix = list_path(DiscoverKind::Upcoming, Single::Movie, Some(8), today(), WATCH_REGION);
         assert!(soon_netflix.contains("with_release_type=4%7C6") && soon_netflix.contains("with_watch_providers=8%7C1796"));
-        let soon_tv = list_path(DiscoverKind::Upcoming, Single::Tv, None, today());
+        let soon_tv = list_path(DiscoverKind::Upcoming, Single::Tv, None, today(), WATCH_REGION);
         assert!(soon_tv.contains("air_date.gte=2026-12-12&air_date.lte=2027-02-09"));
         assert!(soon_tv.contains("without_genres=10763"));
         assert!(soon_tv.contains("with_networks=213%7C1024%7C49%7C3186%7C2739%7C2552"));
@@ -903,12 +932,12 @@ mod tests {
 
     #[test]
     fn upcoming_series_go_by_network_where_there_is_one() {
-        let netflix = list_path(DiscoverKind::Upcoming, Single::Tv, Some(8), today());
+        let netflix = list_path(DiscoverKind::Upcoming, Single::Tv, Some(8), today(), WATCH_REGION);
         assert!(netflix.contains("with_networks=213"));
         assert!(!netflix.contains("with_watch_providers"), "unreleased episodes aren't streamable yet");
-        let max = list_path(DiscoverKind::Upcoming, Single::Tv, Some(1899), today());
+        let max = list_path(DiscoverKind::Upcoming, Single::Tv, Some(1899), today(), WATCH_REGION);
         assert!(max.contains("with_networks=49%7C3186"));
-        let filmin = list_path(DiscoverKind::Upcoming, Single::Tv, Some(63), today());
+        let filmin = list_path(DiscoverKind::Upcoming, Single::Tv, Some(63), today(), WATCH_REGION);
         assert!(filmin.contains("with_watch_providers=63&"));
         assert!(!filmin.contains("with_networks"));
     }
@@ -946,18 +975,18 @@ mod tests {
                 "watch/providers":{"results":{"ES":{"flatrate":[{"provider_id":8}]},"US":{"flatrate":[{"provider_id":9}]}}}}"#,
         )
         .unwrap();
-        assert_eq!(region_providers(&raw.watch), vec![8]);
+        assert_eq!(platforms(&raw.watch, main_id).ids, vec![8]);
         let ads: RawWatch = serde_json::from_str(
             r#"{"results":{"ES":{"flatrate":[{"provider_id":8},{"provider_id":1796},{"provider_id":384},{"provider_id":1899},{"provider_id":64}]}}}"#,
         )
         .unwrap();
-        assert_eq!(region_providers(&ads), vec![8, 1899, 64], "ad tiers and rebrands count once");
+        assert_eq!(platforms(&ads, main_id).ids, vec![8, 1899, 64], "ad tiers and rebrands count once");
         assert_eq!(raw.last_episode_to_air, ep(2, 5, "2026-12-08"));
     }
 
     #[test]
     fn episodes_label_the_row_they_fit() {
-        let extra = Extra { providers: vec![8], last_episode: ep(2, 5, "2026-12-08"), next_episode: ep(3, 1, "2027-01-10") };
+        let extra = Extra { platforms: Platforms { ids: vec![8], ..Platforms::default() }, last_episode: ep(2, 5, "2026-12-08"), next_episode: ep(3, 1, "2027-01-10") };
         let mut recent = show(1);
         apply_extra(&mut recent, extra.clone(), DiscoverKind::Recent, today());
         assert_eq!((recent.season, recent.episode, recent.event_date.as_deref()), (Some(2), Some(5), Some("2026-12-08")));
@@ -976,6 +1005,22 @@ mod tests {
         apply_extra(&mut trending, extra, DiscoverKind::Trending, today());
         assert_eq!(trending.season, None, "trending rows show no episode");
         assert_eq!(trending.event_date.as_deref(), Some("2020-01-01"));
+    }
+
+    #[test]
+    fn a_row_gathers_what_several_countries_have() {
+        assert_eq!(list_regions(DiscoverKind::Recent, Single::Movie, None)[0], "ES");
+        assert!(list_regions(DiscoverKind::Recent, Single::Movie, None).contains(&"US"));
+        assert_eq!(list_regions(DiscoverKind::Upcoming, Single::Movie, None), ["ES"], "cinema dates are Spain's");
+        assert_eq!(list_regions(DiscoverKind::Upcoming, Single::Tv, Some(15)), ["ES"], "by network");
+        assert!(list_path(DiscoverKind::Recent, Single::Movie, Some(15), today(), "US").contains("&region=US&"));
+
+        let title = |id, popularity, title: &str| DiscoverItem { popularity, title: title.into(), ..show(id) };
+        let lists = || vec![vec![title(1, 9.0, "aquí"), title(2, 1.0, "b")], vec![title(3, 5.0, "c"), title(1, 9.0, "allí")]];
+        let row = join_regions(lists(), DiscoverKind::Trending);
+        assert_eq!(row.iter().map(|i| (i.id, i.title.as_str())).collect::<Vec<_>>(), [(1, "aquí"), (3, "c"), (2, "b")]);
+        let alone = join_regions(vec![vec![title(2, 1.0, "b"), title(1, 9.0, "a")]], DiscoverKind::Trending);
+        assert_eq!(alone[0].id, 2, "one country: as TMDB sends it");
     }
 
     #[test]
@@ -1031,7 +1076,7 @@ mod tests {
         )
         .unwrap();
         let netflix = platform(8).unwrap();
-        assert_eq!(platform_premiere(&raw, netflix, today()).as_deref(), Some("2026-12-24"));
+        assert_eq!(platform_premiere(&raw, netflix, today()).as_deref(), Some("2026-12-20"), "the first country that has it");
         assert_eq!(platform_premiere(&raw, platform(337).unwrap(), today()), None);
         let past = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
         assert_eq!(platform_premiere(&raw, netflix, past), None, "already out");

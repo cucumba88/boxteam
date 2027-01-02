@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Place } from "../../utils/countries";
 import {
   connectedLinks,
   errorMessage,
@@ -100,8 +101,8 @@ describe("peticiones helpers", () => {
     expect(line("2026-12-30", ["cinema"]).short).toBe("Cines · mañana");
     expect(line("2027-01-13", ["cinema"], false).words[0]).toBe("In cinemas in 15 days");
     // A platform is drawn as its logo: its name is only in what is said.
-    expect(line("2027-01-13", ["Netflix"])).toMatchObject({ words: ["en 15 días", undefined], short: "15 días", logos: ["Netflix"], said: "En Netflix en 15 días" });
-    expect(line("2027-04-28", ["Netflix", "Max"])).toMatchObject({ words: ["28 abr", "2027"], logos: ["Netflix", "Max"], said: "En Netflix y Max 28 abr 2027" });
+    expect(line("2027-01-13", ["Netflix"])).toMatchObject({ words: ["en 15 días", undefined], short: "15 días", logos: [{ name: "Netflix" }], said: "En Netflix en 15 días" });
+    expect(line("2027-04-28", ["Netflix", "Max"])).toMatchObject({ words: ["28 abr", "2027"], logos: [{ name: "Netflix" }, { name: "Max" }], said: "En Netflix y Max 28 abr 2027" });
     // Out already: only that no platform has it. Unknown, empty or an older server: as before.
     expect(line("2026-12-15", ["cinema"])).toMatchObject({ words: ["Aún sin plataforma"], logos: [] });
     expect(line("2027-04-28", []).words).toEqual(["Estreno 28 abr", "2027"]);
@@ -201,9 +202,9 @@ describe("peticiones helpers", () => {
 
   it("has a logo for every place a premiere can be, before TMDB's list has loaded", async () => {
     const { PROVIDER_LIST } = await import("../../utils/providers");
-    const names = ["Netflix", "Amazon Prime Video", "HBO Max", "Disney Plus", "Apple TV+", "Movistar Plus+", "SkyShowtime", "Filmin"];
+    const names = ["Netflix", "Amazon Prime Video", "HBO Max", "Disney Plus", "Apple TV+", "Movistar Plus+", "SkyShowtime", "Filmin", "Hulu", "Peacock", "Paramount Plus", "Crunchyroll"];
     for (const name of names) expect(platformIds([name], PROVIDER_LIST), name).toHaveLength(1);
-    expect(platformIds(names, PROVIDER_LIST)).toEqual([8, 9, 384, 337, 350, 149, 1773, 63]);
+    expect(platformIds(names, PROVIDER_LIST)).toEqual([8, 9, 384, 337, 350, 149, 1773, 63, 15, 386, 531, 283]);
     // In words, the names people use.
     expect(platformName("Amazon Prime Video")).toBe("Prime Video");
     expect(platformName("Disney Plus")).toBe("Disney+");
@@ -229,6 +230,19 @@ describe("peticiones helpers", () => {
     expect(say("none", "2004-01-30")).toBe("Ahora mismo no está en ninguna plataforma.");
     expect(say(null, null)).toBeNull();
     expect(say("future", "2027-03-12", [], "rejected")).toBeNull();
+  });
+
+  it("says the country of each platform, once when they share it", () => {
+    const now = new Date(2026, 11, 29);
+    const place = (name: string, countries: string[], total = countries.length) => ({ name, countries, total });
+    const say = (platforms_at: Place[], es = true) =>
+      releaseText({ status: "pending", release_state: "stream", release_date: null, platforms: platforms_at.map((p) => p.name), platforms_at }, es, now);
+    expect(say([place("Netflix", ["ES", "US", "GB"], 34), place("Hulu", ["US"])])).toBe("En Netflix (España y 33 países más) y Hulu (Estados Unidos).");
+    expect(say([place("Netflix", ["ES"]), place("Filmin", ["ES"])])).toBe("En Netflix y Filmin (España).");
+    expect(say([place("Hulu", ["US"])], false)).toBe("On Hulu (United States).");
+    const premiere_at = [place("Hulu", ["US"])];
+    expect(releaseLine({ release_date: "2027-01-13", premiere: ["Hulu"], premiere_at }, true, now).said).toBe("En Hulu (Estados Unidos) en 15 días");
+    expect(premiereOf({ premiere: ["cinema"], premiere_at: [place("cinema", [])] })?.cinema).toBe(true);
   });
 
   it("shows one quality when everyone agrees and the counts when they don't", () => {

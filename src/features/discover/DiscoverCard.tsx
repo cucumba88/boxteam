@@ -1,9 +1,10 @@
-import { memo, useState } from "react";
+import { Fragment, memo, useState } from "react";
 import { Bookmark, Check, Download, Film, Inbox, Star } from "lucide-react";
 import type { DiscoverItem, DiscoverKind, DiscoverProvider, DiscoverStatus } from "./types";
 import { DISCOVER_PLATFORMS, TMDB_POSTER } from "./types";
 import { cardDate, episodeLabel } from "./discoverState";
 import { genreNames } from "./recommendations";
+import { countryCodes, countryName } from "../../utils/countries";
 import PlatformBadge, { visibleProviders } from "./PlatformBadge";
 
 /** What the round button on a poster does. */
@@ -40,7 +41,8 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
   const onFtp = kind === "library";
   const when = onFtp ? genreNames(item.genres, es ? "es" : "en").join(", ") : cardDate(item, kind, today, es);
   const episode = episodeLabel(item, es);
-  const platforms = visibleProviders(item.providers, providers, DISCOVER_PLATFORMS).slice(0, 3);
+  const platforms = visibleProviders(item, providers, DISCOVER_PLATFORMS).slice(0, 3);
+  const codes = countryCodes(platforms.map((id) => item.countries?.[id] ?? { countries: [] }));
   const poster = item.poster_path && !broken ? `${TMDB_POSTER}${item.poster_path}` : null;
   const action = quickActionOf(status, kind, canRequest);
 
@@ -146,8 +148,29 @@ function DiscoverCard({ item, status, kind, today, width, es, canRequest, provid
               data-card-platforms={platforms.join(",")}
               style={{ position: "absolute", top: 6, left: 6, display: "flex", gap: 3 }}
             >
-              {platforms.map((id) => (
-                <PlatformBadge key={id} providerId={id} providers={providers} size={narrow ? 20 : 24} />
+              {platforms.map((id, i) => (
+                <Fragment key={id}>
+                  <PlatformBadge providerId={id} providers={providers} size={narrow ? 20 : 24} />
+                  {codes[i] && (
+                    <span
+                      data-card-country={codes[i]}
+                      title={countryName(codes[i], es)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        height: narrow ? 20 : 24,
+                        padding: "0 5px",
+                        borderRadius: 6,
+                        background: "rgba(0,0,0,0.72)",
+                        color: "#fff",
+                        fontSize: narrow ? 10 : 11,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {codes[i]}
+                    </span>
+                  )}
+                </Fragment>
               ))}
             </span>
           )}

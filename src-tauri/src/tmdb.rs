@@ -29,13 +29,15 @@ pub struct TmdbMovie {
     pub runtime_mins: Option<u32>,
     /// ISO 3166-1 alpha-2 production/origin country code (e.g. "DE", "US").
     pub origin_country: Option<String>,
-    /// Streaming-platform TMDB provider IDs for the configured watch region
-    /// (subscription / `flatrate` only). `None` means "not fetched" — distinct
+    /// Streaming-platform TMDB provider IDs, see `watch.rs` (subscription / `flatrate` only). `None` means "not fetched" — distinct
     /// from `Some(vec![])` which means "fetched, none available". The DB layer
     /// uses this distinction to avoid clobbering previously-stored data when a
     /// search-result-only path triggers an update.
     #[serde(default)]
     pub watch_providers: Option<Vec<i64>>,
+    /// The countries of each of them.
+    #[serde(default)]
+    pub watch_countries: Option<crate::watch::CountryMap>,
     /// "movie" / "tv" when the result came from an id lookup that may resolve
     /// to the other kind than the one searched (an IMDb id or a TMDB URL), so
     /// the UI applies it with the right type. `None` for name searches.
@@ -563,6 +565,7 @@ async fn search_endpoint_results(
                 runtime_mins: result.runtime_mins,
                 origin_country: result.origin_country,
                 watch_providers: None,
+                watch_countries: None,
                 media_type: None,
             });
     }
@@ -607,6 +610,7 @@ async fn search_endpoint_results(
                 runtime_mins: result.runtime_mins,
                 origin_country: result.origin_country,
                 watch_providers: None,
+                watch_countries: None,
                 media_type: None,
             });
     }
@@ -982,47 +986,26 @@ async fn fetch_detail_lang(
     })
 }
 
-/// Hard-coded watch-provider region (TMDB returns availability per country).
-/// All users today are in Spain; promote this to a config setting later if needed.
+/// The country whose platforms and release dates go first. All users today are
+/// in Spain; promote this to a config setting later if needed.
 pub const WATCH_REGION: &str = "ES";
 
-/// Fetch the streaming-subscription providers (`flatrate` only) available in
-/// `WATCH_REGION` for a given TMDB id. Returns provider IDs (e.g. 8 = Netflix,
-/// 337 = Disney+). Empty vec on missing region or no providers; bubbles HTTP
-/// errors so callers can decide whether to treat them as "unknown" (don't
-/// overwrite previous data) vs "definitely empty".
+/// The subscription platforms of a title (TMDB provider ids, e.g. 8 = Netflix)
+/// and their countries: Spain's, or other countries' when Spain has none. Empty
+/// when nobody has it; HTTP errors bubble up so callers can tell "unknown"
+/// (don't overwrite previous data) from "definitely empty".
 pub async fn fetch_watch_providers(
     api_key: &str,
     tmdb_id: i64,
     endpoint: &str,
-) -> Result<Vec<i64>, String> {
+) -> Result<crate::watch::Platforms, String> {
     let endpoint = if endpoint == "tv" { "tv" } else { "movie" };
     let url = format!(
         "https://api.themoviedb.org/3/{endpoint}/{tmdb_id}/watch/providers?api_key={api_key}"
     );
-
-    #[derive(Deserialize)]
-    struct Provider {
-        provider_id: i64,
-    }
-    #[derive(Deserialize)]
-    struct RegionEntry {
-        #[serde(default)]
-        flatrate: Vec<Provider>,
-    }
-    #[derive(Deserialize)]
-    struct ApiResponse {
-        #[serde(default)]
-        results: HashMap<String, RegionEntry>,
-    }
-
-    let body: ApiResponse =
+    let body: crate::watch::RawWatch =
         fetch_json_with_retry(&url, "watch providers request").await?;
-    Ok(body
-        .results
-        .get(WATCH_REGION)
-        .map(|r| r.flatrate.iter().map(|p| p.provider_id).collect())
-        .unwrap_or_default())
+    Ok(crate::watch::platforms(&body, crate::discover::main_id))
 }
 
 async fn fetch_imdb_id(
@@ -1066,6 +1049,7 @@ pub async fn fetch_movie_by_id(api_key: &str, tmdb_id: i64, media_type: &str) ->
     );
     let spanish = spanish?;
     let english = english?;
+    let (watch_providers, watch_countries) = providers.map(|p| (p.ids, p.countries)).unzip();
 
     Ok(TmdbMovie {
         id: spanish.id,
@@ -1098,7 +1082,8 @@ pub async fn fetch_movie_by_id(api_key: &str, tmdb_id: i64, media_type: &str) ->
         },
         runtime_mins: spanish.runtime_mins.or(english.runtime_mins),
         origin_country: spanish.origin_country.or(english.origin_country),
-        watch_providers: providers,
+        watch_providers,
+        watch_countries,
         media_type: None,
     })
 }
@@ -1365,6 +1350,7 @@ mod tests {
             origin_country: None,
             runtime_mins: None,
             watch_providers: None,
+            watch_countries: None,
             media_type: None,
         }
     }

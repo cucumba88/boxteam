@@ -87,10 +87,16 @@ pub struct Peticion {
     /// Platforms that have it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub platforms: Vec<String>,
+    /// The same with their countries (servers before 0.2.8 send neither this
+    /// nor `premiere_at`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub platforms_at: Vec<PeticionPlace>,
     /// Where a future one comes out: "cinema", or the platforms (servers
     /// before 0.2.3 don't send it).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub premiere: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub premiere_at: Vec<PeticionPlace>,
     /// Who voted, with their notes. The server only sends it to staff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voters: Option<Vec<PeticionVoter>>,
@@ -100,6 +106,18 @@ pub struct Peticion {
     /// Users of this install it was asked for, through the caller's account.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asked_for: Vec<String>,
+}
+
+/// A platform and the countries where it has (or will have) a title.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PeticionPlace {
+    pub name: String,
+    /// ISO 3166-1 codes, Spain first; not all of them when there are many.
+    #[serde(default)]
+    pub countries: Vec<String>,
+    /// How many countries in all.
+    #[serde(default)]
+    pub total: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1101,6 +1119,7 @@ mod tests {
             "id": 1, "media_type": "movie", "tmdb_id": 2, "season": null, "title": "x", "year": 2027, "poster_path": null,
             "status": "accepted", "reject_reason": null, "created_by": "ana", "created_at": 1, "updated_at": 1, "votes": 1, "voted_by_me": false,
             "release_date": "2027-04-30", "release_state": "future", "platforms": ["Filmin"], "premiere": ["cinema"],
+            "platforms_at": [{"name": "Filmin", "countries": ["ES"], "total": 1}], "premiere_at": [{"name": "cinema", "countries": [], "total": 0}],
         });
         let shown = serde_json::to_value(serde_json::from_value::<Peticion>(sent.clone()).expect("a request")).expect("json");
         for (key, value) in sent.as_object().expect("an object") {

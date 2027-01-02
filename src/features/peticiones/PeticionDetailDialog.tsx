@@ -176,8 +176,8 @@ export default function PeticionDetailDialog({
               <div style={body}>{release}</div>
               <div style={muted}>
                 {isFuture(r)
-                  ? es ? "Estreno según TMDB; plataformas de España, según JustWatch" : "Release according to TMDB; platforms in Spain, to JustWatch"
-                  : es ? "Plataformas de España, según JustWatch" : "Platforms in Spain, according to JustWatch"}
+                  ? es ? "Estreno según TMDB; plataformas de todos los países, según JustWatch" : "Release according to TMDB; platforms in every country, to JustWatch"
+                  : es ? "Plataformas de todos los países, según JustWatch" : "Platforms in every country, according to JustWatch"}
               </div>
             </Section>
           )}

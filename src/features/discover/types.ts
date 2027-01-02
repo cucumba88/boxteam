@@ -1,3 +1,5 @@
+import type { Countries } from "../../utils/countries";
+
 export type DiscoverMediaType = "movie" | "tv";
 /** The Todo / Películas / Series switch. */
 export type DiscoverMediaFilter = "all" | DiscoverMediaType;
@@ -17,8 +19,11 @@ export interface DiscoverItem {
   vote_average?: number | null;
   overview?: string | null;
   popularity?: number;
-  /** Subscription platforms in Spain (TMDB provider ids). */
+  /** Subscription platforms (TMDB provider ids): Spain's, or other countries'
+   *  when Spain has none. */
   providers?: number[];
+  /** Countries of each of them, by id. */
+  countries?: Record<string, Countries>;
   /** Series: the episode the row is about (last aired / next to air). */
   season?: number | null;
   episode?: number | null;
@@ -66,15 +71,15 @@ export interface DiscoverStatus {
   watchlistId: number | null;
 }
 
-/** A platform as TMDB lists it for Spain (`get_discover_providers`). */
+/** A platform as TMDB lists it (`get_discover_providers`). */
 export interface DiscoverProvider {
   provider_id: number;
   provider_name: string;
   logo_path?: string | null;
 }
 
-/** Platform chips, in this order (TMDB ids, region ES). */
-export const DISCOVER_PLATFORMS: number[] = [8, 119, 1899, 337, 350, 149, 1773, 63];
+/** Platform chips, in this order (TMDB ids); the last three aren't in Spain. */
+export const DISCOVER_PLATFORMS: number[] = [8, 119, 1899, 337, 350, 149, 1773, 63, 15, 386, 531];
 
 export const TMDB_POSTER = "https://image.tmdb.org/t/p/w342";
 export const TMDB_BACKDROP = "https://image.tmdb.org/t/p/w1280";

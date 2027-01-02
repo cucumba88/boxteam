@@ -1,5 +1,5 @@
 // Curated streaming-platform catalogue keyed by TMDB watch-provider id.
-// IDs come from TMDB's /watch/providers/movie?watch_region=ES — the only IDs
+// IDs come from TMDB's /watch/providers/movie — the only IDs
 // listed here are the ones we want to expose as filter chips. Add more by
 // looking up the id in TMDB's response and picking a matching `iconSlug`
 // from simple-icons (https://simpleicons.org). When no icon exists, leave
@@ -40,6 +40,9 @@ export const PROVIDER_LIST: ProviderEntry[] = [
   { id: 37,   name: "Showtime",       iconSlug: "showtime" },
   { id: 188,  name: "YouTube Premium", iconSlug: "youtube" },
   { id: 35,   name: "Rakuten TV",     iconSlug: "rakuten" },
+  // Not in Spain.
+  { id: 15,   name: "Hulu",           fallback: "Hu" },
+  { id: 386,  name: "Peacock",        fallback: "Pe" },
 ];
 
 export const PROVIDER_BY_ID: Map<number, ProviderEntry> = new Map(

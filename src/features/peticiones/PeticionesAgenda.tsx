@@ -101,7 +101,7 @@ export default function PeticionesAgenda({ requests, es, providers, ftpOf, onOpe
     return (
       text && (
         <span className="agenda-where">
-          <PlatformLogos names={premiereOf(r)?.platforms ?? []} providers={providers} size={16} max={2} />
+          <PlatformLogos places={premiereOf(r)?.platforms ?? []} providers={providers} size={16} max={2} codes={false} />
           {text}
         </span>
       )

@@ -196,6 +196,10 @@ fn serialize_genres<S: serde::Serializer>(
     parsed.serialize(s)
 }
 
+fn serialize_countries<S: serde::Serializer>(raw: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+    raw.as_deref().and_then(|r| serde_json::from_str::<crate::watch::CountryMap>(r).ok()).serialize(s)
+}
+
 /// A matched library row of another account (see [`Db::metadata_twins`]).
 #[derive(Debug, Clone)]
 pub struct MetadataTwin {
@@ -245,6 +249,10 @@ pub struct MediaItem {
     pub tmdb_genres: Option<String>,
     #[serde(serialize_with = "serialize_genres")]
     pub tmdb_watch_providers: Option<String>,
+    /// Their countries, by provider id. None on rows from before they were
+    /// looked at: then the platforms are Spain's.
+    #[serde(serialize_with = "serialize_countries")]
+    pub tmdb_watch_countries: Option<String>,
     pub indexed_at: Option<String>,
     pub metadata_at: Option<String>,
     #[serde(skip_serializing)]
@@ -1073,6 +1081,8 @@ impl Db {
         // Streaming-platform availability: JSON array of TMDB watch-provider IDs
         // (flatrate / subscription) for the configured region. See tmdb::fetch_watch_providers.
         conn.execute_batch("ALTER TABLE media_items ADD COLUMN tmdb_watch_providers TEXT;").ok();
+        // {"<provider id>": {"countries": [...], "total": n}}, see watch.rs.
+        conn.execute_batch("ALTER TABLE media_items ADD COLUMN tmdb_watch_countries TEXT;").ok();
         // Encoder ("x265") and bit depth (10) read from the file name.
         conn.execute_batch("ALTER TABLE media_items ADD COLUMN video_encoder TEXT;").ok();
         conn.execute_batch("ALTER TABLE media_items ADD COLUMN bit_depth INTEGER;").ok();
@@ -1413,6 +1423,9 @@ impl Db {
         if let Err(err) = Self::apply_bundled_watch_providers(&conn) {
             eprintln!("[watch-providers-bundle] skipped: {err}");
         }
+        if let Err(err) = Self::look_abroad_once(&conn) {
+            eprintln!("[watch-providers] other countries: {err}");
+        }
         Ok(Self { conn: Arc::new(Mutex::new(conn)), data_dir, is_portable })
     }
 
@@ -1443,6 +1456,23 @@ impl Db {
             );
         }
         Ok(())
+    }
+
+    /// Titles without a platform in Spain were looked up when only Spain
+    /// counted. Once, they are marked as not looked up: the next pass over the
+    /// library asks for them again, other countries included.
+    fn look_abroad_once(conn: &Connection) -> Result<(), String> {
+        const ID: &str = "watch_providers_abroad_v1";
+        if Self::migration_applied(conn, ID)? {
+            return Ok(());
+        }
+        conn.execute(
+            "UPDATE media_items SET tmdb_watch_providers = NULL
+             WHERE tmdb_watch_providers = '[]' AND tmdb_watch_countries IS NULL",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        Self::mark_migration_applied(conn, ID)
     }
 
     fn parse_watch_providers_bundle() -> Result<WatchProvidersBundle, String> {
@@ -1924,7 +1954,7 @@ impl Db {
                         tmdb_title = NULL, tmdb_title_en = NULL, tmdb_year = NULL,
                         tmdb_release_date = NULL, tmdb_overview = NULL, tmdb_overview_en = NULL,
                         tmdb_poster = NULL, tmdb_poster_en = NULL, tmdb_rating = NULL,
-                        tmdb_genres = NULL, tmdb_watch_providers = NULL,
+                        tmdb_genres = NULL, tmdb_watch_providers = NULL, tmdb_watch_countries = NULL,
                         imdb_rating = NULL, imdb_votes = NULL, tvdb_id = NULL, tvdb_rating = NULL,
                         ratings_fetched_at = NULL, metadata_at = NULL, metadata_checked_at = NULL
                      WHERE id = ?1",
@@ -2341,7 +2371,7 @@ impl Db {
         conn.query_row(
             "SELECT COUNT(*), COALESCE(MAX(id), 0), COUNT(tmdb_id), TOTAL(tmdb_id),
                     COALESCE(MAX(metadata_at), ''), COALESCE(MAX(ratings_fetched_at), ''),
-                    TOTAL(LENGTH(tmdb_poster)), TOTAL(LENGTH(tmdb_watch_providers)),
+                    TOTAL(LENGTH(tmdb_poster)), TOTAL(LENGTH(tmdb_watch_providers)) + TOTAL(LENGTH(tmdb_watch_countries)),
                     TOTAL(imdb_rating), TOTAL(tvdb_rating)
              FROM media_items",
             [],
@@ -3127,11 +3157,11 @@ impl Db {
             "UPDATE media_items SET
                 (tmdb_id, imdb_id, tmdb_type, tmdb_title, tmdb_title_en, tmdb_year, tmdb_release_date,
                  tmdb_overview, tmdb_overview_en, tmdb_poster, tmdb_poster_en, tmdb_rating, tmdb_genres,
-                 tmdb_watch_providers, imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at,
+                 tmdb_watch_providers, tmdb_watch_countries, imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at,
                  metadata_at, metadata_checked_at)
               = (SELECT tmdb_id, imdb_id, tmdb_type, tmdb_title, tmdb_title_en, tmdb_year, tmdb_release_date,
                  tmdb_overview, tmdb_overview_en, tmdb_poster, tmdb_poster_en, tmdb_rating, tmdb_genres,
-                 tmdb_watch_providers, imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at,
+                 tmdb_watch_providers, tmdb_watch_countries, imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at,
                  metadata_at, metadata_checked_at
                  FROM media_items WHERE id = ?1)
              WHERE id = ?2",
@@ -3596,7 +3626,7 @@ impl Db {
                 "UPDATE media_items SET
                     tmdb_id=NULL, imdb_id=NULL, tmdb_type=NULL, tmdb_title=NULL, tmdb_year=NULL,
                     tmdb_title_en=NULL, tmdb_release_date=NULL, tmdb_overview=NULL, tmdb_overview_en=NULL, tmdb_poster=NULL, tmdb_poster_en=NULL,
-                    tmdb_rating=NULL, tmdb_genres=NULL, tmdb_watch_providers=NULL, metadata_at=NULL, metadata_checked_at=NULL, manual_match=0
+                    tmdb_rating=NULL, tmdb_genres=NULL, tmdb_watch_providers=NULL, tmdb_watch_countries=NULL, metadata_at=NULL, metadata_checked_at=NULL, manual_match=0
                  WHERE id=?1",
                 params![id],
             )
@@ -3634,6 +3664,10 @@ impl Db {
             .watch_providers
             .as_ref()
             .and_then(|p| serde_json::to_string(p).ok());
+        let countries_json: Option<String> = movie
+            .watch_countries
+            .as_ref()
+            .and_then(|c| serde_json::to_string(c).ok());
         let providers_known: bool = movie.watch_providers.is_some();
         conn.execute(
             "UPDATE media_items SET
@@ -3641,6 +3675,7 @@ impl Db {
                 tmdb_release_date=?7, tmdb_overview=?8, tmdb_overview_en=?9, tmdb_poster=?10, tmdb_poster_en=?11,
                 tmdb_rating=?12, tmdb_genres=?13,
                 tmdb_watch_providers = CASE WHEN ?14 = 1 THEN ?15 ELSE tmdb_watch_providers END,
+                tmdb_watch_countries = CASE WHEN ?14 = 1 THEN ?19 ELSE tmdb_watch_countries END,
                 metadata_at=?16, manual_match=?17
              WHERE id=?18",
             params![
@@ -3662,6 +3697,7 @@ impl Db {
                 now,
                 if manual_match { 1 } else { 0 },
                 id,
+                countries_json,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -3700,13 +3736,14 @@ impl Db {
     pub fn update_watch_providers_by_tmdb_id(
         &self,
         tmdb_id: i64,
-        providers: &[i64],
+        found: &crate::watch::Platforms,
     ) -> Result<Vec<i64>, String> {
         let conn = self.conn.lock().unwrap();
-        let json = serde_json::to_string(providers).map_err(|e| e.to_string())?;
+        let json = serde_json::to_string(&found.ids).map_err(|e| e.to_string())?;
+        let countries = serde_json::to_string(&found.countries).map_err(|e| e.to_string())?;
         conn.execute(
-            "UPDATE media_items SET tmdb_watch_providers = ?1 WHERE tmdb_id = ?2",
-            params![json, tmdb_id],
+            "UPDATE media_items SET tmdb_watch_providers = ?1, tmdb_watch_countries = ?3 WHERE tmdb_id = ?2",
+            params![json, tmdb_id, countries],
         )
         .map_err(|e| e.to_string())?;
         let mut stmt = conn
@@ -3825,7 +3862,7 @@ impl Db {
              resolution, codec, audio_codec, languages, hdr, release_type, release_group, \
              media_type, tmdb_id, imdb_id, tmdb_type, tmdb_title, tmdb_title_en, tmdb_year, tmdb_release_date, \
              {overview_cols}, tmdb_poster, tmdb_poster_en, tmdb_rating, tmdb_genres, tmdb_watch_providers, indexed_at, metadata_at, manual_match, \
-             imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at, video_encoder, bit_depth, account_id \
+             imdb_rating, imdb_votes, tvdb_id, tvdb_rating, ratings_fetched_at, video_encoder, bit_depth, account_id, tmdb_watch_countries \
              FROM media_items ORDER BY COALESCE(tmdb_title, title, filename)"
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -3867,6 +3904,7 @@ impl Db {
                     tmdb_rating: row.get(28)?,
                     tmdb_genres: row.get(29)?,
                     tmdb_watch_providers: row.get(30)?,
+                    tmdb_watch_countries: row.get(42)?,
                     indexed_at: row.get(31)?,
                     metadata_at: row.get(32)?,
                     manual_match: row.get(33)?,
@@ -3922,7 +3960,7 @@ impl Db {
             "UPDATE media_items SET
                 tmdb_id=NULL, imdb_id=NULL, tmdb_type=NULL, tmdb_title=NULL, tmdb_year=NULL,
                 tmdb_title_en=NULL, tmdb_release_date=NULL, tmdb_overview=NULL, tmdb_overview_en=NULL, tmdb_poster=NULL, tmdb_poster_en=NULL,
-                tmdb_rating=NULL, tmdb_genres=NULL, tmdb_watch_providers=NULL, metadata_at=NULL, metadata_checked_at=NULL
+                tmdb_rating=NULL, tmdb_genres=NULL, tmdb_watch_providers=NULL, tmdb_watch_countries=NULL, metadata_at=NULL, metadata_checked_at=NULL
              WHERE COALESCE(manual_match, 0) = 0",
             [],
         )
@@ -4958,6 +4996,33 @@ mod tests {
     }
 
     /// Helper: open an in-memory Db for testing (bypasses file I/O).
+    #[test]
+    fn titles_without_a_platform_in_spain_are_looked_up_again_once() {
+        let db = in_memory_db();
+        {
+            let conn = db.conn.lock().unwrap();
+            for (id, providers) in [(1, "'[]'"), (2, "'[8]'")] {
+                conn.execute(
+                    &format!("INSERT INTO media_items (ftp_path, filename, tmdb_id, tmdb_type, tmdb_watch_providers) VALUES ('/{id}', 'f', {id}, 'movie', {providers})"),
+                    [],
+                )
+                .unwrap();
+            }
+            Db::look_abroad_once(&conn).unwrap();
+        }
+        assert_eq!(db.list_tmdb_ids_needing_watch_providers().unwrap(), [(1, "movie".to_string())]);
+        // In no country: looked up, and that is that.
+        db.update_watch_providers_by_tmdb_id(1, &Default::default()).unwrap();
+        Db::look_abroad_once(&db.conn.lock().unwrap()).unwrap();
+        assert!(db.list_tmdb_ids_needing_watch_providers().unwrap().is_empty());
+
+        let hulu = crate::watch::Countries { countries: vec!["US".into()], total: 1 };
+        db.update_watch_providers_by_tmdb_id(1, &crate::watch::Platforms { ids: vec![15], countries: [(15, hulu)].into() }).unwrap();
+        let sent = serde_json::to_value(db.query_all_media(false).unwrap()).unwrap();
+        let film = sent.as_array().unwrap().iter().find(|m| m["tmdb_id"] == 1).unwrap();
+        assert_eq!(film["tmdb_watch_countries"]["15"]["countries"][0], "US");
+    }
+
     fn in_memory_db() -> Db {
         let conn = Connection::open_in_memory().expect("in-memory db");
         Db::apply_migrations(&conn).expect("migrations");
